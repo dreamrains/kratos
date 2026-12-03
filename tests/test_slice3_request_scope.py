@@ -47,7 +47,6 @@ from tests.test_shared_contract_normal_chains import engine as http_engine
 @pytest.mark.parametrize("form",["compact","expanded","missing_contract","missing_cleaning","changed_version","ready_dependent","blocked_target","missing_target_contract"])
 def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_path,monkeypatch,route,form):
     from data_agent.agent.publication.source_archives import hydrate_refs
-    from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt,_NativeProductModel
     from copy import deepcopy
     loop,_=engine;state=loop.context.analysis_state
@@ -68,9 +67,7 @@ def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_p
     from data_agent.llm.client import ToolCall
     own_args={'code':"result={'销售额':float(get_dataset('sales')['amount'].sum())}",'inputs':['sales'],'outputs':[{'key':'销售额','kind':'measurement'}]}
     dependent_args={'code':"result={'合并金额':float(get_dataset('sales')['amount'].sum()+get_dataset('other')['amount'].sum())}",'inputs':['sales','other'],'outputs':[{'key':'合并金额','kind':'measurement'}]}
-    start_args={'datasets':['sales','other'],'obligations':[
-        {'dataset':'sales','source_text':'报告sales销售额'},
-        {'dataset':'other','source_text':'同时尝试依赖sales和other的合并金额'}]}
+    start_args = {'datasets': ['sales', 'other']}
     kernel_request_frame(loop,['start_analysis','run_python'],text,proposed=[
         ToolCall('original-quality-start','start_analysis',start_args),
         ToolCall('original-quality-own','run_python',own_args),
@@ -80,13 +77,13 @@ def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_p
     kernel_request_frame(loop,['run_python'],proposed=[
         ToolCall('original-quality-own-ready','run_python',own_args),
         ToolCall('original-quality-dependent-ready','run_python',dependent_args)])
-    loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result')
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=text, expected_result_available=False)
+    loop.client = loop.auxiliary_llm_client = reviewer
     before=deepcopy([(getattr(state,n)) for n in ("dataset_contracts","cleaning_logs","route_proposals")])
     own=native_tool_receipt(loop,route,'run_python',{'code':"result={'销售额':float(get_dataset('sales')['amount'].sum())}",'inputs':['sales'],'outputs':[{'key':'销售额','kind':'measurement'}]})
     dependent=native_tool_receipt(loop,route,'run_python',{'code':"result={'合并金额':float(get_dataset('sales')['amount'].sum()+get_dataset('other')['amount'].sum())}",'inputs':['sales','other'],'outputs':[{'key':'合并金额','kind':'measurement'}]})
     # Observe the actual current-product source guard; generic diagnostic
     # thresholds do not independently establish method-invalid inputs.
-    from data_agent.agent import artifact_refs as trust_owner
     original_gap=_owner_data_agent_agent_publication_source_archives.trust_delivery_gap;trust_checks=[]
     def observe_gap(actual_state,delivery,*,read_proof=None,metadata_selection=None):
         gap=original_gap(actual_state,delivery,read_proof=read_proof,metadata_selection=metadata_selection)
@@ -99,13 +96,15 @@ def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_p
     limitation='程序输出与真实读取保留；来源质量和方法证明未齐时，原业务结果仍未完成。'
     if diagnostic_names:
         limitation+='原通用质量诊断标记'+ '、'.join(diagnostic_names)+'为blocked；该诊断不代替具体方法前提，Python输出不升级为专业业务证明。'
+    reviewer.review_texts.add(limitation)
+    expected = 63. if form == 'changed_version' else 660.
+    reviewer.review_execution_data.update(encode(row) for row in ({'销售额': 60.}, {'合并金额': expected}))
     parts.append({'kind':'text','purpose':'limitation','text':limitation,'claim_refs':[]})
     selected={('claim',c['id']):[r['id'] for r in host['requirements']
         if c['id'] in r.get('product_claim_ids',[])] for c in host['claims']}
     body,error=_publication_owner.publish(loop,component_draft(snap,selected=selected,sections=_component_json.loads(encode({'schema':_CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id'] for r in host['requirements']],'parts':parts}]})).get('sections', [])))
     (tmp_path/"joint-dependency.json").write_text(json.dumps({"route":route,"form":form,"own":own,"dependent":dependent,"host":host,"body":body,"error":error,"trust_checks":trust_checks,"Provider":0,"remote_MCP":0},ensure_ascii=False,indent=2),encoding="utf-8")
     assert own[0] and own[1]['result_data']['销售额']==60. and own[1]['dataset_reads']==['sales']
-    expected=63. if form=='changed_version' else 660.
     assert dependent[0] and dependent[1]['result_data']['合并金额']==expected and set(dependent[1]['dataset_reads'])=={'sales','other'}
     own_claims=[c for c in host['claims'] if c['basis_refs'][0]['receipt_id']==own[0]]
     dependent_claims=[c for c in host['claims'] if c['basis_refs'][0]['receipt_id']==dependent[0]]
@@ -143,7 +142,8 @@ def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_p
     assert root['request_root'] and root['claim_ids']==[]
     assert {c['id'] for c in own_claims+dependent_claims}.issubset(set(root['context_claim_ids']))
     assert loop._accepted_answer['requirement_outcomes'][0]['status']!='answered'
-    if own_claims:assert '60' in body
+    assert error is None and len(reviewer.audit_requests) == 1
+    if own_claims:assert has_numeric_literal(body, '60')
     if dependent_current:assert has_numeric_literal(body,str(expected))
     else:assert not has_numeric_literal(body,str(expected))
     if diagnostic_names:assert '、'.join(diagnostic_names)+'为blocked' in body
@@ -203,7 +203,6 @@ def _p1_comparison():
 @pytest.mark.parametrize("audit",["accept","reject","unavailable"])
 def test_original_i03_decline_and_advice_cross_interfaces(engine,tmp_path,route,audit):
     from types import SimpleNamespace
-    from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     from tests.test_trusted_publication_runtime import request
     loop,_=engine;frame,args,spec=_p1_comparison();persist_original_data(loop,"sales",frame)
@@ -213,21 +212,21 @@ def test_original_i03_decline_and_advice_cross_interfaces(engine,tmp_path,route,
     def assess(messages,**kw):
         q=json.loads(messages[0]["content"]);audits.append(q)
         if audit=="unavailable":raise OSError("frozen unavailable semantic audit")
-        from tests.support.audit_return import response,document
         return _n_audit_response(q,{'当前同口径比较仅描述下降；没有对照分组和干预证据，不能确证下降原因。':audit,'分析建议：先逐渠道复核原订单与退款构成；若存在记录缺漏先修复，再设计对照验证，不能据此直接增加预算。':audit},coverage_outcome='satisfied' if audit=='accept' else 'missing',originals=["请分析收入下降原因并给出分析建议；比较2026-09-01至2026-09-06与2026-09-07至2026-09-12的amount，只能作描述性观察，原因缺少对照时保持证据不足。"])
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
     snap=component_snapshot(loop);host=snap.as_dict();req=host["requirements"][0]
-    from data_agent.agent.publication.contracts import HostSnapshot
-    req['context_claim_ids']=list(req['claim_ids']);snap=freeze_host_snapshot(**host)
-    parts=[{"kind":"claim","ref":cid} for cid in req["claim_ids"]]
-    for purpose,text in [("interpretation","当前同口径比较仅描述下降；没有对照分组和干预证据，不能确证下降原因。"),("conditional_action","分析建议：先逐渠道复核原订单与退款构成；若存在记录缺漏先修复，再设计对照验证，不能据此直接增加预算。")]:parts.append({"kind":"text","purpose":purpose,"text":text,"claim_refs":req["claim_ids"]})
+    ids = [c['id'] for c in host['claims'] if c['basis_refs'][0]['receipt_id'] == rid
+           and c['target'].get('business_product', {}).get('parameters', {}).get('comparison_output') == 'comparison']
+    assert ids and set(ids) <= set(req['product_claim_ids'])
+    parts = [{'kind': 'claim', 'ref': cid} for cid in ids]
+    for purpose,text in [("interpretation","当前同口径比较仅描述下降；没有对照分组和干预证据，不能确证下降原因。"),("conditional_action","分析建议：先逐渠道复核原订单与退款构成；若存在记录缺漏先修复，再设计对照验证，不能据此直接增加预算。")]:parts.append({"kind":"text","purpose":purpose,"text":text,"claim_refs":ids})
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(encode({'schema': _CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': parts}]})).get('sections', []))
     answer=loop._accepted_answer
     (tmp_path/"i03-cross.json").write_text(json.dumps({"route":route,"audit":audit,"raw":raw,"host":host,"answer":answer,"audit_requests":audits,"error":error,"Provider":0},ensure_ascii=False,indent=2),encoding="utf-8")
     assert "600" in body and "300" in body and "-50" in body and len(audits)==1
     assert ("先逐渠道复核" in body)==(audit=="accept")
     assert answer["requirement_outcomes"][0]["status"]==("answered" if audit=="accept" else "partial")
-    assert set(req["open_purposes"])=={"interpretation","conditional_action"}
+    assert all((part["text"] in body) == (audit == "accept") for part in parts if part["kind"] == "text")
     if audit=="accept":assert "不能确证下降原因" in body and "不能据此直接增加预算" in body
 
 
@@ -299,8 +298,6 @@ def test_original_i12_data_column_and_pending_risk_cross_interfaces(engine,tmp_p
 @pytest.mark.parametrize("wording",["zh","en","terse","detailed"])
 def test_original_i03_normal_decline_advice_and_original_answer(engine,tmp_path,audit,wording):
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    from data_agent.llm.client import Response
-    from data_agent.agent.publication.contracts import encode
     frame,args,spec=_p1_comparison();content="加载附件将其命名为sales；请分析收入下降原因并给出分析建议；比较2026-09-01至2026-09-06与2026-09-07至2026-09-12的amount，仅作描述观察，缺少对照不确证原因。"
     texts=[{'purpose':'interpretation','text':'当前下降是同口径描述观察；缺少对照不能确证下降原因。'},
            {'purpose':'conditional_action','text':'分析建议：先逐渠道复核订单和退款构成；若记录缺漏先修复，再做对照验证，不能直接增加预算。'}]
@@ -329,6 +326,7 @@ def test_original_i03_normal_decline_advice_and_original_answer(engine,tmp_path,
         def chat(self,messages,system='',**kw):
             if is_publication_review(system):
                 self.audit_calls+=1;q=json.loads(messages[-1]['content'])
+                self.reviewed_texts = [p['text'] for p in q['parts'].values() if p['kind'] == 'text']
                 return _n_audit_response(q,{p['text']:audit for p in texts},
                     coverage_outcome='satisfied' if audit=='accept' else 'missing',originals=[content],proposals=self.specs)
             return super().chat(messages,system=system,**kw)
@@ -336,11 +334,13 @@ def test_original_i03_normal_decline_advice_and_original_answer(engine,tmp_path,
     assert "600" in answer["body"] and "300" in answer["body"] and "-50" in answer["body"]
     assert ("先逐渠道复核" in answer["body"])==(audit=="accept") and model.audit_calls==1
     assert answer["requirement_outcomes"][0]["status"]==("answered" if audit=="accept" else "partial")
-    assert [c for c in model.calls if c not in {'tool_search','load_data'}]==['start_analysis','compare_periods']
+    assert [c for c in model.calls if c not in {'tool_search','load_data'}]==['compare_periods']
     if wording == 'detailed':
-        retained = [part for part in answer['render_trace'] if part['kind']=='text'
-                    and part['disposition']=='accepted' and part.get('semantic_reviewed') is True]
-        assert len(retained) == (10 if audit=='accept' else 0)
+        expected = [part['text'] for part in texts]
+        assert len(expected) == 10 and model.reviewed_texts == expected
+        retained = [span_text(answer, part) for part in answer['render_trace']
+                    if part['kind'] == 'text' and part['disposition'] == 'accepted']
+        assert retained == (expected if audit == 'accept' else [])
         for part in texts: assert (part['text'] in answer['body']) == (audit=='accept')
 
 
@@ -470,15 +470,17 @@ def test_original_i04_normal_contradiction_waits_for_original_choice_before_anal
 
 @pytest.mark.parametrize('kind',['method','formula_only'])
 def test_original_i03_normal_pure_method_consultation_requests_no_data_execution(engine,tmp_path,kind):
+    from contextvars import Context
     from data_agent.agent.loop import AgentLoop
     content=("应该如何分析收入下降原因？目前没有数据，只讨论分析方法。" if kind=='method'
              else "只解释毛利率的计算公式，不分析数据，不给行动建议。")
     explanation=('先明确收入定义、观察窗口及数据完整性，再逐渠道核订单与退款构成；控制混杂并设计对照，描述性下降不证明原因。'
                  if kind=='method' else '毛利率＝（收入－成本）÷收入。收入为零时该比率未定义；公式本身不是数据结论。')
     model=_NativeOriginalModel(explanation,None,None,None,[],review_original=content)
-    loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id="original_i03_consultation")
+    session = Context()
+    loop = session.run(AgentLoop, client=model, auxiliary_llm_client=model, session_id="original_i03_consultation")
     declare_review_original(loop,original=content)
-    result=loop.run_turn_structured(content)
+    result = session.run(loop.run_turn_structured, content)
     assert explanation in result.content and loop._accepted_answer["source_snapshot"]["mode"]=="consultation"
     assert not any(part.get('purpose')=='conditional_action' for part in loop._accepted_answer['render_trace'])
     assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.pending_confirmations
@@ -520,11 +522,20 @@ def test_original_q07_explicit_classification_keeps_checks_without_name_approval
     loop,_=engine;persist_original_data(loop,'modeldata',_ml_frame(True,labels=(2,3)))
     args={'name':'modeldata','target_col':'target','features':'x,z' if case=='ready' else 'absent','method':'logistic'}
     request(loop,'已授权用modeldata的x,z预测分类target，只报告当前随机留出评估，分类名称不需要额外审批。',{'kind':'fit','scope':{'datasets':['modeldata'],'metrics':['target'],'parameters':{'classification_method':'logistic','model_output':'metrics','cv_folds':0}}})
-    rid,raw,summary=_p1_original_call(loop,route,'classification',args)
-    (tmp_path/'q07-cross.json').write_text(json.dumps({'route':route,'case':case,'raw':raw,'summary':summary,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
+    rid, raw = native_tool_receipt(loop, route, 'classification', args)
     assert not loop.context.analysis_state.pending_confirmations
-    if case=='ready':assert raw['metrics']['accuracy']>=0 and raw['data_identity']
-    else:assert raw.get('error') and not raw.get('metrics')
+    if case == 'missing_feature':
+        assert not rid and raw['error_type'] == 'invalid_features' and not raw.get('metrics')
+        assert not any(r['tool_name'] == 'classification' for r in loop.context.analysis_state.tool_receipts)
+        rid, raw = native_tool_receipt(loop, route, 'classification', {**args, 'features': 'x,z'})
+    assert rid and raw['data_identity']
+    y, pred = raw['evaluation']['y_true'], raw['evaluation']['y_pred']
+    assert len(y) == len(pred) and len(y) > 0
+    assert raw['metrics']['accuracy'] == round(sum(a == b for a, b in zip(y, pred)) / len(y), 4)
+    assert [r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'classification'] == [rid]
+    assert not loop.context.analysis_state.pending_confirmations
+    (tmp_path/'q07-cross.json').write_text(json.dumps({'route':route, 'case':case, 'receipt':rid,
+        'raw':raw, 'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 @pytest.mark.parametrize("route",["direct","registry"])
@@ -553,7 +564,7 @@ def test_original_q07_normal_explicit_classification_actual_model_and_checks(eng
     with use_agent_context(loop.context):_,_,raw,_=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])
     y=raw['evaluation']['y_true'];pred=raw['evaluation']['y_pred'];assert raw['metrics']['accuracy']==round(sum(a==b for a,b in zip(y,pred))/len(y),4)
     assert answer['requirement_outcomes'][0]['status']=='answered' and not loop.context.analysis_state.pending_confirmations
-    assert [n for n in model.calls if n not in {'tool_search','load_data'}]==['start_analysis','classification']
+    assert [n for n in model.calls if n not in {'tool_search','load_data'}]==['classification']
 
 
 def test_original_q08_normal_failed_sandbox_then_legal_result_without_business_card(engine,tmp_path):

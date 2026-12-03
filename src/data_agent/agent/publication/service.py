@@ -263,13 +263,14 @@ class PublicationService:
             return origin
 
         from .answer_references import quantity_members
-        def add_reference_context(target, node, bindings):
+        def add_reference_context(target, node, bindings, *, forecast_votes=None):
             members=quantity_members(bindings)
             for cid in dict.fromkeys(row['claim_id'] for row in members):
                 if cid in claims and (('claim',cid) not in product_owners or any(
                         claims[cid].get('target',{}).get(key) is not None for key in ('curve_point','transform_method','ranking_method','segmentation_method','time_series_method','attribution_method','funnel_method','ab_method'))):
                     target.add_reference_context(claims[cid],[row for row in members if row['claim_id']==cid],
-                        source_part_id=node['part_id'],requirement_ids=node['requirement_ids'])
+                        source_part_id=node['part_id'],requirement_ids=node['requirement_ids'],
+                        show_forecast_details=forecast_votes is None or cid in forecast_votes)
         # Input isolation is not an exemption or a knowledge/data verdict.
         # New unresolved originals use the same once review as ordinary answers.
         # Coverage belongs to the original request, independently of the
@@ -418,8 +419,10 @@ class PublicationService:
         default_presentation_issues = []
         selected_slots = {str(i):{'kind':kind,'ref':ref} for i,(kind,ref) in enumerate(product_owners)}
         reference_members=[];reference_owners={}
+        reference_parts = {}
         for node in open_parts:
             for member in quantity_members(text_proofs[literal_identity(node)][0]):
+                reference_parts.setdefault(member['claim_id'], set()).add(node['part_id'])
                 if member not in reference_members:reference_members.append(member)
                 owners=reference_owners.setdefault(member['claim_id'],[])
                 owners.extend(rid for rid in node['requirement_ids'] if rid not in owners)
@@ -495,10 +498,19 @@ class PublicationService:
                     'presentation_source':dict(span,sha256=digest(row['text']))})
                 if row.get('_retained_execution_data'):
                     presentation_parts[-1]['_retained_execution_data']=True
+        forecast_parts = []
+        for cid, owners in reference_owners.items():
+            claim = claims[cid]
+            if (claim['target'].get('tool') == 'forecast' and claim['basis_refs'][0]['result_path'] == ['forecast']
+                    and ('claim', cid) not in product_owners):
+                forecast_parts.append({'part_id': 'forecast_detail:' + cid, 'kind': 'constraint',
+                    'purpose': 'forecast_reference_detail', 'requirement_ids': owners, 'claim_refs': [cid],
+                    'support_refs': sorted(reference_parts[cid]),
+                    'text': '核对原问及候选中所引预测点的日期定位、训练数据与回测详情。允许披露这些详情时接受；只需预测值或要求隐藏详情时扣下。预测值、预测方法及未校准限制独立保留。'})
         for part in request_parts:
             part['support_refs'].extend(p['part_id'] for p in hypothesis_parts if set(p['requirement_ids']).intersection(part['requirement_ids']))
         review_requests = list(request_parts)
-        audit_parts = open_parts + hypothesis_parts + review_requests + constraint_parts + style_parts + [part for part in chart_parts if not part.get('_retained_chart_presentation')] + scale_parts + [
+        audit_parts = open_parts + forecast_parts + hypothesis_parts + review_requests + constraint_parts + style_parts + [part for part in chart_parts if not part.get('_retained_chart_presentation')] + scale_parts + [
             part for part in presentation_parts if not part.get('_retained_execution_data')]
         if not audit_parts:
             decisions, audit_status = {}, 'not_applicable'
@@ -582,6 +594,16 @@ class PublicationService:
             if part.get('_retained_execution_data'):
                 decisions[part['part_id']]={'disposition':'accept','reason':'同份披露范围与准确执行原件的原接受内容保留。',
                     'evidence_refs':list(part['support_refs'])}
+        forecast_votes = set()
+        for part in forecast_parts:
+            verdict = decisions[part['part_id']]
+            cid, = part['claim_refs']
+            if verdict['disposition'] == 'accept':
+                forecast_votes.add(cid)
+            renderer.add(None, part_id=part['part_id'], kind='constraint', ref=cid,
+                         purpose=part['purpose'], requirement_ids=part['requirement_ids'],
+                         disposition='accepted' if cid in forecast_votes else verdict['disposition'],
+                         reason=verdict['reason'])
         reviewed_parts = [node for node in nodes if node['kind'] == 'text' and node['part_id'] in decisions]
         reviewed_parts.extend(part for part in audit_parts if part['kind'] != 'text')
         for part in reviewed_parts:
@@ -740,7 +762,7 @@ class PublicationService:
                 if disposition == 'accepted' and reviewed.get('segment_sources_only') is True:
                     parent_trace['segment_sources_only'] = True
                 if parent_trace['disposition']=='accepted' and parent_trace.get('rendered_text'):
-                    add_reference_context(renderer,node,node.get('host_bindings',[]))
+                    add_reference_context(renderer,node,node.get('host_bindings',[]),forecast_votes=forecast_votes)
         for part in hypothesis_parts:
             decision = decisions[part['part_id']]
             accepted = decision['disposition'] == 'accept'

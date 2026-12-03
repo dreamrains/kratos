@@ -1116,10 +1116,13 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     dates = [date.isoformat() for date in pd.date_range('2026-09-01', periods=30)]
     persist_original_data(loop, 'orders', pd.DataFrame({'day': dates + (['bad'] if partial else []), 'amount': list(range(1, 31)) + ([999] if partial else [])}))
     original = 'Compute the original auto forecast; publish only the second future point and retain the uncalibrated prediction limitation.'
+    if disclosure == 'future_only':
+        original += ' Withhold calendar dates, training history and backtest details.'
+    else:
+        original += ' Include the timestamp of that point and the original training and backtest details.'
     root = native_operation_request(loop, original, ['forecast'])
     declaration = {'kind': 'forecast', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'parameters': {'forecast_periods': 3, 'forecast_date_col': 'day', 'forecast_method': 'auto', 'forecast_output': 'forecast'}}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    window = {'period_a': '2026-09-01~2026-09-30', 'period_b': '2026-10-02~2026-10-02', 'filters': {'date_column': 'day'}} if disclosure == 'history_and_selected' else {'start_date': '2026-10-02', 'end_date': '2026-10-02', 'filters': {'date_column': 'day'}}
     args = {'name': 'orders', 'target_col': 'amount', 'date_col': 'day', 'periods': 3, 'method': 'auto'}
     author = loop.auxiliary_llm_client or loop.client
     calls = []
@@ -1158,7 +1161,13 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
             votes = {}
             for key, part in request['parts'].items():
                 shown = part['text']
-                if part['kind'] == 'text' and shown == heading_text:
+                if part.get('purpose') == 'forecast_reference_detail':
+                    assert '2026-10-02T00:00:00' in request['rendered_candidate']
+                    assert '| 回测拟合训练点数 | 27 |' in request['rendered_candidate']
+                    assert '| 留出验证点数 | 3 |' in request['rendered_candidate']
+                    self.detail_votes = getattr(self, 'detail_votes', []) + [disclosure]
+                    keep = disclosure == 'history_and_selected'
+                elif part['kind'] == 'text' and shown == heading_text:
                     keep = accept_heading
                 elif part['kind'] == 'text':
                     match = re.fullmatch(r'Second future point: ([0-9.]+)\. The original prediction band remains uncalibrated; this is not an observed value\.', shown)
@@ -1178,6 +1187,10 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     response = Response(text=heading_text + '\n\n' + markdown_from_typed({'products': [], 'content': [content]}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
+    assert reviewer.detail_votes == [disclosure]
+    if accept_value:
+        vote, = [row for row in loop._accepted_answer['render_trace'] if row.get('purpose') == 'forecast_reference_detail']
+        assert vote['disposition'] == ('accepted' if disclosure == 'history_and_selected' else 'reject')
     if retain:
         original_candidate = deepcopy(loop._accepted_answer)
         old_contexts = [row for row in original_candidate['render_trace'] if row.get('scope_bindings')]
@@ -1255,7 +1268,25 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     sibling['host_bindings'][0]['proof']['path'] = [0, 'yhat']
     assert all((not any((member in method_context_members(answer, row) for member in quantity_members(sibling['host_bindings']))) for row in contexts))
     assert all((span_text(answer, row) in public['body'] for row in contexts)) and (not public['claims']) and (len(calls) == 2)
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
     saved = load_session(loop.session_id)
+    reply, = [m for m in saved['messages'] if m.get('answer_id') == reference['answer_id']]
+    assert 'Second future point: 32.' in body and 'band remains uncalibrated' in body
+
+    def refresh():
+        app = create_app()
+        app.config['agent_manager'] = AgentManager(client_factory=lambda **_: object())
+        with app.test_client() as http:
+            detail = http.get('/api/sessions/' + loop.session_id)
+            evidence = http.get('/api/sessions/' + loop.session_id + '/replies/' + reply['reply_id'] + '/evidence')
+            assert detail.status_code == evidence.status_code == 200
+            message, = [m for m in detail.get_json()['messages'] if m.get('answer_id') == answer['answer_id']]
+            assert message['content'] == evidence.get_json()['body'] == body
+
+    Context().run(refresh)
+    if not allowed:
+        assert '2026-10-02T00:00:00' not in body and '留出验证点数' not in body
     assert '实际预测方法' in public['body'] and ('回测拟合训练点数' in public['body']) == allowed
     assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes() == raw and len(calls) == 2
 
