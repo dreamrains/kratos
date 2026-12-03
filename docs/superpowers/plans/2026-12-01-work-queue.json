@@ -144,7 +144,7 @@
     },
     {
       "id": "P5-19／B.6 历史图表（原 Q33）",
-      "what": "历史 writer 的源码执行及其缺件跳过已退出。当前 writer 的标题、路径、冲突与失败回滚见证保留",
+      "what": "历史 writer 的源码执行及其缺件跳过已退出。当前 writer 的标题、路径、冲突与失败回滚见证保留；散点缺轴的失败与独立会话成功图分别核回执，具名证据、三点坐标和正式 HTML 下载已复验。",
       "evidence": "`test_publication_runtime_chart_artifact_writes` 与原件差异"
     },
     {

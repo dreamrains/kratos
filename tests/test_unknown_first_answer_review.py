@@ -115,6 +115,71 @@ def test_original_consultation_and_review_share_one_physical_budget(engine, tmp_
         assert all(r['status'] != 'answered' for r in answer['requirement_outcomes'])
 
 
+@pytest.mark.parametrize('route', ['direct', 'sdk'])
+@pytest.mark.parametrize('streaming', [False, True])
+@pytest.mark.parametrize('tool,args', [('describe_dataset', {'name':'orders'}),
+    ('run_python', {'code':"get_dataset('orders')['amount'].sum()"})])
+def test_original_consultation_observes_the_actual_proposal_and_dataset_use(engine, route, streaming, tool, args):
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.llm.client import Response, ToolCall
+    from tests.support.publication_inputs import read_original_frame
+    from tests.support.publication_runtime import _NativeProductModel
+
+    original = '只解释相关与因果，不计算我的数据'
+    explanation = '相关描述变量共同变化，不能单凭关联证明因果；因果解释需要研究设计、混杂控制和可核依据。这里没有计算当前数据。'
+    loop, _ = engine
+    before = read_original_frame(loop, 'orders').copy(deep=True)
+    assert len(before) == 12
+    offered = []
+
+    class OriginalAuthor(_NativeProductModel):
+        model_id = 'local/original-consultation'
+
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if is_publication_review(system):
+                view = json.loads(messages[-1]['content'])
+                self.audit_requests.append(view)
+                assert {p['text'] for p in view['parts'].values()} == {original, explanation}
+                rows = [c for c in view['claims'] if c.get('dataset') == 'orders' and c.get('label') == '记录数']
+                if tool == 'describe_dataset':
+                    assert len(rows) == 1 and rows[0]['value'] == 12
+                    assert rows[0]['id'] in view['unselected_evidence']
+                else:
+                    assert not rows
+                decisions = {key: {'disposition': 'gap' if rows else 'accept',
+                    'reason': '实际已读取原表，未计算的说法与回执冲突。' if rows else '解释限于原概念，未引用数据结果。'}
+                    for key in view['parts']}
+                return Response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
+            offered.append({t.get('function',t)['name'] for t in tools or []})
+            if len(offered) == 1:
+                return Response(tool_calls=[ToolCall('original_bad_call', tool, dict(args))])
+            assert len(offered) == 2
+            return Response(text=explanation)
+
+    author = OriginalAuthor('', None, None, None, [])
+    _install(loop, author, route)
+    if streaming:
+        events = list(loop.stream_turn(original))
+        assert all(e['type'] not in {'error','suspended'} for e in events)
+        body = ''.join(e['text'] for e in events if e['type'] == 'text_delta')
+    else:
+        body = loop.run_turn_structured(original).content
+    assert len(offered) == 2 and len(author.audit_requests) == 1
+    assert (tool in offered[0]) == (tool == 'describe_dataset')
+    attempt, = [m for m in loop.messages if m.get('tool_call_id') == 'original_bad_call']
+    state = loop.context.analysis_state
+    assert [r['tool_name'] for r in state.tool_receipts] == (['describe_dataset'] if tool == 'describe_dataset' else [])
+    if tool == 'run_python':
+        assert attempt['tool_issue']['code'] == 'tool_not_offered'
+    else:
+        assert 'tool_issue' not in attempt and state.tool_receipts[0]['arguments']['name'] == 'orders'
+    assert read_original_frame(loop, 'orders').equals(before)
+    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert body == answer['body'] and answer['audit_status'] == 'reviewed'
+    assert (explanation in body) == (tool == 'run_python')
+    assert all((r['status'] == 'answered') == (tool == 'run_python') for r in answer['requirement_outcomes'])
+
+
 @pytest.mark.parametrize("case", ["concept", "cold", "mixed", "upload"])
 def test_ordinary_consultation_and_retired_override_through_original_entry(engine, case):
     from data_agent.llm.client import LLMClient, _request_purpose

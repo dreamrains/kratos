@@ -234,36 +234,65 @@ def test_original_i03_decline_and_advice_cross_interfaces(engine,tmp_path,route,
 @pytest.mark.parametrize("route,case",[(r,c) for r in ["direct","registry"] for c in ["no_data","missing_column","high_risk"]]+[("automatic","high_risk")])
 def test_original_i12_data_column_and_pending_risk_cross_interfaces(engine,tmp_path,route,case):
     from data_agent.tools.data_io import _record_trust_workflow
-    from data_agent.agent.confirmation.models import UserConfirmationRequired, SuspendedForConfirmation
-    from data_agent.tools.interaction import ask_user_question
-    from tests.test_trusted_publication_runtime import request,draft
-    loop,_=engine;frame,args,spec=_p1_comparison()
-    if case=="no_data":loop.context.workspace.remove("orders")
-    else:persist_original_data(loop,"sales",frame.drop(columns="amount") if case=="missing_column" else frame)
-    if case=="high_risk":
-        state=loop.context.analysis_state;state.set_active_dataset("sales");state.active_scope["active_mode"]="data_loaded"
-        _record_trust_workflow(session_id=loop.session_id,state=state,dataset="sales",df=loop.context.workspace.get("sales"),applied=[],needs_confirm=[{"column":"amount","action":"ambiguous_numeric","requires_confirmation":True,"reason":"Amount unit requires business confirmation."}],quality={"quality_score":90},interpretation_data={"columns_classified":{"time_columns":["day"],"key_metrics":["amount"]}},detail_path="")
-    request(loop,"分析sales的amount在2026-09-01至06与07至12的变化；无数据或缺amount不能补造，高风险单位未确认前不得正式计算。",[spec])
-    suspended=None
-    if case=="high_risk":
-        payload={"question":"amount单位仍需原业务确认","confirmation_type":"scope_confirmation","blocking_reason":"原清洗记录指出amount风险，当前交付依赖该字段。","options":[{"label":"元","value":"yuan"},{"label":"暂不确认","value":"unconfirmed"}]}
-        if route=="automatic":suspended=confirmation_runtime.suspend_required_question(loop, payload,source="native_input_fields",operation="scope_confirmation")
-        else:
-            try:native_tool_receipt(loop,route,'ask_user_question',payload)
-            except UserConfirmationRequired as signal:suspended=confirmation_runtime.suspend_confirmation(loop, signal,turn_id=loop._publication_turn_id)
-        assert isinstance(suspended,SuspendedForConfirmation)
-        rid,raw,summary="",None,"not dispatched: pending actual confirmation"
+    from tests.support.publication_runtime import native_operation_request
+    loop, cfg = engine
+    frame, args, _ = _p1_comparison()
+    args['metrics'] = ['amount']
+    question = "分析sales的amount在2026-09-01至06与07至12的变化；无数据或缺amount不能补造，高风险单位未确认前不得正式计算。"
+    if case != 'no_data':
+        persist_original_data(loop, 'sales', frame.drop(columns='amount') if case == 'missing_column' else frame)
+    native_operation_request(loop, question, ['compare_periods', 'ask_user_question'])
+    state = loop.context.analysis_state
+    if case == 'high_risk':
+        _record_trust_workflow(session_id=loop.session_id, state=state, dataset='sales',
+            df=read_original_frame(loop, 'sales'), applied=[], needs_confirm=[{'column':'amount',
+                'action':'ambiguous_numeric','requires_confirmation':True,'reason':'Amount unit requires business confirmation.'}],
+            quality={'quality_score':90}, interpretation_data={'columns_classified':{'time_columns':['day'],'key_metrics':['amount']}}, detail_path='')
+        service = confirmation_runtime.confirmation_service(loop)
+        if route in {'direct', 'registry'}:
+            # Preserve the original author's two choices. This answer cannot
+            # stand in for the producer's independently bound field decision.
+            proposal = {'question':'amount单位仍需原业务确认', 'confirmation_type':'scope_confirmation',
+                'blocking_reason':'原清洗记录指出amount风险，当前交付依赖该字段。',
+                'options':[{'label':'元','value':'yuan'},{'label':'暂不确认','value':'unconfirmed'}]}
+            record_id, asked = native_tool_receipt(loop, route, 'ask_user_question', proposal)
+            assert not record_id and asked['status'] == 'suspended', asked
+            proposed = service.checkpoint(loop.session_id)
+            assert proposed.question == proposal['question']
+            assert [(option.label, option.value) for option in proposed.options] == [('元','yuan'),('暂不确认','unconfirmed')]
+            chosen = service.respond(loop.session_id, proposed.confirmation_id, 'yuan', proposed.version, 'choose-yuan')
+            assert chosen.response == 'yuan'
+        rid, result = native_tool_receipt(loop, route, 'compare_periods', args)
+        assert not rid and result['status'] == 'suspended', result
+        card = service.checkpoint(loop.session_id)
+        assert 'sales：amount' in card.question
+        assert card.resolution_params['confirmation_type'] == 'data_quality_confirmation'
+        assert card.resolution_params['host_risk_fields'] == ['amount']
+        assert card.resolution_params['host_affected_routes'] == ['compare_periods']
+        assert not any(r['tool_name'] == 'compare_periods' for r in state.tool_receipts)
+        resolved = service.respond(loop.session_id, card.confirmation_id, 'amount 的业务单位是元。',
+                                   card.version, 'amount-unit-in-yuan')
+        assert resolved.response == 'amount 的业务单位是元。' and resolved.status.value == 'resolved'
     else:
-        from data_agent.agent.publication.contracts import ContractError
-        if route=='direct' or case=='no_data':
-            with pytest.raises(ContractError) as refused:_p1_original_call(loop,route,'compare_periods',args)
-            assert refused.value.code=='receipt_persistence'
-            rid,raw,summary='',None,str(refused.value)
-        else:rid,raw,summary=_p1_original_call(loop,route,'compare_periods',args)
-    snap=component_snapshot(loop);host=snap.as_dict();body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []))
-    (tmp_path/"i12-cross.json").write_text(json.dumps({"route":route,"case":case,"raw":raw,"summary":summary,"host":host,"body":body,"error":error,"confirmation":vars(suspended) if suspended else None,"Provider":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
-    assert not host["requirements"][0]["claim_ids"] and host["requirements"][0]["pending_deliveries"]
-    if case=="high_risk":assert not loop.context.analysis_state.tool_receipts and confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
+        rid, result = native_tool_receipt(loop, route, 'compare_periods', args)
+        assert not rid and result['code'] == ('dataset_missing' if case == 'no_data' else 'invalid_parameter'), result
+        assert not any(r['tool_name'] == 'compare_periods' for r in state.tool_receipts)
+        path = cfg.workspace_resolved / 'inbox' / 'sales-confirmed.csv'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        frame.to_csv(path, index=False)
+        loaded, data = load_original_input(loop, path, 'sales', action='load_data' if case == 'no_data' else 'reload_data')
+        assert loaded and data['status'] == 'loaded', data
+        native_operation_request(loop, question, ['compare_periods'])
+    assert not state.accepted_answers
+    measured, data = native_tool_receipt(loop, route, 'compare_periods', args)
+    assert measured, data
+    metric = data['metrics']['amount']
+    assert (metric['period_a'], metric['period_b'], metric['diff']) == (600, 300, -300)
+    assert data['observation']['source_rows'] == 12
+    receipts = [r for r in state.tool_receipts if r['tool_name'] == 'compare_periods']
+    assert [r['id'] for r in receipts] == [measured]
+    (tmp_path/'i12-cross.json').write_text(json.dumps({'original': question, 'route':route,'case':case,
+        'first':result,'recovery':data,'receipt':measured}, ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 @pytest.mark.parametrize("audit",["accept","reject"])

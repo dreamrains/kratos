@@ -64,6 +64,52 @@ def test_s3_chart_error_actual_method_and_native_field_admission_agree(engine,ro
      'admission_refusal':refusal,'receipts':loop.context.analysis_state.tool_receipts,'Provider':0})
 
 
+@pytest.mark.parametrize('fault', ['unbound','session','arguments','plan','digest','step','requirement',
+                                    'delivery','identity','source','error_type'])
+def test_refused_scatter_cannot_acquire_another_chart_dispatch(engine, fault):
+    from data_agent.agent.publication.facts import load_execution_binding
+    from tests.support.publication_runtime import native_operation_request
+
+    loop, cfg = engine
+    persist_original_data(loop, 'error_input', _chart_error_frame('scatter_incomplete'))
+    valid = dict(_chart_error_args('scatter_incomplete', 'error_input'), y_col='b')
+    native_operation_request(loop, '按 c 与 b 画原散点图。', ['create_chart'])
+    previous, product = native_tool_receipt(loop, 'automatic', 'create_chart', valid)
+    assert previous and 'error' not in product, product
+    state = loop.context.analysis_state
+    old_receipt = next(r for r in state.tool_receipts if r['id'] == previous)
+    binding = load_execution_binding(loop.context, old_receipt)
+    raw = (cfg.sessions_resolved / loop.session_id / old_receipt['detail_ref']['path']).read_bytes()
+
+    native_operation_request(loop, '交付指定图表，明确失败原因', ['create_chart'])
+    args = _chart_error_args('scatter_incomplete', 'error_input')
+    refused, failure = native_tool_receipt(loop, 'automatic', 'create_chart', args)
+    assert not refused and failure['code'] == 'incomplete_scatter_axes'
+    before = deepcopy(state.answer_requirements), deepcopy(state.tool_receipts)
+    if fault == 'unbound':
+        binding = None
+    elif fault == 'session':
+        binding['producer_binding']['session_id'] = 'other'
+    elif fault == 'arguments':
+        args = valid
+    elif fault == 'identity':
+        binding['input_data_identities']['error_input']['version_id'] = 'other'
+    elif fault == 'source':
+        args = dict(args, data='orders')
+    elif fault == 'error_type':
+        failure = dict(failure, error_type='untrusted')
+    else:
+        # These archived identities have no authority over a new request.
+        key = {'plan':'plan_id','digest':'plan_sha256','step':'step_id',
+               'requirement':'requirement_ids','delivery':'required_delivery_ids'}[fault]
+        binding[key] = ['other'] if key.endswith('_ids') else 'other'
+    recorded = loop._record_turn_tool_result('create_chart', json.dumps(failure), args,
+        'borrowed-chart-proof', failure, execution_binding=binding)
+    assert not recorded and (state.answer_requirements, state.tool_receipts) == before
+    assert not state.accepted_answers
+    assert (cfg.sessions_resolved / loop.session_id / old_receipt['detail_ref']['path']).read_bytes() == raw
+
+
 @pytest.mark.parametrize('case', _S3_CHART_ERROR_CASES + ['scatter_independent'])
 def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(detached_engine, monkeypatch, case):
     import plotly.graph_objects as go
@@ -73,7 +119,6 @@ def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(detached_en
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response
-    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
     _, cfg = detached_engine
 
     def no_png(*a, **kw):
@@ -81,7 +126,8 @@ def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(detached_en
     monkeypatch.setattr(go.Figure, 'to_image', no_png)
     content = '加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。'
     p = _chart_error_args(case, 'experiment')
-    p.update({'y_col': 'b'} if case == 'scatter_independent' else {})
+    if case == 'scatter_independent':
+        p.update(y_col='b', purpose='evidence', evidence_ids='$source_count')
     raw = _chart_error_frame(case).to_csv(index=False).encode()
 
     class Model(_NativeProductModel):
@@ -90,8 +136,13 @@ def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(detached_en
             super().__init__(*args, batch_actions=False, **kwargs)
 
         def chat(self, messages, system='', **kw):
-            r = super().chat(messages, system=system, **kw)
-            return r
+            response = super().chat(messages, system=system, **kw)
+            if '</accepted_answer_contract>\n' in system and not response.tool_calls:
+                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                self.final_products = {slot: (r['kind'], r.get('ref'), (r.get('target') or {}).get('tool'),
+                    (r.get('target') or {}).get('dataset')) for slot, r in model_product_slots(view).items() if r['kind'] == 'artifact'}
+                self.final_markdown = response.text
+            return response
     first_arguments = _chart_error_args('scatter_incomplete', 'experiment') if case == 'scatter_independent' else p
     model = Model(content, 'experiment', 'create_chart', first_arguments, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], expected_result_available=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
@@ -134,7 +185,7 @@ def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(detached_en
     answer = read_answer(sid, saved['messages'][-1]['answer_ref'])
     html = list((root / 'charts').glob('*.html'))
     assert [value['status'] for kind, value in later if kind == 'turn_end'] == ['completed'] and len(html) == 1
-    assert answer['requirement_outcomes'][0]['status'] == 'answered' and model.calls.count('create_chart') == 1
+    assert answer['requirement_outcomes'][0]['status'] == 'answered' and model.calls.count('create_chart') == 1, (model.final_products, model.final_markdown, answer['issues'])
     metadata = json.loads(html[0].with_suffix('.json').read_text('utf-8'))
     figure = metadata['figure']
     assert len(figure['data']) == 1 and figure['data'][0]['type'] == 'scatter'
