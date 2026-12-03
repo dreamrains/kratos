@@ -462,7 +462,8 @@
                         <p x-show="sessionReadOnly" class="px-4 text-sm text-stone-500" x-text="sessionReadOnlyReason || '历史会话仅供查阅，请新建会话开始分析。'"></p>
                         <textarea x-ref="inputBox" x-model="inputText" @keydown.enter="if(!$event.shiftKey) { $event.preventDefault(); sendMessage() }"
                                   placeholder="描述你的数据分析任务..." rows="1"
-                                  class="composer-input w-full resize-none bg-transparent px-4 pr-24 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed" :disabled="sessionReadOnly"></textarea>
+                                  class="composer-input w-full resize-none bg-transparent px-4 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
+                                  :class="isLoading && (inputText.trim() || uploadedFiles.length) ? 'pr-32' : 'pr-24'" :disabled="sessionReadOnly"></textarea>
                         <div class="composer-actions absolute right-2 flex items-center gap-1">
                             <label class="composer-icon-btn hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-400 hover:text-stone-600 dark:hover:text-stone-300 cursor-pointer transition-colors" :class="{ 'animate-pulse text-brand-500': isUploading }">
                                 <svg x-show="!isUploading" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>
@@ -473,6 +474,12 @@
                             <button x-show="isLoading" @click="interruptTurn()" aria-label="停止生成"
                                     class="composer-icon-btn bg-red-500 text-white hover:bg-red-600 transition-colors shadow-sm">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                            </button>
+                            <button x-show="isLoading && (inputText.trim() || uploadedFiles.length)" @click="interruptTurn(true)"
+                                    title="停止本轮，优先发送当前输入" aria-label="停止本轮并转向此输入"
+                                    :disabled="sessionReadOnly || isUploading || _sessionStates[currentSessionId]?.runStatus !== 'running'"
+                                    class="composer-icon-btn text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 18v-4a5 5 0 015-5h11m-5-5 5 5-5 5"/></svg>
                             </button>
                             <!-- Send button -->
                             <button x-show="!isLoading || inputText.trim() || uploadedFiles.length" @click="sendMessage()" :aria-label="isLoading ? '加入队列' : '发送消息'" :disabled="sessionReadOnly || isUploading || (!inputText.trim() && !uploadedFiles.length)"

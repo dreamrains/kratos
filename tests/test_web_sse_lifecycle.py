@@ -149,6 +149,62 @@ async function queuedAttachmentKeepsItsOwnerAfterPendingMigration() {
   await initial;
 }
 
+async function observedQueueDrainsAfterSwitchAndRedirectWaitsForTerminal(redirect) {
+  const {app,state,question,answer} = observerFixture();
+  let run = {session_id:'session-a',turn_id:'first',status:'running',updated_at:'1'};
+  const posts = [];
+  const stops = [];
+  fetchImpl = async (url, request) => {
+    if (url === '/api/chat/interrupt') {
+      stops.push(JSON.parse(request.body));
+      run = {...run,status:'cancelling',updated_at:'2'};
+      return jsonResponse({status:'cancelling'});
+    }
+    if (url === '/api/chat') {
+      posts.push(JSON.parse(request.body));
+      return streamResponse(completeSSE);
+    }
+    if (url === '/api/sessions/session-a/run-state') return jsonResponse(run);
+    if (url === '/api/sessions/session-a') {
+      return jsonResponse({session_id:'session-a',history_revision:1,
+        messages:run.status === 'completed' ? [question,answer] : [question],run_state:run});
+    }
+    assert.ok(url.startsWith('/api/sessions/session-b'),url);
+    return jsonResponse({session_id:'session-b',messages:[{role:'user',content:'B original'}],
+      run_state:{session_id:'session-b',status:'idle'},project_name:'B project'});
+  };
+  app.showToast = () => {};
+  await app._loadObservedSession('session-a',state);
+  app.inputText = 'ordinary input for A';
+  await app.sendMessage();
+  if (redirect) {
+    app.inputText = 'priority input for A';
+    app.uploadedFiles = [{upload_id:'priority-ticket',filename:'priority.csv'}];
+    await app.interruptTurn(true);
+    assert.deepStrictEqual(stops,[{session_id:'session-a',turn_id:'first'}]);
+  }
+  assert.strictEqual(posts.length,0);
+  await app.switchSession('session-b');
+  app.inputText = 'unsent B draft';
+  assert.ok(state._runWatcher, 'session A retained its queued work after switching');
+  run = {...run,status:redirect ? 'cancelled' : 'completed',updated_at:'3'};
+  try {
+    await state._runWatcher.wake();
+    assert.deepStrictEqual(posts[0],redirect ? {session_id:'session-a',
+      message:'priority input for A\n分析文件: priority.csv',
+      uploads:[{upload_id:'priority-ticket',filename:'priority.csv'}]}
+      : {session_id:'session-a',message:'ordinary input for A'});
+    assert.strictEqual(app.currentSessionId,'session-b');
+    assert.strictEqual(app.inputText,'unsent B draft');
+    assert.strictEqual(app.activeProjectName,'B project');
+    assert.strictEqual(app.turns[0].content,'B original');
+    if (!redirect) assert.strictEqual(stops.length,0);
+  } finally {
+    app._stopRunObserver('session-a');
+    app._stopRunObserver('session-b');
+  }
+}
+
 async function normalChatUsesOneCompletionRefresh() {
   const app = makeApp();
   const analysisCalls = [];
@@ -1248,6 +1304,8 @@ const scenarios = {
   execution_notice: executionNoticesSurviveReplayWithoutDuplication,
   normal_chat: normalChatUsesOneCompletionRefresh,
   queued_attachment_owner: queuedAttachmentKeepsItsOwnerAfterPendingMigration,
+  observed_queue_owner: () => observedQueueDrainsAfterSwitchAndRedirectWaitsForTerminal(false),
+  explicit_redirect_owner: () => observedQueueDrainsAfterSwitchAndRedirectWaitsForTerminal(true),
   upload_file_refs: uploadedFileReferencesAreAddedExactlyOnce,
   confirmation_resume: confirmationResumeUsesCompletionRefresh,
   chunked_sse: chunkedSSEPreservesEventStateAndFlushesEOF,
@@ -1287,6 +1345,8 @@ const scenarios = {
         "resolved_confirmation_history",
         "normal_chat",
         "queued_attachment_owner",
+        "observed_queue_owner",
+        "explicit_redirect_owner",
         "upload_file_refs",
         "terminal_before_eof",
         "silent_sse_recovery",

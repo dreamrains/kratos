@@ -502,7 +502,7 @@ function chatApp() {
         async newSession(projectName = '') {
             if (this.isLoading && !confirm('任务正在运行，确认新建会话？')) return;
             this._saveCurrentState();
-            this._stopRunObserver(this.currentSessionId);
+            if (!this._hasQueuedInput(this.currentSessionId)) this._stopRunObserver(this.currentSessionId);
             this._sessionViewGeneration += 1;
             this.currentSessionId = null;
             this.sessionReadOnly = false;
@@ -527,7 +527,7 @@ function chatApp() {
             }
             // Save current session state (allows background SSE to keep running)
             this._saveCurrentState();
-            this._stopRunObserver(this.currentSessionId);
+            if (!this._hasQueuedInput(this.currentSessionId)) this._stopRunObserver(this.currentSessionId);
             const viewGeneration = ++this._sessionViewGeneration;
             this.currentSessionId = sessionId;
             this._analysisRequestGeneration += 1;
@@ -565,6 +565,7 @@ function chatApp() {
             // Immediately remove from local sessions array for instant UI update
             this.sessions = this.sessions.filter(s => s.session_id !== sessionId);
             this._stopRunObserver(sessionId);
+            if (res.ok) this.queuedInput = this.queuedInput.filter(item => item.sessionId !== sessionId);
             delete this._sessionStates[sessionId];
             if (this.currentSessionId === sessionId) {
                 this.currentSessionId = null;
@@ -766,6 +767,16 @@ function chatApp() {
         // --- Chat ---
 
         queuedInput: [],
+        _hasQueuedInput(sessionId) {
+            return this.queuedInput.some(item => item.sessionId === sessionId);
+        },
+        _queueInput(text, uploads, next = false) {
+            const item = {sessionId: this.currentSessionId, text, uploads};
+            if (next) this.queuedInput.unshift(item);
+            else this.queuedInput.push(item);
+            this.inputText = '';
+            this.uploadedFiles = [];
+        },
         _drainQueuedInput(sessionId, state) {
             if (state.isLoading || state._localStreamActive || state.readOnly
                 || !['completed', 'failed', 'cancelled', 'idle'].includes(state.runStatus)) return;
@@ -779,13 +790,13 @@ function chatApp() {
             const text = this.inputText.trim();
             if (this.sessionReadOnly || this.isUploading || (!text && !this.uploadedFiles.length)) return;
             const uploads = this.uploadedFiles.map(({upload_id, filename}) => ({upload_id, filename}));
-            this.inputText = '';
             if (this.isLoading) {
-                this.queuedInput.push({sessionId: this.currentSessionId, text, uploads});
-                this.uploadedFiles = [];
+                this._queueInput(text, uploads);
+                this._watchRunState(this.currentSessionId, this._getSessionState(this.currentSessionId));
                 this.showToast('已排队，本轮结束后自动发送');
                 return;
             }
+            this.inputText = '';
             if (!this.currentSessionId) this.currentSessionId = '_pending_';
             this._saveCurrentState();
             return this._sendSessionMessage(this.currentSessionId, text, uploads);
@@ -902,9 +913,7 @@ function chatApp() {
                 // turn_end already refreshed this generation before EOF.
                 // Only a stream without that terminal needs the fallback read.
                 if (needsCompletionRefresh) await this._refreshCompletedSession(completedSessionId);
-                if (completedSessionId === this.currentSessionId) {
-                    this._watchRunState(completedSessionId, state, state.isLoading);
-                }
+                this._watchRunState(completedSessionId, state, state.isLoading);
                 this._drainQueuedInput(completedSessionId, state);
                 requestAnimationFrame(() => {
                     const el = document.getElementById('messages-container');
@@ -1165,11 +1174,17 @@ function chatApp() {
             this.resumeConfirmation('cancelled', c);
         },
 
-        async interruptTurn() {
+        async interruptTurn(redirect = false) {
             if (!this.currentSessionId) return;
             const sid = this.currentSessionId;
             const state = this._getSessionState(sid);
-            if (state._interruptPending || !confirm('停止当前对话？此操作无法撤销。')) return;
+            if (state._interruptPending || state.runStatus !== 'running') return;
+            if (redirect) {
+                const text = this.inputText.trim();
+                if (this.sessionReadOnly || this.isUploading || (!text && !this.uploadedFiles.length)) return;
+                const uploads = this.uploadedFiles.map(({upload_id, filename}) => ({upload_id, filename}));
+                this._queueInput(text, uploads, true);
+            } else if (!confirm('停止当前对话？此操作无法撤销。')) return;
             state._interrupted = true;
             state._interruptPending = true;
             state._snapshotGeneration += 1;
@@ -1269,7 +1284,7 @@ function chatApp() {
         },
 
         _observationIsCurrent(sid, state, generation, viewGeneration) {
-            return this.currentSessionId === sid && this._sessionStates[sid] === state
+            return (this.currentSessionId === sid || this._hasQueuedInput(sid)) && this._sessionStates[sid] === state
                 && this._sessionViewGeneration === viewGeneration
                 && (state.runGeneration || 0) === generation && !state._localStreamActive && !state._interruptPending;
         },
@@ -1298,21 +1313,22 @@ function chatApp() {
             // read. The next cheap poll reads B's history once, after B began.
             // This also covers history-read -> run-state-read inside GET session.
             state._historyRunKey = observedRun ? this._runStateKey(observedRun) : null;
-            this.sessionReadOnly = data.read_only === true;
-            state.readOnly = this.sessionReadOnly;
+            state.readOnly = data.read_only === true;
             state.readOnlyReason = data.read_only_reason || '';
-            this.activeProjectName = data.project_name || '';
             state.tokenPct = data.token_usage?.pct || 0;
             state.tokenSupported = !!data.token_usage;
             this._applyRunState(sid, state, data.run_state || observedRun || {});
-            if (!this.sessionReadOnly) {
+            if (!state.readOnly) {
                 this._restoreActiveConfirmation(state, data.active_confirmation);
                 this._restoreHistoricalConfirmations(state, data.historical_confirmations, previousConfirmations);
             }
-            this._restoreState(sid);
-            this.turns = [...state.turns];
-            this.connectionError = '';
-            if (historyChanged) this._scrollToBottom();
+            if (this.currentSessionId === sid) {
+                this.activeProjectName = data.project_name || '';
+                this._restoreState(sid);
+                this.turns = [...state.turns];
+                this.connectionError = '';
+                if (historyChanged) this._scrollToBottom();
+            }
             return true;
         },
 
@@ -1329,7 +1345,7 @@ function chatApp() {
                 || (run.session_id && run.session_id !== sid)) return false;
             if (this._runStateKey(run) === state._historyRunKey) {
                 const loaded = this.analysisState?.inflight_revision;
-                if (run.status === 'running' && run.product_revision > 0
+                if (this.currentSessionId === sid && run.status === 'running' && run.product_revision > 0
                     && (loaded?.turn_id !== run.turn_id || loaded.version < run.product_revision)) {
                     await this.loadAnalysisState(sid);
                 }
@@ -1354,19 +1370,19 @@ function chatApp() {
         },
 
         _watchRunState(sid, state, immediate = true) {
-            if (!sid || sid === '_pending_' || this.currentSessionId !== sid) return;
+            if (!sid || sid === '_pending_' || (this.currentSessionId !== sid && !this._hasQueuedInput(sid))) return;
             if (state._runWatcher) {
                 if (immediate) state._runWatcher.wake();
                 return;
             }
-            // Observe the visible session even while idle: another client can
-            // begin a run. Only the small durable status is polled; history and
-            // current product projections are read on a run/status/revision change.
+            // Observe visible runs and sessions with pending input. Read history
+            // when durable status or revision changes; only the visible view
+            // consumes its current product projection.
             const watcher = {timer: null, busy: false, stopped: false, wake: null};
             state._runWatcher = watcher;
             const poll = async () => {
                 if (watcher.stopped || watcher.busy) return;
-                if (this.currentSessionId !== sid || this._sessionStates[sid] !== state) {
+                if ((this.currentSessionId !== sid && !this._hasQueuedInput(sid)) || this._sessionStates[sid] !== state) {
                     watcher.stopped = true;
                     if (state._runWatcher === watcher) state._runWatcher = null;
                     return;
@@ -1377,7 +1393,8 @@ function chatApp() {
                 try {
                     if (!state._localStreamActive && !document.hidden) await this._observeRunState(sid, state);
                 } catch (error) {
-                    if (!watcher.stopped && this._observationIsCurrent(sid, state, generation, viewGeneration))
+                    if (!watcher.stopped && this.currentSessionId === sid
+                        && this._observationIsCurrent(sid, state, generation, viewGeneration))
                         this.connectionError = `执行状态暂不可用：${error.message}`;
                 } finally {
                     watcher.busy = false;
