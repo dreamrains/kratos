@@ -15,10 +15,6 @@ def _save_native_case_observation(tmp_path,loop,name,**observations):
 def _s1_register(loop, content, specs):
     # Unit method setup with independently authored obligations on a real root.
     from tests.support.publication_runtime import declare_review_original,native_operation_request
-    # Persist only the previously explicit component read scope before reset.
-    if loop.context.workspace_scope and loop.context.workspace_scope.phase=='execution':
-        for name in loop.context.workspace.list_datasets():loop.context.workspace.persist_dataset(loop.session_id,name)
-        loop.context.workspace.save_meta(loop.session_id)
     root=native_operation_request(loop,content,[])
     state=loop.context.analysis_state
     datasets=sorted({n for s in specs for n in s.get("scope",{}).get("datasets",[])})

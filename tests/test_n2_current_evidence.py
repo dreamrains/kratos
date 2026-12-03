@@ -167,7 +167,7 @@ def test_rootless_projection_cannot_publish_or_commit(engine):
         mode='consultation',requirements=[],claims=[],artifacts=[],data_identities={})
     raw = encode({'schema': SCHEMA, 'sections': []})
     with pytest.raises(ContractError, match='规范原问'):
-        _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop, _save=False)
+        _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
     with pytest.raises(ContractError) as refused:
         runtime.publish(loop, raw)
     assert refused.value.code == 'request_terminal_draft'

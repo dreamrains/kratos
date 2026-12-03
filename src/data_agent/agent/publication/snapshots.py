@@ -891,7 +891,7 @@ def _same_metadata_scope(left, right):
             and all(left[key] == right[key] for key in keys))
 
 
-def snapshot_for_turn(loop, *, _save=False, with_baselines=False, offer_rewrites=False,
+def snapshot_for_turn(loop, *, with_baselines=False, offer_rewrites=False,
                       verify_read_sources=(), previous_read=None, rewrite_source=None, issued_receipts=None,
                       excluded_artifacts=(),metadata_selection=None):
     from data_agent.agent.request_context import current_request_root
@@ -899,8 +899,6 @@ def snapshot_for_turn(loop, *, _save=False, with_baselines=False, offer_rewrites
     state = loop.context.analysis_state
     if current_request_root(state, loop.messages) is None:
         raise ContractError('request_origin', '当前请求没有唯一规范原问。')
-    if _save:
-        loop._auto_save()
     history = load_canonical_history(loop.session_id)
     root = current_request_root(state, history.messages)
     if root is None:

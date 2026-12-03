@@ -155,6 +155,8 @@ def test_read_new_source_then_replace_keeps_original_current_business(engine):
     model.review_originals.update(['独立业务B计算orders总额。','当前业务A查看orders前三行并计算总额。'])
     model.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders_v2','statistic':'sum'},
         {'kind':'effect','action':'replace_current_analysis_source'}]
+    from data_agent.agent.request_context import stage_local_sources
+    stage_local_sources(loop, [str(path)])
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original=prompt)
     result=loop.run_turn_structured(prompt)

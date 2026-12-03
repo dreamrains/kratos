@@ -502,10 +502,11 @@ def test_feature_durability_failure_reaches_the_write_and_preserves_parent_names
             return None
         return value
     monkeypatch.setattr(owner,method,fail_after_write)
-    with pytest.raises((OSError,ValueError),match='feature durability fault|派生对象的实际快照'):
-        native_tool_receipt(loop,'direct','derive_features',{'name':'orders','feature_type':'rolling_features',
-            'columns':'x','params':'{"window":2}','save_as':'features'})
+    receipt, error = native_tool_receipt(loop,'direct','derive_features',{'name':'orders','feature_type':'rolling_features',
+        'columns':'x','params':'{"window":2}','save_as':'features'})
     assert hit==[phase]
+    assert not receipt and error['phase'] == 'execution', error
+    assert ('派生对象的实际快照' if phase == 'cold_readback' else 'feature durability fault') in error['error']
     assert loop.context.workspace._publication_source_identities()==namespace
     assert loop.context.analysis_state.tool_receipts==receipts
     assert meta.read_bytes()==meta_raw
@@ -527,13 +528,13 @@ def test_ml_public_cv_schema_and_business_scope_share_the_actual_input_boundary(
 
 @pytest.mark.parametrize("values,constraints",[([100.,100.],'{"A":{"max":5}}'),([100.,100.],'{"B":{"max":5}}')])
 def test_optimize_does_not_deliver_redistributed_out_of_bounds_candidate(engine,values,constraints):
-    from data_agent.tools.simulation import what_if_simulation
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"group":["A","B"],"amount":values}))
-    raw=native_method_call(loop, 'what_if_simulation', "orders",mode="optimize",target_metric="amount",dimension="group",goal_pct=100,constraints=constraints)
-    result=raw.data if hasattr(raw,"data") else json.loads(raw)
+    raw=native_method_result(loop, 'what_if_simulation', dict(name="orders",mode="optimize",
+        target_metric="amount",dimension="group",goal_pct=100,constraints=constraints), route="direct")
+    result=raw.data
     assert result["status"]=="candidate_not_found"
     assert result["breakdown"]==[] and result.get("feasible") is not True
-    assert "不可行" not in getattr(raw,"summary","")
+    assert "不可行" not in raw.summary
 
 
 @pytest.mark.parametrize("values,constraints,goal",[([0.,100.],"",10),([-1.,100.],"",10),([100.,100.],"[]",10),([100.,100.],'{"A":{"max":-101}}',10),([100.,100.],'{"missing":{"max":5}}',10),([100.,100.],'{"A":{"max":true}}',10),([100.,100.],"",float("inf"))])
@@ -560,9 +561,9 @@ def test_optimize_rejects_invalid_basis_or_constraint(engine,values,constraints,
 
 @pytest.mark.parametrize("goal",[10.,-20.])
 def test_optimize_legal_candidate_retains_exact_arithmetic_and_actual_method(engine,goal):
-    from data_agent.tools.simulation import what_if_simulation
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"group":["A","B"],"amount":[100.,200.]}))
-    result=native_method_call(loop, 'what_if_simulation', "orders",mode="optimize",target_metric="amount",dimension="group",goal_pct=goal).data
+    result=native_method_result(loop, 'what_if_simulation', dict(name="orders",mode="optimize",
+        target_metric="amount",dimension="group",goal_pct=goal), route="direct").data
     assert result["status"]=="candidate_verified" and result["method"]=="share_allocation_sequential_clipping"
     assert result["projected"]==pytest.approx(300*(1+goal/100))
     assert sum(r["required_change"] for r in result["breakdown"])==pytest.approx(3*goal)

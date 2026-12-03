@@ -16,7 +16,7 @@ STATUS_LABELS = {"partial":"部分完成", "not_computed":"未计算", "evidence
 _presentation = ContextVar('answer_presentation_text', default=None)
 
 
-def _presentation_key(owner, path, role):
+def presentation_key(owner, path, role):
     return encode([owner, list(path), role])
 
 
@@ -52,7 +52,7 @@ def _present(path, original, role='caption', *, open_default=False, fallback='',
         previous = current['collect'].setdefault(slot, row)
         if previous != row:
             raise ContractError('presentation_position', '同一事实文字位置的原文字不一致。')
-    chosen = (current['labels'].get(_presentation_key(current['owner'], path, role),
+    chosen = (current['labels'].get(presentation_key(current['owner'], path, role),
                                   fallback if open_default else original)
               if current['labels'] else fallback if open_default else original)
     return fallback if source_binding is not None and chosen!=original else chosen
@@ -185,6 +185,8 @@ def presentation_slots(host, products, *, identity, product_detail_paths=None, r
                         and type(product['value']) in (int,float,type(None))):
                     _present(['label'], '指标', 'column_label')
                     _present(['value'], '已核值与单位', 'column_label')
+                    _present(['value'], product_label(product, allowed_paths=product_detail_paths.get(ref, [])
+                        if product_detail_paths is not None else None), 'row_label')
                 _limitations(product)
             elif kind == 'artifact':
                 artifact_text(product)
@@ -1462,7 +1464,7 @@ class Renderer:
     def bind_presentation(self, rows):
         """Bind only the current composition's accepted, exact text positions."""
         self._label_rows = list(rows)
-        self._labels = {_presentation_key(row['owner'], row['path'], row['role']):row['text'] for row in rows}
+        self._labels = {presentation_key(row['owner'], row['path'], row['role']):row['text'] for row in rows}
 
     def _presentation_signature(self, claim):
         rows = [{key:row[key] for key in ('path','role','text')} for row in self._label_rows
@@ -1741,7 +1743,7 @@ class Renderer:
                     continue
                 if type(item['value']) in (int, float, type(None)):
                     with _presenting({'kind':'claim','ref':item['id']}, labels=self._labels, method_members=self._method_members):
-                        scalars.append([self._product_label(item), _shown_claim_value(item, for_table=True)])
+                        scalars.append([_present(['value'], self._product_label(item), 'row_label'), _shown_claim_value(item, for_table=True)])
                 else:
                     pieces.append(self._claim_text(item, context=context, include_context=False,
                         shared_comparison_scope=item['id'] in self._comparison_scopes))
@@ -1981,7 +1983,7 @@ class Renderer:
 
     def _flush_claim_group(self, pending):
         formatted = any(row['owner']=={'kind':'claim','ref':pending[0][0]['id']}
-            and (row['role']=='column_label' or row['path']==['scope']) for row in self._label_rows)
+            and (row['role'] in {'column_label', 'row_label'} or row['path']==['scope']) for row in self._label_rows)
         if len(pending) == 1 and not formatted:
             claim, context, pid, ref, rids = pending[0]
             self.add(self._claim_text(claim, context=context), part_id=pid, kind="claim", ref=ref, requirement_ids=rids)
@@ -1996,7 +1998,7 @@ class Renderer:
                 shown = (_declared_curve_number(claim["value"], scale) if claim["value"] is not None and
                          claim.get("target", {}).get("tool") == "curve_fitting" and len(path) == 3 and path[0] == "points" and path[-1] == "y" and scale in {"fraction", "percentage_points"}
                           else _shown_claim_value(claim, for_table=True))
-            rows.append([self._product_label(claim), shown])
+            rows.append([self._claim_label(claim, ['value'], self._product_label(claim), 'row_label'), shown])
         table = _table([self._claim_label(first, ['label'], '指标', 'column_label'),
                         self._claim_label(first, ['value'], '已核值与单位', 'column_label')], rows)
         notes=[]

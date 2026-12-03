@@ -190,9 +190,9 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
         '完整比较或拟合分析优先选择完整组，再用行内引用解释重点，无需逐叶拼表或复述全部数值。'
         '范围明确只要求部分时仍只选相应产品；不得全选无关候选。')
     context['model_view_instruction'] += (
-        'presentation_slots列出全部可选产品的准确文字位置，只供了解各产品能承载的说明；'
-        '本轮终稿不接收逐位置的展示文字，产品的标题、列标签、行标签和说明沿产品已有内容，宿主保完整表、真实值／单位／范围／方法／状态。'
-        '不改原字段名、用户标签、路径或ID。')
+        '可在 Markdown 的 presentation 围栏中写 JSON 数组，每项以 product 指定本次所选产品槽；'
+        '可填 title、columns（字段到列标签）、rows（字段到行标签）、note。'
+        '未配置的位置沿用产品原文；实际值、单位、范围、方法与状态取自产品。')
     # Read handles project the same receipt originals; they grant no new
     # filesystem authority and never replace the immutable publication proof.
     receipts={r['id']:r for r in loop.context.analysis_state.tool_receipts}
@@ -872,7 +872,7 @@ def _commit(loop,assistant_msg,final_text):
                         diagnostic={'stage': 'commit'})
                 except (ValueError, OSError, KeyError, TypeError):
                     pass
-            fresh = _owned_snapshots.snapshot_for_turn(loop, _save=False, previous_read=read,
+            fresh = _owned_snapshots.snapshot_for_turn(loop, previous_read=read,
                 verify_read_sources=read.read_sources, issued_receipts=read.receipt_digests,
                 excluded_artifacts=set(invalid_artifacts))
             narrowed = loop._publication_runtime

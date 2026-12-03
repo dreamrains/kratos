@@ -163,7 +163,7 @@ def test_independent_sources_join_the_same_business_only_when_actually_used(engi
 def test_sql_scope_allows_later_query_correction_and_keeps_explicit_query_limit(engine,constrained):
     import sqlite3
     from data_agent.llm.client import ToolCall
-    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.request_context import stage_local_sources
     from tests.support.publication_runtime import kernel_request_frame
     loop,cfg=engine
     database=cfg.workspace_resolved/'scope.sqlite'
@@ -174,19 +174,23 @@ def test_sql_scope_allows_later_query_correction_and_keeps_explicit_query_limit(
     connection='sqlite:///'+database.as_posix()
     first={'connection_string':connection,'query':'SELECT amount FROM orders','name':'sql_first'}
     second=dict(first,query='SELECT amount FROM orders WHERE amount >= 20',name='sql_second')
-    kernel_request_frame(loop,['load_sql'],'只读查询该 SQLite 的 orders；允许调整查询条件。')
+    source_bytes = database.read_bytes()
+    stage_local_sources(loop, [str(database)])
+    frame = kernel_request_frame(loop,['load_sql'],'只读查询该 SQLite 的 orders；允许调整查询条件。')
     loop._grant_session_sources()
     require_session_scope(loop,'load_sql',first)
-    if True:
+    # The constrained author supplies only the original query. The host
+    # enforces the real database grant and read-only execution on either route.
+    queries = [(first, [10, 20])] if constrained else [(first, [10, 20]), (second, [20])]
+    for index,(args,expected) in enumerate(queries):
+        events=list(loop._invoke_tool(ToolCall('sql-'+str(index),'load_sql',args),0,frame))
+        assert not [e for e in events if e['type'] in {'error','tool_issue','suspended'}],events
         frame=kernel_request_frame(loop,['load_sql'])
-        for index,(args,expected) in enumerate([(first,[10,20]),(second,[20])]):
-            events=list(loop._invoke_tool(ToolCall('sql-'+str(index),'load_sql',args),0,frame))
-            assert not [e for e in events if e['type'] in {'error','tool_issue','suspended'}],events
-            frame=kernel_request_frame(loop,['load_sql'])
-            require_session_scope(loop,'describe_dataset',{'name':args['name'],'record_count':True})
-            assert loop.context.workspace.get(args['name']) is not None,events
-            assert loop.context.workspace.get(args['name'])['amount'].tolist()==expected
-        assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_sql'])==2
+        require_session_scope(loop,'describe_dataset',{'name':args['name'],'record_count':True})
+        assert loop.context.workspace.get(args['name'])['amount'].tolist()==expected
+    receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_sql']
+    assert [r['arguments']['query'] for r in receipts] == [args['query'] for args, _ in queries]
+    assert database.read_bytes() == source_bytes
 
 
 def test_optional_business_scope_after_inspection_keeps_the_same_actual_owner(engine):

@@ -361,13 +361,13 @@ def test_stale_source_or_wrong_derived_row_cannot_bind(engine,fault):
     assert not any(c["basis_refs"][0]["receipt_id"]==rid for c in snap.as_dict()["claims"])
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     assert not has_number(body,'amount_sum',20.0)
-    # A derived product that changed after this request started is dropped from
-    # the snapshot and the body (asserted above). Whether the original request is
-    # then complete is the one review's call: this fixture's reviewer accepts, so
-    # the request settles as answered (plan 7.7, accepted change).
-    settled={'wrong_result_dataset':'failed','changed_derived':'answered'}.get(fault,'evidence_insufficient')
+    # The request needs the grouped table. Neither a stale row nor the absence
+    # of any retained table supplies its amounts.
+    settled='evidence_insufficient' if fault=='changed_source' else 'failed'
     assert loop._accepted_answer['requirement_outcomes'][0]['status']==settled
-    if fault!='changed_derived':assert ("未完成" if fault=='wrong_result_dataset' else "证据不足") in body
+    assert ("证据不足" if fault=='changed_source' else "未完成") in body
+    assert not [c for c in loop._accepted_answer['source_snapshot']['claims']
+                if any(b['receipt_id']==rid for b in c['basis_refs'])]
 
 
 def test_auto_named_grouped_result_requires_one_recorded_derived_identity(engine):

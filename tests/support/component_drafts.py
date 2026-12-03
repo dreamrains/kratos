@@ -67,9 +67,8 @@ def compose_component(service, *, sections=(), selected=None, issues=()):
         issues=issues,execution_texts=service.execution_texts))
 
 
-def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_refs=(), hypotheses=(), verified_limits=None, data_identities=None, requirement_ids=None, _save=True):
+def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_refs=(), hypotheses=(), verified_limits=None, data_identities=None, requirement_ids=None):
     from data_agent.agent.publication.contracts import HostSnapshot
-    from data_agent.agent.publication.requirements import project_requirements
     from data_agent.agent.publication.requirements import project_requirements
     from data_agent.agent.publication.products import collect_products
     from data_agent.agent.request_context import current_request_root
@@ -79,9 +78,7 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
     if requirement_ids is None and current_request_root(state,loop.messages):
         from data_agent.agent.publication.snapshots import snapshot_for_turn
         assert bindings is None and not confirmation_refs and not hypotheses and not verified_limits and data_identities is None
-        snapshot=snapshot_for_turn(loop,_save=_save)
-        return snapshot
-    if _save:loop._auto_save()
+        return snapshot_for_turn(loop)
     history=load_canonical_history(loop.session_id)
     receipt_ids={r['id'] for r in state.tool_receipts}
     if requirement_ids is not None:

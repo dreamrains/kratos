@@ -1128,7 +1128,7 @@ def _question_occurrence(loop, content, *, requirement_ids=(), delivery=None):
     from tests.support.source_units import unit_request
     from data_agent.agent.request_context import current_request_root
     previous_requests={r.get('source_message_ref') for r in loop.context.analysis_state.answer_requirements}
-    loop._auto_save(persist_workspace=False)
+    loop._auto_save()
     loop._reset_turn_tracking()
     reopened=AgentLoop(client=object(),session_id=loop.session_id)
     reopened.messages=deepcopy(loop.messages);reopened._last_jsonl_idx=len(reopened.messages)

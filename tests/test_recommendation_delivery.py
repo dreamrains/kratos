@@ -70,7 +70,7 @@ def _guidance(loop):
     reference=loop.context.analysis_state.accepted_answers[-1]
     answer=read_answer(loop.session_id,reference)
     with use_agent_context(loop.context):
-        current=snapshot_for_turn(loop,_save=False)
+        current=snapshot_for_turn(loop)
         read=loop.context.publication_read
         # The owners of the answer's own published products (no product enters by a default role).
         from data_agent.agent.publication.deliveries import formal_product_owners

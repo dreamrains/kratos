@@ -1328,7 +1328,7 @@ def test_host_refresh_precedes_issued_snapshot_and_cannot_invalidate_unchanged_d
 @pytest.mark.parametrize('initial', ['missing', 'partial', 'partial_changed'])
 def test_actual_tool_load_reuses_one_intent_and_original_requirement(engine, monkeypatch, tmp_path, initial):
     from data_agent.llm.client import Response, ToolCall
-    loop, _ = engine
+    loop, cfg = engine
     user = '加载输入后报告记录数' if initial == 'missing' else '分别报告已有orders与加载loaded的记录数'
     datasets = ['loaded'] if initial == 'missing' else ['orders', 'loaded']
     prior_identity = loop.context.workspace.get_data_identity('orders')
@@ -1348,8 +1348,24 @@ def test_actual_tool_load_reuses_one_intent_and_original_requirement(engine, mon
                 self.changed = True
                 external_source_write(loop, 'orders', pd.DataFrame({'amount': [999]}))
             return response
+
+        def review_live(self, view):
+            response = super().review_live(view)
+            if self.changed:
+                rows = {c['target']['dataset']: c['value'] for c in view['claims']
+                        if c['target'].get('statistic') == 'rows'}
+                assert rows == {'loaded': 2}
+                document = json.loads(response.text)
+                for slot, part in view['parts'].items():
+                    if part['kind'] == 'request':
+                        document['decisions'][slot] = {'disposition':'gap',
+                            'reason':'只取得 loaded 的两行。orders 在本次执行期间换版，行数尚未核实。'}
+                response.text = json.dumps(document, ensure_ascii=False)
+            return response
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    from data_agent.agent.request_context import stage_local_sources
+    stage_local_sources(loop, [str(source)])
     actions = [('load_data', {'source': str(source), 'name': 'loaded'}), ('start_analysis', {'datasets': datasets})]
     actions.extend((('describe_dataset', {'name': name, 'record_count': True}) for name in datasets))
     client = LoadingClient(user, None, None, None, [], actions, expected_root_kind='result', terminal_content=[])
@@ -1360,11 +1376,19 @@ def test_actual_tool_load_reuses_one_intent_and_original_requirement(engine, mon
     roots = [r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')]
     assert len(roots) == 1 and roots[0]['original_text'] == user
     if initial == 'partial_changed':
-        assert loop._accepted_answer is None
-        assert not any((r['tool_name'] == 'load_data' for r in loop.context.analysis_state.tool_receipts))
-        assert loop.context.workspace._publication_data_identity('orders') != prior_identity
-        assert not roots[0].get('business_requirement_id')
-        assert load_session(loop.session_id)['messages'][-1].get('execution_error')
+        from data_agent.session.workspace import Workspace
+        cold = Workspace()
+        assert client.changed and cold.restore_persisted_snapshot(loop.session_id, 'orders')
+        assert cold.get('orders')['amount'].tolist() == [999]
+        assert cold.get_data_identity('orders') != prior_identity
+        actual = loop.context.analysis_state.tool_receipts
+        assert [r['arguments']['name'] for r in actual if r['tool_name']=='load_data'] == ['loaded']
+        assert [r['arguments']['name'] for r in actual if r['tool_name']=='describe_dataset'] == ['loaded']
+        saved = read_answer(loop.session_id, load_session(loop.session_id)['messages'][-1]['answer_ref'])
+        assert result.content == saved['body'] and saved['requirement_outcomes'][0]['status'] == 'partial'
+        visible = {row['ref'] for row in saved['render_trace'] if row['kind']=='claim' and row['disposition']=='accepted'}
+        assert [(c['target']['dataset'], c['value']) for c in saved['source_snapshot']['claims']
+                if c['id'] in visible and c['target'].get('statistic')=='rows'] == [('loaded', 2)]
         return
     answer = read_answer(loop.session_id, load_session(loop.session_id)['messages'][-1]['answer_ref'])
     assert result.content == answer['body'] and all((o['status'] == 'answered' for o in answer['requirement_outcomes']))

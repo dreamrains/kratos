@@ -71,6 +71,16 @@ class ToolResult:
             self.data.setdefault("path", [])
             self.summary = json.dumps(self.data, ensure_ascii=False)
 
+    @classmethod
+    def from_execution_error(cls, error: Exception) -> "ToolResult":
+        from data_agent.agent.publication.contracts import ContractError
+        if isinstance(error, ContractError):
+            data = error.as_tool_error(phase="execution")
+        else:
+            data = {"error": str(error), "error_type": getattr(error, "code", None) or "execution_failed",
+                    "phase": "execution", "fault_scope": "turn", "recoverability": "stop"}
+        return cls.from_str(json.dumps(data, ensure_ascii=False))
+
     @property
     def is_error(self) -> bool:
         return isinstance(self.data, dict) and bool(self.data.get("error") or self.data.get("error_type"))
@@ -988,12 +998,7 @@ class ToolRegistry:
             from data_agent.agent.confirmation.models import UserConfirmationRequired as _UCC
             if isinstance(e, _UCC):
                 raise
-            from data_agent.agent.publication.contracts import ContractError
-            if isinstance(e, ContractError):
-                tool_result = ToolResult.from_str(json.dumps(e.as_tool_error(), ensure_ascii=False))
-            else:
-                tool_result = ToolResult.from_str(json.dumps({"error": str(e), "error_type": getattr(e,'code',None) or "execution_failed",
-                    "phase": "execution", "fault_scope": "turn", "recoverability": "stop"}, ensure_ascii=False))
+            tool_result = ToolResult.from_execution_error(e)
 
         duration_ms = (time.monotonic() - t0) * 1000
 

@@ -110,10 +110,11 @@ def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_sum
     from data_agent.agent.publication.contracts import encode
     _, cfg = detached_engine
     is_sql = case.startswith('sql')
-    database = tmp_path / 'observed.sqlite'
+    database = cfg.data_dir / 'observed.sqlite'
     connection = 'sqlite:///' + str(database)
     query = 'SELECT * FROM incoming' + (' WHERE 1=0' if case == 'sql_empty' else '')
     if is_sql:
+        database.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(database) as db:
             db.execute('CREATE TABLE incoming (amount INTEGER)')
             db.executemany('INSERT INTO incoming VALUES (?)', [(10,), (20,), (30,)])

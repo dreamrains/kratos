@@ -128,7 +128,8 @@ def run(loop, text, actions, partial=False, relations=None, terminal_content=Non
     from data_agent.agent.publication.contracts import encode
     model.review_execution_data={encode(value) for value in execution_data}
     if authorized_files:
-        import hashlib
+        from data_agent.agent.request_context import stage_local_sources
+        stage_local_sources(loop, [str(path) for path in authorized_files])
     model.review_originals.add(text)
     model.hypothesis_relations = relations or {}
     client = model
@@ -367,7 +368,7 @@ def test_continue_preserves_full_original_request_and_prior_products(engine):
     owner = next(r for r in state.answer_requirements if r.get('request_root'))
     old_receipt = deepcopy(state.tool_receipts[0])
     model, result = run(loop, '继续完成剩余项。', [('continue_analysis', {}),
-        ('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']})],review_originals=(original))
+        ('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']})],review_originals=(original,))
     assert 'continue_analysis' in model.calls and 'describe_dataset' in model.calls, result
     owner = next(r for r in state.answer_requirements if r['id']==owner['id'])
     assert owner['original_text']==original and owner.get('continuation_refs')
@@ -401,7 +402,7 @@ def test_current_analysis_source_change_preserves_other_analysis_and_originals(e
         ('continue_analysis',{'task_id':active}),
         ('load_data',{'source':str(source),'name':'orders_v2'}),
         ('replace_current_analysis_source',{'data':'orders','replacement':'orders_v2'}),
-        ('describe_dataset',{'name':'orders_v2','record_count':True,'sum_columns':['amount']})],authorized_files=(source),review_originals=('分析A：计算orders记录数和总额。'))
+        ('describe_dataset',{'name':'orders_v2','record_count':True,'sum_columns':['amount']})],authorized_files=(source,),review_originals=('分析A：计算orders记录数和总额。',))
     assert 'replace_current_analysis_source' in model.calls,result
     assert loop.context.workspace._publication_data_identity('orders')==old_identity
     assert all(next(r for r in state.answer_requirements if r['id']==r0['id'])==r0 for r0 in other)
@@ -582,7 +583,7 @@ def test_source_change_invalidates_transitive_products_only_in_selected_business
         ('continue_analysis',{'task_id':active}),
         ('load_data',{'source':str(source),'name':'orders_new'}),
         ('replace_current_analysis_source',{'data':'orders','replacement':'orders_new'}),
-        ('describe_dataset',{'name':'orders_double','sum_columns':['double']})],partial=True,authorized_files=(source))
+        ('describe_dataset',{'name':'orders_double','sum_columns':['double']})],partial=True,authorized_files=(source,))
     state=loop.context.analysis_state
     assert all(next(r for r in state.answer_requirements if r['id']==r0['id'])==r0 for r0 in other)
     owner=next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id)

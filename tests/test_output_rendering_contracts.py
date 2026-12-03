@@ -81,6 +81,21 @@ def test_static_failure_keeps_one_receipt_and_usable_html(context, monkeypatch):
     assert len(attempts) == 1 and '静态图不可用' in result.to_cli()
     assert not list(root.glob('*.png'))
     assert 'first attempt' not in result.to_cli()
+    import hashlib
+    from data_agent.session.history import list_artifacts
+    from data_agent.web.app import create_app
+    html, = root.glob('*.html')
+    original = html.read_bytes()
+    ref = result.artifacts[0].path
+    assert ref == f'sessions/{context.session_id}/charts/{html.name}'
+    record, = [entry for entry in list_artifacts(context.session_id) if entry['path'] == ref]
+    assert record['sha256'] == 'sha256:' + hashlib.sha256(original).hexdigest()
+    assert b'Plotly.newPlot' in original and b'"x":[1,2]' in original and b'"y":[2,3]' in original
+    with create_app().test_client() as client:
+        # A written exploratory chart has no accepted answer granting public download.
+        assert client.get('/api/files/' + ref).status_code == 403
+        assert client.get('/api/files/' + ref[:-5] + '.png').status_code == 404
+    assert len(attempts) == 1
 
 
 def test_fit_scope_preserves_unknown_zero_meaning_and_descriptive_ceiling(engine):

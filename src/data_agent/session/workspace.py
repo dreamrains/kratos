@@ -1259,7 +1259,10 @@ def _create_workspace_registry(
             names = tuple(name for name in storage._datasets if readable(scope,name,storage))
             if scope.phase in {"error"}:
                 names = ()
-            return storage.save_meta(args[0], names, namespace_authorized=(
+            transaction = input_transaction.get()
+            changed = (tuple(transaction['identities'])
+                       if transaction is not None and transaction['storage'] is storage else names)
+            return storage.save_meta(args[0], changed, namespace_authorized=(
                 scope.phase == "execution"
                 and (names is None or set(names) == set(storage._datasets))),
                 permitted_names=names if scope.phase == "execution" else ())

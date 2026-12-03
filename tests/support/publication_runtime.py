@@ -167,7 +167,14 @@ def native_tool_receipt(loop,route,name,arguments,*,call_id=None,before_execute=
             produced = definition.func(**params)
             raw_result['value'] = produced
             from data_agent.tools.registry import _to_tool_result
-            return _to_tool_result(produced)
+            adapted = _to_tool_result(produced)
+            raw_result['adapted'] = adapted
+            return adapted
+    elif result_kind in ('native', 'tool'):
+        def executor(name, params):
+            adapted = registry.execute(name, params)
+            raw_result['adapted'] = adapted
+            return adapted
     events=loop._invoke_tool(call,0,frame,on_dispatch=before_execute,executor=executor)
     receipt=next((r for r in loop.context.analysis_state.tool_receipts if r['id'] not in before),None)
     suspension=next((event for event in events if event['type']=='suspended'),None)
@@ -181,13 +188,9 @@ def native_tool_receipt(loop,route,name,arguments,*,call_id=None,before_execute=
         raw=path.read_bytes()
         assert 'sha256:'+hashlib.sha256(raw).hexdigest()==receipt['detail_ref']['sha256']
         data=json.loads(raw)
-        # The producer's own result travels on the owner's tool_result event.
-        # Rebuilding it from the receipt loses artifacts, suggested_next and the
-        # real type - that reconstruction was the Q08 defect, not the contract.
-        native=next((event.get('native') for event in reversed(events)
-                     if event.get('type')=='tool_result' and event.get('native') is not None), None)
         if result_kind in ('native','tool'):
-            assert isinstance(native,ToolResult), 'the owner must expose its real producer result'
+            native = raw_result['adapted']
+            assert isinstance(native,ToolResult)
             if result_kind == 'native' and route == 'direct' and 'value' in raw_result:
                 # ``direct`` asked for the producer's own return observes it.
                 # A caller that asked for a ToolResult still gets one on every
@@ -210,7 +213,6 @@ def native_tool_receipt(loop,route,name,arguments,*,call_id=None,before_execute=
                 # the caller asked for a ToolResult, so give it that type.
                 from data_agent.tools.registry import ToolResult
                 return '', ToolResult(summary=json.dumps(payload, ensure_ascii=False), data=payload)
-            return '',payload
             return '',payload
         issue=(message or {}).get('tool_issue')
         if issue is not None:

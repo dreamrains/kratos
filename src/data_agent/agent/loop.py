@@ -1469,29 +1469,11 @@ class AgentLoop:
             self._prepare_analysis_turn(user_input)
         return self._loop(user_input)
 
-    def _auto_save(self, *, persist_workspace=True) -> None:
-        """自动保存会话状态。增量推送新消息到 JSONL + 全量保存。"""
+    def _auto_save(self) -> None:
+        """保存会话消息和状态。数据内容与血缘由输入和派生事务保存。"""
         with self.__context_operation("use"):
-            # Persist the datasets readable in this execution scope before
-            # publishing the terminal. No broader storage access is granted.
+            from data_agent.session.history import _session_dir
             from data_agent.session.workspace import workspace
-            scope = self.context.workspace_scope
-            names=list(workspace.list_datasets()) if persist_workspace and scope is not None and scope.phase == 'execution' else []
-            # Native input/derived producers own durable writes. A hot save
-            # must never restore older RAM over another actual source version.
-            source_drift=scope is not None and scope.phase=='execution' and any(
-                not workspace._receipt_identity_matches(name,workspace._publication_data_identity(name)) for name in names)
-            if persist_workspace and scope is not None and scope.phase == "execution" and not source_drift:
-                for name in names:
-                    workspace.persist_dataset(self.session_id, name)
-                if names:
-                    workspace.save_meta(self.session_id)
-                else:
-                    # Persist a truly known empty namespace at the original save
-                    # boundary; legacy/corrupt unavailable state must stay unknown.
-                    try:workspace.get_transform_log()
-                    except ValueError:pass
-                    else:workspace.save_meta(self.session_id)
             if self.context.analysis_state is not None:
                 self.context.analysis_state.save()
             from data_agent.session.history import save_session, push_messages, ensure_native_session_identity
@@ -1504,12 +1486,24 @@ class AgentLoop:
             if new_msgs:
                 push_messages(self.session_id, new_msgs)
                 self._last_jsonl_idx = len(self.messages)
+            meta = self._build_session_meta()
+            scope = self.context.workspace_scope
+            if (scope is not None and scope.phase == "execution" and not meta["datasets"]
+                    and not (_session_dir(self.session_id) / "workspace_meta.json").exists()):
+                # An actually known empty catalogue must also survive restart.
+                # Never promote a missing or unreadable historical catalogue.
+                try:
+                    workspace.get_transform_log()
+                except ValueError:
+                    pass
+                else:
+                    workspace.save_meta(self.session_id)
             # 全量保存（会合并 JSONL 并清空）
             save_session(
                 self.messages,
                 self.session_id,
                 data_file=self._last_data_file,
-                extra_meta=self._build_session_meta(),
+                extra_meta=meta,
             )
 
     def _build_session_meta(self) -> dict:
@@ -2063,12 +2057,14 @@ class AgentLoop:
                 # adapted result.
                 try:
                     result = (executor or registry.execute)(tc.name, args)
-                except ContractError as exc:
+                except (_owned_models.UserConfirmationRequired, BudgetExceeded):
+                    raise
+                except Exception as exc:
                     # A direct producer can raise the same contract error the
                     # registry adapter returns. Both have already dispatched.
                     denial_proof = getattr(exc, 'closed_denial_proof', None)
                     source_gap = getattr(exc, 'source_gap', None)
-                    result = ToolResult.from_str(json.dumps(exc.as_tool_error(phase="execution"), ensure_ascii=False))
+                    result = ToolResult.from_execution_error(exc)
             with self._tool_lock:
                 post_scope = self.__context_operation("refresh")
                 if post_scope.phase == "error":
@@ -2196,11 +2192,7 @@ class AgentLoop:
                 events.append({"type": "tool_issue", "tool_call_id": tc.id, "name": tc.name,
                                "issue": message["tool_issue"]})
             events.append({"type": "tool_result", "tool_call_id": tc.id, "name": tc.name,
-                "web": public_result, "duration_ms": int((time.monotonic() - started) * 1000),
-                # The producer's own result, so an observer proves the real type
-                # and its artifacts/suggested_next instead of rebuilding it from
-                # the persisted receipt.
-                "native": result})
+                "web": public_result, "duration_ms": int((time.monotonic() - started) * 1000)})
             if failed and data.get("recoverability", "stop") == "stop":
                 events.append({"type": "error", "code": data.get("code") or data.get("error_type"), "message": data.get("error", "工具执行未完成。")})
             if failed and data.get("recoverability") == "finalize" and not getattr(self, "_turn_budget_exhaustion", None):

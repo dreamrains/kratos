@@ -157,11 +157,8 @@ def test_repeated_actual_provider_id_retains_each_sealed_result_original(engine,
 
 
 def test_evidence_uses_actual_current_recompute_without_erasing_old_receipt(engine,tmp_path):
-    import hashlib
     from tests.support.source_units import unit_request
-    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    from data_agent.llm.client import ToolCall
-    from data_agent.tools.data_io import load_data
+    from tests.support.publication_runtime import native_tool_receipt
     loop,cfg=engine;state=loop.context.analysis_state
     source=tmp_path/'first.csv';source.write_bytes(b'group,amount\nall,20\n')
     rid,loaded=load_original_input(loop,source,'versioned_sales')
@@ -173,9 +170,8 @@ def test_evidence_uses_actual_current_recompute_without_erasing_old_receipt(engi
     old_receipt=next(r for r in state.tool_receipts if r['id']==old_id)
     old_raw=(cfg.sessions_resolved/loop.session_id/old_receipt['detail_ref']['path']).read_bytes()
     replacement=tmp_path/'second.csv';replacement.write_bytes(b'group,amount\nall,110\n')
-    native_operation_request(loop,'Load second.csv as the new versioned_sales and independently recompute the amount total.',[])
-    load={'source':str(replacement),'name':'versioned_sales'}
-    rid,result=native_tool_receipt(loop,'registry','reload_data',load)
+    rid,result=load_original_input(loop,replacement,'versioned_sales',action='reload_data',
+        original='Load second.csv as the new versioned_sales and independently recompute the amount total.')
     assert rid and result['status']=='loaded',result
     new_id,new=native_tool_receipt(loop,'registry','transform_data',{**args,'save_as':'versioned_sum_v2'})
     assert new_id and new['measurement_records'][0]['amount_sum']==110

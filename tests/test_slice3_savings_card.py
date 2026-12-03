@@ -160,14 +160,16 @@ def test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_
     if change=='unrelated':persist_original_data(loop,'unrelated',pd.DataFrame({'id':[999]}))
     elif change=='related':
         source=tmp_path/'f1_payments_v2.csv';payments.iloc[:-1].to_csv(source,index=False)
+        from data_agent.agent.request_context import stage_local_sources
         raw=source.read_bytes()
+        stage_local_sources(loop,[str(source)])
         native_operation_request(loop,
             '载入 f1_payments_v2.csv 为 f1_payments_v2，仅在原复购业务中用它替换 f1_payments；'
             '继续原9月1日至30日的30天复购问题，分母选择需按新来源重核，不改变目标和窗口。',
             ['load_data','replace_current_analysis_source','continue_analysis','ask_user_question'])
-        author = loop.auxiliary_llm_client or loop.client
         loaded,load_result=native_tool_receipt(loop,route,'load_data',{'source':str(source),'name':'f1_payments_v2'})
         assert loaded and 'error' not in load_result,load_result
+        assert source.read_bytes()==raw
         replaced,replacement=native_tool_receipt(loop,route,'replace_current_analysis_source',
             {'data':'f1_payments','replacement':'f1_payments_v2'})
         assert replaced and replacement['status']=='source_replaced',replacement

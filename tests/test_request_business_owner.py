@@ -1223,7 +1223,8 @@ def test_default_chart_source_keeps_replaced_business_owner_and_other_original(e
         ('create_chart',{'chart_type':'line','x_col':'day','y_col':'amount','title':'Current original business'})]
     model=ReturnAuthor(prompt,actions,[name for name,_ in actions],[],
         select='独立业务甲：载入main并报告原记录数。')
-    import hashlib
+    from data_agent.agent.request_context import stage_local_sources
+    stage_local_sources(loop, [str(directory/'second.csv')])
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original=prompt)
     result=loop.run_turn_structured(prompt)

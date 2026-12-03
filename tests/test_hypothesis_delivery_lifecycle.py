@@ -453,12 +453,12 @@ def test_original_hypothesis_archive_fault_preserves_independent_actual_measurem
     from pathlib import Path
     state=_three_original_hypothesis_requests(engine);loop,cfg=engine
     before=read_answer(loop.session_id,state.accepted_answers[-1])
-    healthy=snapshot_for_turn(loop,_save=False).as_dict()
+    healthy=snapshot_for_turn(loop).as_dict()
     assert healthy['hypotheses'] and healthy['claims']
     original=Path(state.hypothesis_sets[0]['artifact_path']);raw=original.read_bytes()
     original.write_bytes(b'{}')
     try:
-        broken=snapshot_for_turn(loop,_save=False).as_dict()
+        broken=snapshot_for_turn(loop).as_dict()
         assert not broken.get('hypotheses')
         assert any(read_products(state,r)[0] for r in state.tool_receipts if r['tool_name']=='analyze_time_series')
         assert read_answer(loop.session_id,state.accepted_answers[-1])==before

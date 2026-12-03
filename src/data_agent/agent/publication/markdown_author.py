@@ -97,7 +97,7 @@ def _split(lines):
                 end -= 1
             block = {'kind': 'code', 'style': 'code', 'line': start + 1,
                      'text': '\n'.join(item[4:] for item in lines[start:end]),
-                     'raw': '\n'.join(item[4:] for item in lines[start:end])}
+                     'raw': '\n'.join(lines[start:end])}
             blocks.append(block)
             continue
         if line.lstrip(' ').startswith('>'):
@@ -318,7 +318,7 @@ def parse_author_markdown(text: str) -> AuthorDraft:
         draft.diagnostics.extend(rows)
     identities = {row['id'] for row in draft.calculations or ()}
     for block in split:
-        if block is declared:
+        if block is declared or block is shown:
             continue
         if block['kind'] != 'text':
             draft.blocks.append(block)

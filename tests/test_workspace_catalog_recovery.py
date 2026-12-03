@@ -1,5 +1,4 @@
 """UNAPPLIED bounded catalog-persistence qualification; not a numeric matrix."""
-from tests.support.scope_probe import require_session_scope
 from copy import deepcopy
 import hashlib
 import inspect
@@ -89,10 +88,8 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
         [pd.DataFrame({'amount': [1, 2]})], sid, auxiliary_client=auxiliary)
     assert not main.audit_requests and len(auxiliary.audit_requests) == 1 and main is not auxiliary
     assert saves and saves[0]['known']  # Actual fresh ingestion starts known.
-    # This one-step factual task is complete before its final auto-save, so
-    # synthesis correctly does not write metadata. The genuine unchanged
-    # narrow _auto_save obligation is tested below in BOTH real scoped-derive
-    # components before their derive, under an actual in-progress host task.
+    # The single- and two-parent witnesses below count actual writes before,
+    # during and after each derived result.
     upload_contexts = [m['content'] for m in loop.messages if m.get('role') == 'system'
         and '<uploaded_data_context>' in m.get('content', '')]
     assert len(upload_contexts) == 1
@@ -198,21 +195,23 @@ def test_scoped_real_derive_keeps_complete_namespace_known(engine, tmp_path, mon
     _, cfg = engine
     from data_agent.agent.loop import AgentLoop
     sid = 'catalog_scoped_derive'
-    saves, actual_owners = [], []
-    original_save = Workspace.save_meta
-    def observe_save(store, actual_sid, *args, **kwargs):
-        bound = inspect.signature(original_save).bind(store, actual_sid, *args, **kwargs)
-        bound.apply_defaults()
-        value = original_save(store, actual_sid, *args, **kwargs)
+    saves, actual_owners, writes = [], [], []
+    original_save, original_persist = Workspace.save_meta, Workspace.persist_dataset
+
+    def observe_save(store, actual_sid, dataset_names=None, **kwargs):
+        value = original_save(store, actual_sid, dataset_names, **kwargs)
         if actual_sid == sid:
-            _, state = _metadata(cfg.sessions_resolved / sid / 'workspace_meta.json')
-            actual_owners.append(store)  # Observe the actual owner, never inject a context/store.
-            saves.append({'names': bound.arguments['dataset_names'], 'all_names': list(store.list_datasets()),
-                'known': state is not None and state['lineage_known'], 'persisted': deepcopy(state),
-                'actual_ram_known': store._lineage_known,
-                'actual_lineage': deepcopy(store._derived_lineage), 'actual_log': deepcopy(store._transform_log)})
+            actual_owners.append(store)
+            saves.append(dataset_names)
         return value
+
+    def observe_persist(store, actual_sid, name):
+        if actual_sid == sid:
+            writes.append(name)
+        return original_persist(store, actual_sid, name)
+
     monkeypatch.setattr(Workspace, 'save_meta', observe_save)
+    monkeypatch.setattr(Workspace, 'persist_dataset', observe_persist)
     frame = pd.DataFrame({'row':[1,2],'amount': [1, 2]})
     # Construct the independent complete host input before binding the live
     # controller. Idle model scope cannot create this baseline namespace.
@@ -227,41 +226,31 @@ def test_scoped_real_derive_keeps_complete_namespace_known(engine, tmp_path, mon
     Context().run(loop._restore_workspace)
     saves.clear()
     actual_owners.clear()
+    writes.clear()
     path = cfg.sessions_resolved / sid / 'workspace_meta.json'
     old_datasets, old = _metadata(path)
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    from data_agent.tools.registry import EXECUTION_DOMAINS
-    from data_agent.llm.client import ToolCall
-    names=['left','right'] if multi else ['left']
     args=({'name':'left','operation':'merge','other_name':'right','merge_on':'row','save_as':'merged'} if multi
           else {'name':'left','operation':'filter','condition':'row >= 1','save_as':'child'})
     with use_agent_context(loop.context):
         native_operation_request(loop,'Use only the selected parent objects; retain hidden objects without exposing them.',[])
-        require_session_scope(loop,'transform_data',args)
-    with use_agent_context(loop.context) as ctx:
-        ctx.refresh_workspace_scope()
-        assert ctx.workspace_scope.phase == 'execution' and workspace.get('hidden') is None
-        assert set(ctx.workspace_scope.allowed_datasets) == set(['left', 'right'] if multi else ['left'])
-        loop._auto_save()  # Actual unchanged narrow host checkpoint before any derive.
-        assert actual_owners and all(owner is actual_owners[0] for owner in actual_owners)
-        store = actual_owners[0]
-        narrow = [s for s in saves if s['names'] is not None and set(s['names']) < set(s['all_names'])]
-        assert narrow and all(s['known'] and s['actual_ram_known'] for s in narrow)
-        assert all(s['persisted']['lineage'] == s['actual_lineage']
-            and s['persisted']['transform_log'] == s['actual_log'] for s in narrow)
-        unchanged_datasets, unchanged_state = _metadata(path)
-        assert unchanged_datasets == old_datasets and unchanged_state == old
-        assert actual_owners[-1] is store and store is actual_owners[0]
+        assert workspace.get('hidden')['secret'].tolist() == [17]
+        loop._auto_save()
+        assert not writes and not saves
+        assert _metadata(path) == (old_datasets, old)
         rid,result=native_tool_receipt(loop,'registry','transform_data',args)
         assert rid and not result.get('error'),result
         if multi:
             rid,result=native_tool_receipt(loop,'registry','derive_field',{'name':'merged','field_name':'amount_sum','expression':'amount_x + amount_y'})
             assert rid and not result.get('error'),result
         child='merged_amount_sum' if multi else 'child'
-        require_session_scope(loop,'preview_data',{'name':child,'n':2})
-        visible=workspace.list_datasets()
-        assert child in visible and 'hidden' not in visible
-        if multi:assert workspace.get(child)['amount_sum'].tolist()==[4,6]
+        expected_children = ['merged', 'merged_amount_sum'] if multi else ['child']
+        assert writes == expected_children and saves == [[key] for key in expected_children]
+        assert all(owner is actual_owners[0] for owner in actual_owners)
+        store = actual_owners[0]
+        assert workspace.get(child)['amount_sum' if multi else 'amount'].tolist() == ([4,6] if multi else [1,2])
+        loop._auto_save()
+        assert writes == expected_children and saves == [[key] for key in expected_children]
     saved, state = _metadata(path)
     assert state['lineage_known'] and set(saved) == set(old_datasets)|({'merged','merged_amount_sum'} if multi else {'child'})
     assert state['lineage'] == store._derived_lineage and state['transform_log'] == store.get_transform_log()

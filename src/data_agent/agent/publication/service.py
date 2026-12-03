@@ -414,9 +414,7 @@ class PublicationService:
             if owners:
                 hypothesis_parts.append(dict(deepcopy(candidate), requirement_ids=owners))
         presentation_rows, presentation_parts = [], []
-        from .renderer import presentation_slots
-        proposals = list(draft.get('presentation', ()))
-        proposed_slots = {row['slot'] for row in proposals}
+        from .renderer import presentation_key, presentation_slots
         default_presentation_issues = []
         selected_slots = {str(i):{'kind':kind,'ref':ref} for i,(kind,ref) in enumerate(product_owners)}
         reference_members=[];reference_owners={}
@@ -428,9 +426,21 @@ class PublicationService:
         positions=presentation_slots(host, selected_slots, identity=self.snapshot.digest,
             product_detail_paths=self.product_detail_paths,reference_members=reference_members,
             method_members=self.snapshot._method_members)
-        readonly={position['slot'] for position in positions if position.get('readonly')}
-        if any(row.get('readonly') or row['slot'] in readonly or row.get('role')=='execution_data' for row in proposals):
-            raise ContractError('readonly_execution_data','实际执行数据只由宿主提供，终稿不能改写或拼接。')
+        by_position = {presentation_key(p['owner'], p['path'], p['role']): p for p in positions}
+        proposals = []
+        proposed_slots = set()
+        readonly = {position['slot'] for position in positions if position.get('readonly')}
+        for row in draft.get('presentation', ()):
+            if row.get('readonly') or row.get('role') == 'execution_data' or row['slot'] in readonly:
+                raise ContractError('readonly_execution_data','实际执行数据只由宿主提供，终稿不能改写或拼接。')
+            position = by_position.get(presentation_key(row['owner'], row['path'], row['role']))
+            if not position or position['slot'] in proposed_slots:
+                owner = row['owner']
+                owners = product_owners.get((owner.get('kind'), owner.get('ref')), ())
+                default_presentation_issues.append((owners, 'presentation_position'))
+                continue
+            proposals.append({**row, **position})
+            proposed_slots.add(position['slot'])
         retained_positions={encode(row['source_binding']):row for row in self.retained_presentation if 'source_binding' in row}
         for position in positions:
             if not position.get('open_default') or position['slot'] in proposed_slots:

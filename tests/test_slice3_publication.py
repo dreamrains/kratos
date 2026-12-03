@@ -1083,7 +1083,7 @@ def test_original_cp01_normal_eighth_action_late_total_preserves_preview_and_sav
                 # The normal manager owns this loop; locate it from the helper
                 # callback below, never from a model or a global last session.
                 loop = manager_holder[0].get(context.session_id)
-            before = snapshot_for_turn(loop, _save=False).as_dict()
+            before = snapshot_for_turn(loop).as_dict()
             actions_before = [r['tool_name'] for r in context.analysis_state.tool_receipts
                               if r['tool_name'] not in {'tool_search','load_data'}]
             observed.append((before, actions_before))

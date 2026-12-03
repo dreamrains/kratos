@@ -74,10 +74,6 @@ def unit_request(loop,content,delivery=None):
     """Create the actual canonical original, with independent typed unit duties."""
     from tests.support.publication_runtime import native_operation_request,declare_review_original
     from tests.support.plan_inputs import declare_goal_deliveries
-    if loop.context.workspace_scope is not None and loop.context.workspace_scope.phase=='execution':
-        for name in loop.context.workspace.list_datasets():
-            loop.context.workspace.persist_dataset(loop.session_id,name)
-        loop.context.workspace.save_meta(loop.session_id)
     specs=delivery if isinstance(delivery,list) else [delivery] if delivery else []
     from data_agent.agent.delivery_contracts import normalize_delivery
     for index,spec in enumerate(specs):

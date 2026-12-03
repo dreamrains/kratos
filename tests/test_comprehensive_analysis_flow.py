@@ -259,8 +259,9 @@ class TestMultiTurnConversation:
             'sales','describe_dataset',{'name':'sales','record_count':True},[],
             [('load_data',{'source':str(csv_path),'name':'sales'}),('start_analysis',{'datasets':['sales']})])
         model.coalesce_tools=frozenset({'load_data','start_analysis','describe_dataset'})
-        import hashlib
         loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id='original_load_overview')
+        from data_agent.agent.request_context import stage_local_sources
+        stage_local_sources(loop,[str(csv_path)])
         declare_review_original(loop,original=original)
         r1=loop.run_turn(original)
         stored=load_session(loop.session_id);accepted=read_answer(loop.session_id,stored['messages'][-1]['answer_ref'])
@@ -353,6 +354,8 @@ class TestConversationFlow:
         df=_make_df(50);csv_path=tmp_path/'sales.csv';df.to_csv(csv_path,index=False,encoding='utf-8-sig')
         model,profile=_original_profile_only_model(csv_path)
         loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id='same_turn_load_analyze')
+        from data_agent.agent.request_context import stage_local_sources
+        stage_local_sources(loop,[str(csv_path)])
         loop.context.user_quality_requirements='already extracted'
         original=f'Analyze revenue decline by channel using {csv_path}. Include limitations.'
         declare_review_original(loop,original=original)
@@ -389,6 +392,8 @@ class TestConversationFlow:
                 yield StreamComplete(response)
             def chat(self,*args,**kwargs):raise AssertionError('streaming test should not fall back to chat')
         loop=AgentLoop(client=Streaming(),auxiliary_llm_client=model,session_id='same_turn_stream_load_analyze')
+        from data_agent.agent.request_context import stage_local_sources
+        stage_local_sources(loop,[str(csv_path)])
         loop.context.user_quality_requirements='already extracted'
         original=f'Analyze revenue decline by channel using {csv_path}. Include limitations.'
         declare_review_original(loop,original=original)

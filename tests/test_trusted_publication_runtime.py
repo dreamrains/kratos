@@ -703,7 +703,7 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
     from data_agent.agent.hypotheses import candidate_execution_scope,candidate_evidence_snapshot
     from data_agent.agent.publication.accepted_answers import hypothesis_fragment_current
     from data_agent.agent.publication.snapshots import snapshot_for_turn
-    current=snapshot_for_turn(loop,_save=False).as_dict()
+    current=snapshot_for_turn(loop).as_dict()
     candidate=next((p for p in current.get('hypotheses',()) if p['hypothesis_id']==hid),None)
     reusable=hypothesis_fragment_current(trace,part,candidate,
         {c['id']:c for c in answer['source_snapshot']['claims']},{c['id']:c for c in current['claims']},

@@ -73,7 +73,7 @@ def test_the_author_block_order_survives_review_and_composition(engine):
     assert any("引言" in text for text in texts[:product_at]), texts
     assert any("解释在表格之后" in text for text in texts[product_at:]), texts
     # The indented code keeps its own text and the rule is not dropped.
-    assert any("value = 1" in text and "total = value + 1" in text for text in texts), texts
+    assert "    value = 1\n    total = value + 1" in texts, texts
     assert any(text.strip() == "---" for text in texts), texts
     # The explanation is after the product, not before it.
     assert any("结尾部分" in text for text in texts[product_at:]), texts
@@ -145,45 +145,62 @@ def test_a_display_entry_for_an_unoffered_product_is_a_named_issue(engine):
     codes = {issue.get("code") for issue in body.get("issues") or ()}
     assert "presentation_product" in codes, body.get("issues")
 
-def test_a_withheld_display_text_keeps_the_needed_values_and_note(engine):
-    """Review withholding the open text never costs the real value or its limits.
-
-    The author's title/note are open content: an unavailable review withholds
-    them, and the published body still carries the real number, unit and the
-    product's own necessary limitations.
-    """
+@pytest.mark.parametrize("withheld", [None, "caption", "column_label", "row_label", "limitation", "unavailable"])
+def test_a_withheld_display_text_keeps_the_needed_values_and_note(engine, withheld):
+    from data_agent.agent.publication import runtime
     from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.llm.client import HardRequestTimeout, Response
+    from tests.support.rendered_text import visible_text
     from data_agent.session.history import load_session
-    from tests.support.component_drafts import (
-        component_candidate, component_snapshot, persist_component_answer,
-    )
     from tests.test_trusted_publication_runtime import request
     from tests.test_trusted_publication_semantics import execute
 
     loop, cfg = engine
-    _load(loop, cfg, "saved_display")
-    root = request(loop, "计算 saved_display 的记录数并展示。",
-                   {"kind": "measurement",
-                    "scope": {"datasets": ["saved_display"], "quantity": "rows"}})
-    execute(loop, "describe_dataset",
-            {"name": "saved_display", "record_count": True, "sum_columns": []})
-    snapshot = component_snapshot(loop)
-    claim = next(c for c in snapshot.as_dict()["claims"]
-                 if c["target"].get("statistic") == "rows")
-    body, error = component_candidate(
-        loop, snapshot=snapshot,
-        sections=[{"requirement_ids": [root["id"]], "parts": [{
-            "kind": "text", "purpose": "explanation",
-            "runs": [{"text": "本次结果如下。"}]}]}],
-        selected={("claim", claim["id"]): [root["id"]]})
-    assert error is None, error
-    assert persist_component_answer(loop, {"role": "assistant"}, body) is None
+    name = _load(loop, cfg, "saved_display")
+    original = "计算 saved_display 的记录数并展示。"
+    request(loop, original, {"kind": "measurement", "scope": {"datasets": [name], "quantity": "rows"}})
+    execute(loop, "describe_dataset", {"name": name, "record_count": True, "sum_columns": []})
+    values = {"caption": "本表范围", "column_label": "统计指标", "row_label": "样本行数",
+              "limitation": "只覆盖本表；记录未经业务实体去重。"}
+    display = {"product": "product_0", "title": values["caption"], "columns": {"label": values["column_label"]},
+               "rows": {"value": values["row_label"]}, "note": values["limitation"]}
+    code = "    example = '[[value:literal]]'\n    print(example)"
+    text = "```presentation\n" + json.dumps([display], ensure_ascii=False) + "\n```\n\n[[product:product_0]]\n\n" + code
+    reviews = []
+
+    class Reviewer:
+        def chat_once(self, messages, **kwargs):
+            view = json.loads(messages[-1]["content"])
+            reviews.append(view)
+            if withheld == "unavailable":
+                raise HardRequestTimeout("Fixed review unavailable")
+            decisions = {}
+            for slot, part in view["parts"].items():
+                keep = withheld is None or part["text"] != values[withheld]
+                decisions[slot] = {"disposition": "accept" if keep else "gap",
+                                   "reason": "按原问保留。" if keep else "此项显示文案未获核定。"}
+            return Response(text=json.dumps({"command": "submit_review", "decisions": decisions}, ensure_ascii=False))
+
+    loop.auxiliary_llm_client = Reviewer()
+    prepared = _draft(loop, text)
+    body, error = runtime.publish(loop, prepared)
+    assert error is None
+    view, = reviews
+    positions = [p for p in view["parts"].values() if p.get("purpose") == "product_presentation" and p["text"] in values.values()]
+    assert {p["text"] for p in positions} == set(values.values())
+    assert len({p["presentation_position"]["slot"] for p in positions}) == 4
+    candidate = view["rendered_candidate"]
+    assert all(v in candidate for v in values.values()) and "```presentation" not in candidate
+    assert code in candidate and (code in body) == (withheld != "unavailable")
+    assert all((v in body) == (withheld not in {role, "unavailable"}) for role, v in values.items())
+    assert f"{ROWS} 条" in body and name in visible_text(body) and "```presentation" not in body
+    if withheld in {"limitation", "unavailable"}:
+        assert "未作业务实体去重" in body
+    assert runtime.commit(loop, {"role": "assistant", "content": body}, body) is None
     saved = load_session(loop.session_id)["messages"][-1]
     stored = read_answer(loop.session_id, saved["answer_ref"])
-    assert str(claim["value"]) in stored["body"], stored["body"]
-    # The product's own necessary limitations are present, not dropped with the
-    # author's open text.
-    assert "未作业务实体去重" in stored["body"], stored["body"]
-    # A cold read returns the identical body.
-    cold = read_answer(loop.session_id, saved["answer_ref"])
-    assert cold["body"] == stored["body"]
+    assert stored["body"] == body and stored["audit_status"] == ("unavailable" if withheld == "unavailable" else "reviewed")
+    observed = [t for t in stored["render_trace"] if t.get("proposed_text") in values.values()]
+    assert len(observed) == 4 and len({t["part_id"] for t in observed}) == 4
+    assert all((t["disposition"] == "accepted") ==
+               (withheld != "unavailable" and t["proposed_text"] != values.get(withheld)) for t in observed)
