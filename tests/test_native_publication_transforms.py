@@ -840,7 +840,6 @@ def test_resample_real_default_and_alias_method_matches_original_effect_and_visi
     assert restricted.displayed_detail_paths(table)==allowed
 
 
-from data_agent.agent.publication.renderer import expand_presentation_slots
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import native_tool_receipt
 from tests.support.rendered_text import span_text
@@ -935,11 +934,7 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     loop._active_request_frame = offered
     view = json.loads(offered.view_json)
     product, = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'effect' and row['ref'] == effect['id']]
-    positions = [row for row in expand_presentation_slots(view) if row['owner'] == {'kind': 'effect', 'ref': effect['id']} and row['path'] == ['details', 'missing_handling', 'columns', 0, 'reason']]
-    assert bool(positions) == (case != 'field_limited')
-    if positions:
-        assert positions[0]['open_default'] and positions[0]['original_text'] == reason
-
+    assert 'presentation_slots' not in view
     class Review(_NativeProductModel):
 
         def review_live(self, request):
@@ -947,23 +942,24 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
             if case == 'field_limited':
                 assert not rows
             else:
-                assert len(rows) == 1 and rows[0][1]['text'] == (replacement if case == 'replacement' else reason)
+                assert len(rows) == 1 and rows[0][1]['text'] == reason
                 assert rows[0][1]['presentation_position']['owner'] == {'kind': 'effect', 'ref': effect['id']}
             response = super().review_live(request)
-            if case in {'reject_default', 'metadata_only'}:
+            if case in {'replacement', 'reject_default', 'metadata_only'}:
                 returned = json.loads(response.text)
                 returned['decisions'][rows[0][0]] = {'disposition': 'gap', 'reason': 'The original request keeps the supplied literal private.'}
                 response = Response(text=encode(returned))
             return response
     reviewer = Review('', None, None, None, [], review_original=original, review_proposals=[declaration])
-    if positions:
-        reviewer.review_presentations = {encode({key: positions[0][key] for key in ('owner', 'path', 'role')} | {'text': replacement if case == 'replacement' else reason})}
+    reviewer.review_presentations = {encode({'owner': {'kind': 'effect', 'ref': effect['id']},
+        'path': ['details', 'missing_handling', 'columns', 0, 'reason'], 'role': 'limitation', 'text': reason})}
     loop.auxiliary_llm_client = reviewer
     if case == 'unavailable':
         loop._publication_audit_used = True
     payload = {'products': [product], 'content': []}
     if case == 'replacement':
-        payload['presentation'] = [{'slot': positions[0]['slot'], 'text': replacement}]
+        payload['content'] = [{'text': replacement}]
+        reviewer.review_texts.add(replacement)
     response = Response(text=markdown_from_typed(payload))
     response.request_frame = offered
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))

@@ -13,7 +13,7 @@ from data_agent.config import get_config
 from data_agent.session.history import load_canonical_history
 from data_agent.session.public_messages import _expanded_public_history
 from data_agent.agent.publication.contracts import ContractError, PreparedDraft, continuation_requirement_identity, encode, digest, SCHEMA, strict_loads, prior_delivery_records
-from data_agent.agent.publication.renderer import accepted_render_rows, rendered_text, compact_presentation_slots, expand_presentation_slots
+from data_agent.agent.publication.renderer import accepted_render_rows, rendered_text
 from data_agent.agent.publication.facts import load_receipt_result
 from data_agent.agent.publication import accepted_answers
 from data_agent.agent.publication.service import PublicationService
@@ -166,22 +166,15 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
     # own (read_source): the author binds them to re-express that answer; they
     # never become this request's evidence. A product this request already
     # offers keeps its own slot.
-    added = {'claims': [], 'artifacts': [], 'effects': []}
     for aid, products in sorted(read.read_products.items()):
         for kind, rows in products.items():
-            name = {'claim': 'claims', 'artifact': 'artifacts', 'effect': 'effects'}[kind]
             for ref in sorted(rows):
                 if ref in eligible[kind]:
                     continue
                 available[kind].setdefault(ref, rows[ref])
-                if ref not in {row['id'] for row in host[name]}:
-                    added[name].append(rows[ref])
                 context['product_slots']['product_'+str(len(context['product_slots']))] = {
                     'kind':kind, 'ref':ref, **slot_metadata(kind, ref),
                     'accepted_answer_ids':[aid], 'read_source':True}
-    offered_host = ({**host, **{name: [*host[name], *rows] for name, rows in added.items()}}
-                    if any(added.values()) else host)
-    from data_agent.agent.publication.renderer import presentation_slots
     if current_request and current_request.get('business_request', {}).get('arguments', {}).get('readback'):
         context['readback_product_policy'] = ('readback.product_refs所指成员与同业务其他准确原答的获准正式成员都列在product_slots，'
             '用产品标记选择才加入，accepted_answer_ids给准确原答。'
@@ -301,12 +294,6 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
     qualified_quantities=set(read.quantity_refs)
     reference_catalog={key:row for key,row in reference_catalog.items()
         if row['kind'] not in {'quantity','coordinate','window_record'} or key in qualified_quantities}
-    positions = presentation_slots(offered_host, context['product_slots'], identity=snapshot.digest,
-        product_detail_paths=read.product_detail_paths,
-        include_execution_data=False,method_members=snapshot._method_members,
-        reference_members=[{key:deepcopy(row[key]) for key in ('kind','claim_id','path')}
-            for row in reference_catalog.values() if row['kind'] in {'quantity','coordinate'}])
-    context['presentation_slots']=[row for row in positions if not row.get('readonly')]
     operands = terminal_reference_catalog(reference_catalog)
     operand_slots = reference_slots(operands)
     context['answer_references'] = {slot: operands[ref] for slot, ref in operand_slots.items()}
@@ -349,9 +336,6 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
             'row_slots的行号与原表行号相同、列按columns排列；slot_products按实际引用槽保存各点的product_slots连接，不改变共享列描述。coordinate_from_row=true时coordinate为原产品整行，kind=coordinate的值取该行x，path仍指原列。每个非null槽仍是实际ref，其原值为该claim.value[行号][列key]；null不提供引用。')
     if context.get('answer_execution_text_tables'):
         context['model_view_instruction'] += ('answer_execution_text_tables共享准确执行参数引用描述；每个rows项[实际引用槽,产品ref]使用该表reference及source_product={kind:product_kind,ref:产品ref}。product_rows=true时第二项是claims的零基行号，产品ref取该行id；answer_references中的source_claim_rows同样精确表示source_claim_refs。未删引用、产品或原参数。')
-    context['presentation_slots']=compact_presentation_slots(context['presentation_slots'])
-    context['model_view_instruction'] += ('presentation_slots按owners、positions及groups共享位置。positions每行按position_fields及最后附加字段对象命名；original_text/role分别引用texts/roles数组。'
-        'groups每项[前缀,owner索引数组,position索引数组]；按owner次序逐一展开同一组位置，实际slot为ps_加前缀、owner.key和position.key三段直接拼接。每个位置仍有准确owner、path、原文及角色，不计算摘要或创造位置。')
     # Check the final actual view, including uploads, exact baselines and slots.
     # A capacity gap cannot erase verified products or approve unread prose.
     if measure(context) > policy.input_allowance:
@@ -366,7 +350,6 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
         context['claims']=[]
         context['product_slots']=full_product_slots
         context['answer_references']={}
-        context['presentation_slots']=compact_presentation_slots([])
         context.pop('answer_execution_text_tables',None)
         context.pop('answer_reference_tables', None)
         context.pop('reference_roles', None)

@@ -2,7 +2,6 @@ from tests.support.rendered_text import span_text
 from data_agent.agent.publication.answer_references import expand_reference_tables
 """D: source delivery and execution are distinct; real guards remain owners."""
 from tests.support.component_drafts import model_product_slots
-from data_agent.agent.publication.renderer import expand_presentation_slots
 from copy import deepcopy
 import hashlib
 import json

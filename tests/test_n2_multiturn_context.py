@@ -1,7 +1,6 @@
 """Capture ordinary and corrective input at the SDK boundary."""
 from tests.support.rendered_text import span_text
 from tests.support.component_drafts import model_product_slots
-from data_agent.agent.publication.renderer import expand_presentation_slots
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication import snapshots as snapshot_owner
@@ -56,12 +55,13 @@ class ReturnAuthor(_NativeProductModel):
                 selected, = [task for task in tasks if task['original_text'] == self.select]
                 self.actions[0][1]['task_id'] = selected['id']
         result = super().chat(messages, system=system, tools=tools, **kwargs)
-        for call in result.tool_calls:
-            if call.name == 'describe_dataset':
-                result.reasoning_content = REASONING
-            if call.name == 'submit_answer' and self.statistic:
-                call.arguments['products'] = [slot for slot, row in model_product_slots(view).items()
-                                              if row.get('target', {}).get('statistic') == self.statistic]
+        if any(call.name == 'describe_dataset' for call in result.tool_calls):
+            result.reasoning_content = REASONING
+        if '</accepted_answer_contract>\n' in system and not result.tool_calls and self.statistic:
+            from tests.support.markdown_emitter import markdown_from_typed
+            chosen = [slot for slot, row in model_product_slots(view).items()
+                      if row.get('target', {}).get('statistic') == self.statistic]
+            result.text = markdown_from_typed({'content': self.terminal_content or [], 'products': chosen})
         return result
 
 
@@ -1326,7 +1326,6 @@ def test_history_selection_uses_exact_members_not_cumulative_keywords(engine, tm
     from tests.test_native_business_contracts import seed
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.renderer import accepted_render_rows
-    from data_agent.agent.publication.turns import TERMINAL_CHANNEL
 
     loop, _ = engine
     seed(loop)
@@ -1334,8 +1333,10 @@ def test_history_selection_uses_exact_members_not_cumulative_keywords(engine, tm
     first = run(loop, ReturnAuthor(A, [('start_analysis', {'datasets': ['orders']}), COUNT],
                 ('start_analysis', 'describe_dataset'), [], statistic='rows'), sdk, streaming=True)
     first_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
-    second = run(loop, ReturnAuthor(C, [('continue_analysis', {}), SUM],
-                 ('continue_analysis', 'describe_dataset'), [], statistic='sum'), sdk, streaming=True)
+    second_question = C if permit_optional else AMOUNT
+    operation = ('continue_analysis', {}) if permit_optional else ('start_analysis', {'datasets': ['orders']})
+    second = run(loop, ReturnAuthor(second_question, [operation, SUM],
+                 (operation[0], 'describe_dataset'), [], statistic='sum'), sdk, streaming=True)
     second_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     def published(answer, statistic):
         visible = {row['ref'] for row in accepted_render_rows(answer, {'claim'}, visible=True)}
@@ -1349,37 +1350,28 @@ def test_history_selection_uses_exact_members_not_cumulative_keywords(engine, tm
     class Author(ReturnAuthor):
         def __init__(self):
             super().__init__(original, [('continue_analysis', {'readback': deepcopy(default)})], ('continue_analysis',), [], statistic='sum')
-            if permit_optional:
-                self.readback_permissions.append({'answer_ref': first_ref['answer_id'], 'product_refs': [rows['id']]})
-            self.offered = []
+            self.select = A if permit_optional else second_question
             self.presentation_position = None
 
         def chat(self, messages, system='', tools=None, **kwargs):
-            view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1]) if '</accepted_answer_contract>\n' in system else None
             response = super().chat(messages, system=system, tools=tools, **kwargs)
-            for call in response.tool_calls:
-                if call.name != TERMINAL_CHANNEL:
-                    continue
-                self.offered = deepcopy(model_product_slots(view))
-                optional = [slot for slot, row in self.offered.items() if row['ref'] == rows['id']]
-                assert bool(optional) == permit_optional
-                assert all(not self.offered[slot]['included_by_default'] for slot in optional)
-                mandatory = [row for row in self.offered.values() if row['ref'] == total['id']]
-                assert mandatory and all(row['included_by_default'] for row in mandatory)
-                call.arguments['products'] = optional if select_optional else []
-                if select_optional and optional:
-                    positions = expand_presentation_slots(view)
-                    matches = [position for position in positions
-                               if position['owner'] == {'kind': 'claim', 'ref': rows['id']}
-                               and position['role'] == 'column_label' and position['path'] == ['label']]
-                    assert len(matches) == 1
-                    position = matches[0]
-                    self.presentation_position = position['slot']
-                    from data_agent.agent.publication.contracts import encode
-                    self.review_presentations.add(encode({'owner': position['owner'], 'path': position['path'],
-                        'role': position['role'], 'text': 'Metric'}))
-                    call.arguments['presentation'] = [{'slot': position['slot'], 'text': 'Metric'}]
-                call.raw_arguments = json.dumps(call.arguments, ensure_ascii=False)
+            if '</accepted_answer_contract>\n' not in system or response.tool_calls:
+                return response
+            view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+            assert 'presentation_slots' not in view
+            offered = model_product_slots(view)
+            totals = [slot for slot, row in offered.items() if row['ref'] == total['id']]
+            optional = [slot for slot, row in offered.items() if row['ref'] == rows['id']]
+            assert totals and bool(optional) == permit_optional
+            response.text = '[[product:%s]]' % totals[0]
+            if select_optional and optional:
+                from data_agent.agent.publication.contracts import encode
+                self.presentation_position = optional[0]
+                self.review_presentations.add(encode({'owner': {'kind': 'claim', 'ref': rows['id']},
+                    'path': ['label'], 'role': 'column_label', 'text': 'Metric'}))
+                display = [{'product': optional[0], 'columns': {'label': 'Metric'}}]
+                response.text = ('```presentation\n' + json.dumps(display) + '\n```\n\n'
+                                 + response.text + '\n\n[[product:%s]]' % optional[0])
             return response
 
     author = Author()

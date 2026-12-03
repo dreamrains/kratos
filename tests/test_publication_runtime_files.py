@@ -1064,7 +1064,6 @@ def test_file_delivery_list_files_discloses_inaccessible_entries_as_partial(engi
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="partial" and "未覆盖范围不称为空" in body
 
 
-from data_agent.agent.publication.renderer import expand_presentation_slots
 from tests.support.component_drafts import model_product_slots
 from tests.test_trusted_publication_semantics import engine as core_engine
 
@@ -1343,7 +1342,7 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     blocked = case in {'aggregate_only', 'gap_in_clock', 'wrong_field', 'two_sources_limited'}
     selected = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'effect' and row['ref'] == effect['id']]
     assert bool(selected) is (not blocked)
-    assert not any((row.get('readonly') or row.get('role') == 'execution_data' for row in expand_presentation_slots(view)))
+    assert 'presentation_slots' not in view
 
     class Review(_NativeProductModel):
 

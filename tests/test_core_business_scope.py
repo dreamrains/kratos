@@ -2,7 +2,6 @@ from tests.support.rendered_text import span_text
 from tests.support.scope_probe import require_session_scope
 """Business-scope authorization and direct native calculation regressions."""
 from tests.support.component_drafts import model_product_slots
-from data_agent.agent.publication.renderer import expand_presentation_slots
 from copy import deepcopy
 from tests.support.publication_inputs import persist_original_data
 from tests.support.source_units import external_source_write

@@ -1,4 +1,3 @@
-from data_agent.agent.publication.renderer import expand_presentation_slots
 from tests.support.publication_inputs import read_original_frame
 """Native business admission across the actual model, domain and receipt boundary."""
 from tests.support.publication_runtime import declare_review_original
@@ -456,12 +455,18 @@ def test_real_feedback_repair_keeps_original_header_method_and_limit_positions(e
     state=loop.context.analysis_state
     assert len(state.accepted_answers)==1,loop.messages[-2:]
     ref=state.accepted_answers[0];answer=read_answer(loop.session_id,ref)
-    assert all(text in answer['body'] for text in ('Verified metric','Verified method','Verified limitation','12','120'))
-    assert '999999' not in answer['body'] and all(row['status']=='answered' for row in answer['requirement_outcomes'])
-    feedback=[m for m in loop.messages if m.get('context_kind')=='terminal_feedback']
-    assert len(feedback)==1 and json.loads(feedback[0]['content'])['code']=='terminal_parts_repair'
-    before,after=[view for view in transport.main_views if expand_presentation_slots(view)][-2:]
-    assert {row['slot'] for row in transport.original_presentation}<={row['slot'] for row in expand_presentation_slots(after)}
+    assert all(text in answer['body'] for text in ('Verified method', 'Verified limitation', '12', '120'))
+    assert ('Verified metric' in answer['body']) == (fault == 'presentation_body')
+    assert '999999' not in answer['body']
+    review, = transport.audit_requests
+    offending = 'Metric 999999' if fault == 'presentation_header' else 'Unbound 999999'
+    assert offending in review['rendered_candidate']
+    parts = [part for part in review['parts'].values() if part['text'] == offending]
+    assert len(parts) == 1
+    if fault == 'presentation_header':
+        assert parts[0]['presentation_position']['role'] == 'column_label'
+    assert not any(m.get('context_kind') == 'terminal_feedback' for m in loop.messages)
+    assert all('presentation_slots' not in view for view in transport.main_views)
     assert sum(row['tool_name']=='describe_dataset' for row in state.tool_receipts)==1
     raw=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
     view,_=build_view(answer,'turn');assert view['method_detail_status']=='complete'
@@ -484,17 +489,20 @@ def test_real_feedback_repair_cannot_move_position_or_reuse_changed_source_or_ru
     transport=M05Transport(fault='presentation_move' if drift=='move' else 'presentation_header',original_calculation=original)
     if drift=='source':
         from tests.support.source_units import external_source_write
-        transport.before_repair=lambda:external_source_write(loop,'orders',original_data.iloc[:-1].copy())
+        transport.before_final=lambda:external_source_write(loop,'orders',original_data.iloc[:-1].copy())
     loop.client=LLMClient(model_id='private/native-offline',max_tokens=65536,transport=transport,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
     declare_review_original(loop,original=original)
     if streaming:list(loop.stream_turn(original))
     else:loop.run_turn_structured(original)
-    assert len([m for m in loop.messages if m.get('context_kind')=='terminal_feedback'])==1
+    assert not any(m.get('context_kind') == 'terminal_feedback' for m in loop.messages)
     if drift=='move':
         answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
         assert 'Verified metric' not in answer['body'] and '999999' not in answer['body']
-        assert answer['submission_trace']['recovery_failure']['code']=='terminal_repair_parts'
+        review, = transport.audit_requests
+        moved, = [part for part in review['parts'].values() if part['text'] == 'Verified metric']
+        assert moved['presentation_position']['role'] == 'limitation'
+        assert all(value in answer['body'] for value in ('12', '120', 'Verified method', '未作业务实体去重'))
     else:assert not loop.context.analysis_state.accepted_answers
 
 

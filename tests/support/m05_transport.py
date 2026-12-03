@@ -4,7 +4,6 @@ The replay reads only the actual public Provider request to resolve opaque IDs.
 Business goals/specs below are fixed independently of runtime state/products.
 """
 from tests.support.component_drafts import model_product_slots
-from data_agent.agent.publication.renderer import expand_presentation_slots
 import json
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -118,8 +117,11 @@ class M05Transport:
             decisions = {}
             for slot, part in parts.items():
                 keep = supported and part.get('text') in known
-                if self.fault in {'presentation_header','presentation_body','presentation_move'}:
-                    keep = supported and part.get('text') in known | {'Verified metric','Verified method','Verified limitation'}
+                if part.get('purpose') == 'product_presentation' and self.fault in {'presentation_header','presentation_body','presentation_move'}:
+                    role = part['presentation_position']['role']
+                    expected_label = {'caption': 'Verified method', 'column_label': 'Verified metric',
+                                      'limitation': 'Verified limitation'}.get(role)
+                    keep = supported and part['text'] == expected_label
                 if part['kind'] == 'style':
                     keep = (supported and styles.get(part['text']) == audience
                         and part['style'].get('style', audience) == audience
@@ -163,14 +165,7 @@ class M05Transport:
             if not context.get('reusable_answers'):
                 self.displayed_values = {c['value'] for c in context.get('claims', [])
                     if c['id'] in displayed and type(c['value']) in (int, float)}
-            if repair is not None and self.fault in {'presentation_header','presentation_body','presentation_move'}:
-                if callback:=getattr(self,'before_repair',None):callback()
-                body=self.fault=='presentation_body'
-                replacement=deepcopy(FIRST_CONTENT[0]) if body else dict(self.original_presentation[0],text='Verified metric')
-                if self.fault=='presentation_move':replacement['slot']=self.original_presentation[1]['slot']
-                calls=[('presentation_repair','submit_answer',{'repair_of':repair,'replacements':[{
-                    'part_id':'content:0' if body else 'presentation:0','content':replacement}]})]
-            elif repair is not None and self.fault in {'retained_optional','unsupported_open'}:
+            if repair is not None and self.fault in {'retained_optional','unsupported_open'}:
                 self.rewrite_repairs += 1
                 if self.fault=='unsupported_open':
                     replacement={'purpose':'interpretation','text':'开放结论仍未核实，当前只保留可核事实。'}
@@ -268,23 +263,19 @@ class M05Transport:
                             if product.get('target', {}).get('statistic') in {'rows', 'sum'}]
                 text = markdown_from_typed({'content': content, 'products': selected})
                 if self.fault in {'presentation_header','presentation_body','presentation_move'}:
-                    from copy import deepcopy
-                    row_ref=next(row['ref'] for row in model_product_slots(context).values()
-                        if row.get('target',{}).get('statistic')=='rows')
-                    self.original_presentation=[]
-                    for role,label in [('column_label','Verified metric'),('caption','Verified method'),('limitation','Verified limitation')]:
-                        candidates=[row for row in expand_presentation_slots(context) if row['owner'].get('ref') in displayed
-                            and row['role']==role and (role!='column_label' or row['owner']['ref']==row_ref)]
-                        assert candidates, {'missing_role':role,'selected':sorted(displayed),
-                            'offered':[(row['owner'],row['role'],row['path']) for row in expand_presentation_slots(context)]}
-                        self.original_presentation.append({'slot':candidates[0]['slot'],'text':label})
-                    presentation = deepcopy(self.original_presentation)
+                    row_slot = next(slot for slot, row in model_product_slots(context).items()
+                                    if row.get('target', {}).get('statistic') == 'rows')
+                    display = {'product': row_slot, 'title': 'Verified method',
+                               'columns': {'label': 'Verified metric'}, 'note': 'Verified limitation'}
                     blocks = deepcopy(content)
                     if self.fault == 'presentation_body':
                         blocks[0]['text'] = 'Unbound 999999'
+                    elif self.fault == 'presentation_header':
+                        display['columns']['label'] = 'Metric 999999'
                     else:
-                        presentation[0]['text'] = 'Metric 999999'
-                    text = ('```presentation\n' + json.dumps(presentation, ensure_ascii=False) + '\n```\n\n'
+                        display.pop('columns')
+                        display['note'] = 'Verified metric'
+                    text = ('```presentation\n' + json.dumps([display], ensure_ascii=False) + '\n```\n\n'
                             + markdown_from_typed({'content': blocks, 'products': selected}))
         # A wiring replay must obey the actual SDK request, including its schema.
         # It cannot grant tools that were merely named in a product catalogue.

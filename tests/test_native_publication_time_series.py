@@ -1,5 +1,4 @@
 from copy import deepcopy
-from data_agent.agent.publication.renderer import expand_presentation_slots
 from tests.support.rendered_text import span_text
 from tests.support.publication_inputs import verified_dispatch_original
 from data_agent.tools.registry import registry
@@ -108,7 +107,7 @@ def test_original_year_window_normal_request_preserves_every_current_quantity(en
 
         def chat(self, messages, system='', **kwargs):
             response = super().chat(messages, system=system, **kwargs)
-            if any((c.name == 'submit_answer' for c in response.tool_calls)):
+            if '</accepted_answer_contract>\n' in system and response.text and not response.tool_calls:
                 self.terminal_view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             return response
     model = OriginalYear(original, name, 'curve_fitting', deepcopy(args), specs, preparatory_calls=[('start_analysis', {'datasets': [name]})], product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': name, 'product_kind': 'series'}], terminal_content=[{'purpose': 'interpretation', 'text': '完整保留当前观测；拟合仅描述这些观测，样本外预测尚未验证。'}])
@@ -147,10 +146,8 @@ def test_original_year_window_normal_request_preserves_every_current_quantity(en
     assert method['configuration']['mode'] == 'long_columns' and method['value_fields'] == ['retention'] and (method['coordinate_fields'] == ['day'])
     scalars = {c['basis_refs'][0]['result_path'][1]: c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['receipt_id'] == receipt['id'] and len(c['basis_refs'][0]['result_path']) == 3 and (c['basis_refs'][0]['result_path'][0] == 'points')}
     refs = expand_reference_tables(model.terminal_view)
-    from data_agent.agent.publication.renderer import expand_presentation_slots
     before = json.loads((tmp_path / 'year365-precompact-model-context.json').read_text('utf8'))
-    assert expand_presentation_slots(model.terminal_view) == before['presentation_slots']
-    assert len({row['slot'] for row in before['presentation_slots']}) == len(before['presentation_slots'])
+    assert 'presentation_slots' not in before and 'presentation_slots' not in model.terminal_view
     for slot, original_ref in before['answer_references'].items():
         restored = deepcopy(refs[slot])
         if 'role_ref' in restored:
@@ -1140,36 +1137,45 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     catalog = build_reference_catalog([parent])
     keys = {row['path'][0]: key for key, row in catalog.items() if row['kind'] == 'quantity' and row['path'][-1] == 'yhat'}
     runtime.publication_prompt(loop)
-    assert keys[1] in loop._publication_runtime.quantity_refs and keys[0] not in loop._publication_runtime.quantity_refs and (keys[2] not in loop._publication_runtime.quantity_refs)
+    # The real receipt covers all three predictions. The author's terminal selects only the second;
+    # the exact selected member is checked again in the saved answer and source pages below.
+    assert {keys[0], keys[1], keys[2]} <= set(loop._publication_runtime.quantity_refs)
     frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
     loop._active_request_frame = frame
     view = json.loads(frame.view_json)
-    assert not any((row['ref'] == parent['id'] for row in model_product_slots(view).values()))
+    assert any(row['ref'] == parent['id'] for row in model_product_slots(view).values())
     slot, = [slot for slot, row in expand_reference_tables(view).items() if row.get('claim_id') == parent['id'] and row.get('path') == [1, 'yhat']]
-    heading, = [row for row in expand_presentation_slots(view) if row['owner'] == {'kind': 'claim', 'ref': parent['id']} and row['path'] == ['target', 'forecast_method', 'reference_heading']]
+    assert 'presentation_slots' not in view
     heading_text = 'Recorded method for this exact future value'
     text = 'Second future point: 32. The original prediction band remains uncalibrated; this is not an observed value.'
 
     class Review(_NativeProductModel):
 
         def review_live(self, request):
+            from decimal import Decimal
+            import re
             assert heading_text in request['rendered_candidate']
-            response = super().review_live(request)
-            returned = json.loads(response.text)
+            votes = {}
             for key, part in request['parts'].items():
-                if part['kind'] == 'text':
-                    returned['decisions'][key].update(disposition='accept' if accept_value else 'gap', reason='Explicit original fixture permits this value.' if accept_value else 'Original value wording is refused.')
-                    if accept_value:
-                        returned['decisions'][key]['segment_sources_only'] = True
-                if part.get('purpose') == 'product_presentation' and (not accept_heading):
-                    returned['decisions'][key] = {'disposition': 'gap', 'reason': 'Refuse this optional method heading.'}
-            return Response(text=encode(returned))
+                shown = part['text']
+                if part['kind'] == 'text' and shown == heading_text:
+                    keep = accept_heading
+                elif part['kind'] == 'text':
+                    match = re.fullmatch(r'Second future point: ([0-9.]+)\. The original prediction band remains uncalibrated; this is not an observed value\.', shown)
+                    assert match and abs(Decimal(match[1]) - 32) < Decimal('1e-10'), shown
+                    keep = accept_value
+                else:
+                    assert part['kind'] == 'request' and shown == original
+                    keep = accept_value
+                votes[key] = {'disposition': 'accept' if keep else 'gap',
+                              'reason': '核对第二点原值、方法说明及未校准限制。'}
+                if part['kind'] == 'text' and shown != heading_text and keep:
+                    votes[key]['segment_sources_only'] = True
+            return Response(text=encode({'command': 'submit_review', 'decisions': votes}))
     reviewer = Review(text, None, None, None, [], review_original=original, review_proposals=[declaration])
-    reviewer.review_texts = {text}
-    reviewer.review_presentations = {encode({key: heading[key] for key in ('owner', 'path', 'role')} | {'text': heading_text})}
     loop.auxiliary_llm_client = reviewer
     content = {'purpose': 'interpretation', 'runs': [{'text': 'Second future point: '}, {'ref': slot, 'decimals': 0}, {'text': '. The original prediction band remains uncalibrated; this is not an observed value.'}]}
-    response = Response(text=markdown_from_typed({'products': [], 'content': [content], 'presentation': [{'slot': heading['slot'], 'text': heading_text}]}))
+    response = Response(text=heading_text + '\n\n' + markdown_from_typed({'products': [], 'content': [content]}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     if retain:

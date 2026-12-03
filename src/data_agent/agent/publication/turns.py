@@ -1063,9 +1063,12 @@ def _prepare_terminal_draft(loop, response):
         # author named; without it the owner/path/text row cannot be matched to
         # a position it was written for.
         if 'title' in entry:
-            # The product's own primary caption position ('来源与口径' / the
-            # leading label the host prints for this claim).
-            presentation.append({'slot': slot, 'owner': owner, 'path': ['scope'], 'role': 'caption',
+            product = frozen_products[row['kind']][row['ref']]
+            target = product.get('target', {})
+            ranked_records = (target.get('tool') == 'top_n' and
+                              target.get('business_product', {}).get('parameters', {}).get('topn_output') == 'records')
+            path, role = (['value', 'heading'], 'heading') if ranked_records else (['scope'], 'caption')
+            presentation.append({'slot': slot, 'owner': owner, 'path': path, 'role': role,
                                  'text': entry['title']})
         if 'note' in entry:
             presentation.append({'slot': slot, 'owner': owner, 'path': ['limitations', 0],

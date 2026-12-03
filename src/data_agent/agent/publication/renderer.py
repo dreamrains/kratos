@@ -80,58 +80,6 @@ def _execution_data(product,path,value):
     return _cell(shown) if shown else ''
 
 
-def compact_presentation_slots(rows):
-    """Share positions without repeating each frozen owner or opaque prefix."""
-    owners, positions, groups = [], [], []
-    owner_index, position_index = {}, {}
-    for row in rows:
-        prefix, owner_key, position_key = (row['slot'][3:19],row['slot'][19:35],row['slot'][35:51])
-        owner = dict(key=owner_key,owner=row['owner'])
-        position = dict(key=position_key,**{k:v for k,v in row.items() if k not in {'slot','owner'}})
-        for value, table, indexes in ((owner,owners,owner_index),(position,positions,position_index)):
-            identity=encode(value)
-            if identity not in indexes:
-                indexes[identity]=len(table)
-                table.append(deepcopy(value))
-        oi,pi=owner_index[encode(owner)],position_index[encode(position)]
-        if not groups or groups[-1][:2]!=[prefix,oi]:groups.append([prefix,oi,[]])
-        groups[-1][2].append(pi)
-    shared_groups=[]
-    for prefix,owner,indices in groups:
-        if shared_groups and shared_groups[-1][0]==prefix and shared_groups[-1][2]==indices:
-            shared_groups[-1][1].append(owner)
-        else:shared_groups.append([prefix,[owner],indices])
-    texts,roles=[],[]
-    for row in positions:
-        for key,table in (('original_text',texts),('role',roles)):
-            if row[key] not in table:table.append(row[key])
-            row[key]=table.index(row[key])
-    fields=['key','path','original_text','role']
-    return {'owners':owners,'position_fields':fields,
-        'positions':[[row[field] for field in fields]+[{k:v for k,v in row.items() if k not in fields}]
-            for row in positions], 'texts':texts,'roles':roles,'groups':shared_groups}
-
-
-def expand_presentation_slots(view):
-    """Read the one current model catalogue, retaining exact position order."""
-    table=view.get('presentation_slots')
-    if table is None:return []
-    owners=table['owners']
-    positions=[dict(zip(table['position_fields'],row[:-1]),**row[-1]) for row in table['positions']]
-    for position in positions:
-        position['original_text']=table['texts'][position['original_text']]
-        position['role']=table['roles'][position['role']]
-    result=[]
-    for prefix,owner_indices,indices in table['groups']:
-        for owner_index in owner_indices:
-            owner=owners[owner_index]
-            for index in indices:
-                position=positions[index]
-                result.append({'slot':'ps_'+prefix+owner['key']+position['key'],
-                    'owner':deepcopy(owner['owner']),**{k:deepcopy(v) for k,v in position.items() if k!='key'}})
-    return result
-
-
 def _python_input_details(product):
     effect=product.get('action')=='run_python'
     views=(product['details'] if effect else product['target'])['input_views']
