@@ -1814,21 +1814,27 @@ class Renderer:
             return
         self._pending_claims.append((claim, context, part_id, ref, list(requirement_ids)))
 
-    def add_reference_context(self, claim, members, *, source_part_id, requirement_ids, show_forecast_details=True):
+    def add_reference_context(self, claim, members, *, source_part_id, requirement_ids, show_optional_details=True):
         tool=claim.get('target',{}).get('tool')
         if tool in {'synthesize_time_series','curve_fitting'} and len(members)>1:
             for member in members:
-                self.add_reference_context(claim,[member],source_part_id=source_part_id,requirement_ids=requirement_ids)
+                self.add_reference_context(claim,[member],source_part_id=source_part_id,
+                    requirement_ids=requirement_ids,show_optional_details=show_optional_details)
             return
         suffix=(':'+members[0]['kind']+':'+(str(members[0]['path'][0])+':'+members[0]['path'][1] if members[0]['path'] else 'scalar')
             if tool in {'synthesize_time_series','curve_fitting'} else '')
         paths = self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None
-        if tool == 'forecast' and not show_forecast_details and claim['target'].get('forecast_method'):
+        if tool == 'forecast' and not show_optional_details and claim['target'].get('forecast_method'):
             # The optional disclosure is one decision for this cited result. Retain
             # the method and calibration policy even when training details are withheld.
             rows = method_members('forecast', claim['target']['forecast_method'], members=self._method_members)
             policy_paths = [['target', 'forecast_method', *path] for path, _, _, columns, _, _, _ in rows
                             if not columns and path[0] != 'observation']
+            paths = [path for path in policy_paths if paths is None or path in paths]
+        if tool == 'synthesize_time_series' and not show_optional_details and claim['target'].get('synthesis_method'):
+            rows = method_members(tool, claim['target']['synthesis_method'], members=self._method_members)
+            policy_paths = [['target', 'synthesis_method', *path] for path, _, _, _, _, source_path, _ in rows
+                            if source_path is None]
             paths = [path for path in policy_paths if paths is None or path in paths]
         for portion in ('common','specific'):
             shown=[]

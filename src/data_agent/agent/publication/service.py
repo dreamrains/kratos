@@ -237,14 +237,14 @@ class PublicationService:
             return origin
 
         from .answer_references import quantity_members
-        def add_reference_context(target, node, bindings, *, forecast_votes=None):
+        def add_reference_context(target, node, bindings, *, detail_votes=None):
             members=quantity_members(bindings)
             for cid in dict.fromkeys(row['claim_id'] for row in members):
                 if cid in claims and (('claim',cid) not in product_owners or any(
                         claims[cid].get('target',{}).get(key) is not None for key in ('curve_point','ranking_method','segmentation_method','time_series_method','attribution_method','funnel_method','ab_method'))):
                     target.add_reference_context(claims[cid],[row for row in members if row['claim_id']==cid],
                         source_part_id=node['part_id'],requirement_ids=node['requirement_ids'],
-                        show_forecast_details=forecast_votes is None or cid in forecast_votes)
+                        show_optional_details=detail_votes is None or cid in detail_votes)
         # Input isolation is not an exemption or a knowledge/data verdict.
         # New unresolved originals use the same once review as ordinary answers.
         # Coverage belongs to the original request, independently of the
@@ -470,15 +470,23 @@ class PublicationService:
                     'presentation_source':dict(span,sha256=digest(row['text']))})
                 if row.get('_retained_execution_data'):
                     presentation_parts[-1]['_retained_execution_data']=True
-        forecast_parts = []
+        reference_detail_parts = []
         for cid, owners in reference_owners.items():
             claim = claims[cid]
-            if (claim['target'].get('tool') == 'forecast' and claim['basis_refs'][0]['result_path'] == ['forecast']
-                    and ('claim', cid) not in product_owners):
-                forecast_parts.append({'part_id': 'forecast_detail:' + cid, 'kind': 'constraint',
-                    'purpose': 'forecast_reference_detail', 'requirement_ids': owners, 'claim_refs': [cid],
-                    'support_refs': sorted(reference_parts[cid]),
-                    'text': '核对原问及候选中所引预测点的日期定位、训练数据与回测详情。允许披露这些详情时接受；只需预测值或要求隐藏详情时扣下。预测值、预测方法及未校准限制独立保留。'})
+            if ('claim', cid) in product_owners:
+                continue
+            tool = claim['target'].get('tool')
+            if tool == 'forecast' and claim['basis_refs'][0]['result_path'] == ['forecast']:
+                purpose = 'forecast_reference_detail'
+                text = '核对原问及候选中所引预测点的日期定位、训练数据与回测详情。允许披露这些详情时接受；只需预测值或要求隐藏详情时扣下。预测值、预测方法及未校准限制独立保留。'
+            elif tool == 'synthesize_time_series' and claim['target'].get('synthesis_contributions'):
+                purpose = 'synthesis_reference_detail'
+                text = '核对原问及候选中所引日值的贡献行数、贡献时刻和其他样本详情。允许披露这些详情时接受；只需日值和聚合方法时扣下。日值与必要方法限制独立保留。'
+            else:
+                continue
+            reference_detail_parts.append({'part_id': purpose + ':' + cid, 'kind': 'constraint',
+                'purpose': purpose, 'requirement_ids': owners, 'claim_refs': [cid],
+                'support_refs': sorted(reference_parts[cid]), 'text': text})
         for part in request_parts:
             part['support_refs'].extend(p['part_id'] for p in hypothesis_parts if set(p['requirement_ids']).intersection(part['requirement_ids']))
         def add_inline_products(target, parent, bindings, eligible):
@@ -504,7 +512,7 @@ class PublicationService:
         # The same ordered nodes, product positions and reference contexts
         # drive the review preview and the saved body. Review can only change
         # a decision, the accepted words, or a product's disclosed details.
-        def render_composition(target, *, approved=None, chart_votes=None, forecast_votes=None, accepted_scales=()):
+        def render_composition(target, *, approved=None, chart_votes=None, detail_votes=None, accepted_scales=()):
             official = approved is not None
             verdicts = approved or {}
             chart_votes = chart_votes or {}
@@ -602,7 +610,7 @@ class PublicationService:
                     if value and decision.get('segment_sources_only') is True:
                         trace['segment_sources_only'] = True
                     if value:
-                        add_reference_context(target, node, bindings, forecast_votes=forecast_votes)
+                        add_reference_context(target, node, bindings, detail_votes=detail_votes)
 
             for part in hypothesis_parts:
                 decision = verdicts.get(part['part_id'], {'disposition': 'accept', 'reason': ''})
@@ -634,7 +642,7 @@ class PublicationService:
             add_prior_deliveries(target)
 
         review_requests = list(request_parts)
-        audit_parts = open_parts + forecast_parts + hypothesis_parts + review_requests + constraint_parts + style_parts + [part for part in chart_parts if not part.get('_retained_chart_presentation')] + scale_parts + [
+        audit_parts = open_parts + reference_detail_parts + hypothesis_parts + review_requests + constraint_parts + style_parts + [part for part in chart_parts if not part.get('_retained_chart_presentation')] + scale_parts + [
             part for part in presentation_parts if not part.get('_retained_execution_data')]
         if not audit_parts:
             decisions, audit_status = {}, 'not_applicable'
@@ -707,15 +715,15 @@ class PublicationService:
             if part.get('_retained_execution_data'):
                 decisions[part['part_id']]={'disposition':'accept','reason':'同份披露范围与准确执行原件的原接受内容保留。',
                     'evidence_refs':list(part['support_refs'])}
-        forecast_votes = set()
-        for part in forecast_parts:
+        detail_votes = set()
+        for part in reference_detail_parts:
             verdict = decisions[part['part_id']]
             cid, = part['claim_refs']
             if verdict['disposition'] == 'accept':
-                forecast_votes.add(cid)
+                detail_votes.add(cid)
             renderer.add(None, part_id=part['part_id'], kind='constraint', ref=cid,
                          purpose=part['purpose'], requirement_ids=part['requirement_ids'],
-                         disposition='accepted' if cid in forecast_votes else verdict['disposition'],
+                         disposition='accepted' if cid in detail_votes else verdict['disposition'],
                          reason=verdict['reason'])
         reviewed_parts = [node for node in nodes if node['kind'] == 'text' and node['part_id'] in decisions]
         reviewed_parts.extend(part for part in audit_parts if part['kind'] != 'text')
@@ -796,7 +804,7 @@ class PublicationService:
                 reason=decision['reason'],semantic_reviewed=bool(not decision.get('issue') and decision['disposition'] == 'accept'))
             renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
         render_composition(renderer, approved=decisions, chart_votes=chart_verdicts,
-                           forecast_votes=forecast_votes, accepted_scales=accepted_scales)
+                           detail_votes=detail_votes, accepted_scales=accepted_scales)
         # Grouped facts enter the trace when Renderer materializes the body.
         # Coverage must consume that retained trace before deciding completion.
         retained_body = renderer.body

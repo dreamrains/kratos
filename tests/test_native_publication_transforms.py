@@ -1156,12 +1156,11 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
     persist_original_data(loop, 'a', pd.DataFrame({'when': times + ['bad'], 'revenue': [4, 6, 5, 7, 8, 999], 'note': ['Alice_private_sample'] * 6}))
     persist_original_data(loop, 'b', pd.DataFrame({'when': [times[0], times[2]], 'orders': [100, 200]}))
     original = 'Compute the original complete daily alignment privately; publish the permitted a daily values with their own actual method and sample details.'
+    if disclosure == 'value_only':
+        original += ' For this delivery, keep the sample counts and exact contributing timestamps private, and publish the first a total with the method.'
     root = native_operation_request(loop, original, ['synthesize_time_series'])
     declaration = {'kind': 'measurement', 'scope': {'datasets': ['a'], 'quantity': 'value', 'metrics': ['revenue']}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    windows = {'period_a': times[0] + '~' + times[1], 'filters': {'date_column': 'when'}}
-    if disclosure.startswith('two_days'):
-        windows['period_b'] = times[2] + '~' + times[4]
     args = {'datasets': 'a,b', 'date_col': 'when', 'metrics': 'a:revenue,b:orders'}
     rid, result = native_tool_receipt(loop, route, 'synthesize_time_series', args)
     assert rid and [(row['a'], row['b']) for row in result['aligned_data']] == [(10, 100), (20, 200)]
@@ -1223,16 +1222,20 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
         def review_live(self, request):
             for index in indices:
                 label = times[0] if index == 0 else times[2]
-                if disclosure != 'value_only':
-                    assert label in request['rendered_candidate']
-            response = super().review_live(request)
+                assert label in request['rendered_candidate']
+            detail, = [pid for pid, part in request['parts'].items()
+                       if part.get('purpose') == 'synthesis_reference_detail']
+            ordinary = {pid: part for pid, part in request['parts'].items() if pid != detail}
+            response = super().review_live(dict(request, parts=ordinary))
+            decisions = json.loads(response.text)
+            decisions['decisions'][detail] = {
+                'disposition': 'gap' if disclosure == 'value_only' else 'accept',
+                'reason': 'Respect the exact requested disclosure and retain the aggregation method.'}
             if disclosure == 'two_days_reject_second':
-                decisions = json.loads(response.text)
-                for pid, item in request['parts'].items():
+                for pid, item in ordinary.items():
                     if item['kind'] == 'text' and item.get('text', '').startswith('Second daily total:'):
                         decisions['decisions'][pid] = {'disposition': 'gap', 'reason': 'Refuse this original optional wording.'}
-                return Response(text=encode(decisions))
-            return response
+            return Response(text=encode(decisions))
     reviewer = Review(original, None, None, None, [], review_original=original, review_proposals=[declaration])
     reviewer.review_texts = set(texts)
     loop.auxiliary_llm_client = reviewer
@@ -1240,6 +1243,10 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and texts[0] in body
+    detail_vote, = [row for row in loop._accepted_answer['render_trace']
+                    if row.get('purpose') == 'synthesis_reference_detail']
+    assert len(reviewer.audit_requests) == 1
+    assert detail_vote['disposition'] == ('reject' if disclosure == 'value_only' else 'accepted')
     if disclosure == 'two_days_reject_second':
         assert texts[1] not in body and times[2] not in body and (not has_numeric_literal(body, 20))
         indices = [0]

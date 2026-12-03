@@ -59,8 +59,8 @@
     },
     {
       "id": "P4-07 块级审核",
-      "what": "同一产品的标题、列名、行名和说明分别送审。全留、逐位置扣留与审核不可用时，已核正式答复及冷读的原值、单位和必要说明。整答仅有错值且被扣时已核正式未完成、原缺口和冷读。独立片段的提交恢复与其他产品仍需逐项核。",
-      "evidence": "块级在位正反见证、`test_session_operations_and_display` 与发布消费路径"
+      "what": "四类显示按实际位置审核。已核错值全扣、原缺口和冷读。预测单点及跨源自然日标量的可选详情由同次审核处理，保原值、必要方法和已接受的独立片段。整表范围及其源整体审计继续核。",
+      "evidence": "`test_session_operations_and_display`、`test_native_publication_time_series`、`test_native_publication_transforms`"
     },
     {
       "id": "P4-09 公开过程",

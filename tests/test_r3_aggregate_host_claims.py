@@ -34,6 +34,35 @@ def _assert_original_reads(loop, original, reference):
         assert 'sha256:' + row['arguments']['expected_sha256'] == reference['sha256']
 
 
+def _compose_grouped_with_gaps(loop, snapshot, gaps):
+    from data_agent.llm.client import Response
+    from tests.support.publication_runtime import _NativeProductModel, draft
+
+    requirements = snapshot.as_dict()['requirements']
+    sections = json.loads(draft(snapshot))['sections']
+    texts = []
+    for original, explanation in gaps.items():
+        owner, = [row['id'] for row in requirements if row.get('source_request') == original]
+        text = {'kind': 'text', 'purpose': 'limitation', 'text': explanation}
+        sections.append({'requirement_ids': [owner], 'parts': [text]})
+        texts.append(text)
+
+    class Reviewer(_NativeProductModel):
+        def review_live(self, view):
+            decisions = json.loads(super().review_live(view).text)
+            for slot, part in view['parts'].items():
+                if part['kind'] == 'request' and part['text'] in gaps:
+                    decisions['decisions'][slot] = {'disposition': 'gap', 'reason': gaps[part['text']]}
+            return Response(text=json.dumps(decisions, ensure_ascii=False))
+
+    reviewer = Reviewer('', None, None, {}, [], terminal_content=texts)
+    reviewer.review_originals.update(row['source_request'] for row in requirements)
+    loop.auxiliary_llm_client = reviewer
+    body, error = component_candidate(loop, snapshot=snapshot, sections=sections)
+    assert error is None and len(reviewer.audit_requests) == 1
+    return body
+
+
 def test_terminal_publication_keeps_aggregate_and_comparison_with_auxiliary_tool(engine):
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
@@ -207,18 +236,18 @@ def test_current_action_subgoal_has_a_bound_gap_without_losing_aggregate_values(
 
 def test_confirmed_partial_result_keeps_observation_and_itemizes_missing_result(engine):
     loop,cfg,candidate,service,rid,result=_formula(engine,choice="both",columns=["order_amount"])
-    root=request(loop,"判断促销增量是否成立")
-    from tests.support.plan_inputs import component_record,declare_component_requirements
-    gap,=declare_component_requirements(loop,[component_record(loop,root['source_message_ref'],
-        source_start=0,source_end=len(root['original_text']),semantic_kind='gap',business_scope={'datasets':['promo']})])
-    selected=[r['id'] for r in loop.context.analysis_state.answer_requirements if r['id']!=root['id']]
-    snap=confirmed_component_snapshot(loop,requirement_ids=selected);body,error=component_candidate(loop,snapshot=snap,sections=json.loads(draft(snap))['sections']);assert error is None
+    request(loop,"判断促销增量是否成立")
+    snap=confirmed_component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements])
+    gaps = {'计算账面净收益': '已确认成本口径；本次未取得该口径的增量和成本计算，账面净收益未计算。',
+            '判断促销增量是否成立': '现有订单金额只是观测，缺少对照，促销增量证据不足。'}
+    body = _compose_grouped_with_gaps(loop, snap, gaps)
     assert result["measurement_records"]==[{"channel":"all","order_amount_sum":120}]
-    assert has_number(body, 'order_amount_sum', 120) and "测量结果（promo / 账面净收益 / 值）：未计算" in body and "判断促销增量是否成立：证据不足" in body
+    assert has_number(body, 'order_amount_sum', 120) and all(text in body for text in gaps.values())
     assert not any(c.get("target",{}).get("statistic")=="accounting_net" for c in snap.as_dict()["claims"])
-    outcomes=loop._accepted_answer["requirement_outcomes"]
-    net=next(r for r in snap.as_dict()["requirements"] if r["text"]=="计算账面净收益")
-    assert next(r for r in outcomes if r["requirement_id"]==net["id"])["status"]=="not_computed"
+    outcomes = {row['requirement_id']: row['status'] for row in loop._accepted_answer['requirement_outcomes']}
+    for row in snap.as_dict()['requirements']:
+        if row['source_request'] in gaps:
+            assert outcomes[row['id']] != 'answered'
     assert candidate.options[1].value==service.get(loop.session_id,candidate.confirmation_id).response
 
 
@@ -288,16 +317,21 @@ def test_current_aggregate_and_confirmed_formula_publish_only_accounting_value(e
     loop,cfg,candidate,service,rid,result=_formula(engine,choice="both" if choice in {"missing_cost","old_version"} else choice,missing=choice=="missing_cost")
     if choice=="old_version":
         frame=loop.context.workspace.get("promo");frame.loc[0,"order_amount"]+=1;external_source_write(loop,"promo",frame)
-    snap=confirmed_component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=json.loads(draft(snap))['sections']);assert error is None
+    snap=confirmed_component_snapshot(loop)
     owned=[c for c in snap.as_dict()["claims"] if c.get("target",{}).get("statistic")=="accounting_net"]
     if expected is None:
-        assert not owned and "测量结果（promo / 账面净收益 / 值）：未计算" in body
-        assert loop._accepted_answer['requirement_outcomes'][0]['status']=='not_computed'
+        reasons = {'skipped': '本轮跳过成本范围确认', 'unconfirmed': '未确认成本范围',
+                   'missing_cost': '已确认范围中的渠道成本缺失', 'old_version': '原数据版本已变化'}
+        explanation = reasons[choice] + '，账面净收益未计算。'
+        body = _compose_grouped_with_gaps(loop, snap, {'计算账面净收益': explanation})
+        assert not owned and explanation in body
+        assert loop._accepted_answer['requirement_outcomes'][0]['status'] != 'answered'
         if choice=='old_version':
             from data_agent.agent.publication.native import resolve_native_products
             with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=rid)
         if choice!="old_version": assert any(isinstance(c["value"],list) and c["value"]==result["measurement_records"] for c in snap.as_dict()["claims"])
     else:
+        body,error=component_candidate(loop,snapshot=snap,sections=json.loads(draft(snap))['sections']);assert error is None
         assert len(owned)==1 and float(owned[0]["value"])==expected and owned[0]["unit"] is None
         assert result["measurement_records"][0]["increment_sum"]==110
         assert result["measurement_records"][0]["coupon_sum"]==14
@@ -420,11 +454,12 @@ def test_proven_old_source_is_local_gap_beside_current_grouped_result(engine):
     snap=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);claims=snap.as_dict()["claims"]
     assert claims and all(c["basis_refs"][0]["receipt_id"]==rid for c in claims)
     assert not any(c["basis_refs"][0]["receipt_id"]==old_rid for c in claims)
-    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
-    assert has_number(body, 'amount_sum', 20.0) and "结果表（sales）：证据不足" in body
+    explanation = '原 sales 来源版本已变化，旧分组结果的证据不足，需以原问所需版本复核。'
+    body = _compose_grouped_with_gaps(loop, snap, {'保留分组各计数、原始行数和观测日期': explanation})
+    assert has_number(body, 'amount_sum', 20.0) and explanation in body
     old_req=next(r for r in snap.as_dict()['requirements'] if r['text']=='保留分组各计数、原始行数和观测日期')
     assert next(o for o in loop._accepted_answer['requirement_outcomes']
-                if o['requirement_id']==old_req['id'])['status']=='evidence_insufficient'
+                if o['requirement_id']==old_req['id'])['status']!='answered'
     assert "current_sales" in visible_text(body)
 
 

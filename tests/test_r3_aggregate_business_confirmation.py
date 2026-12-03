@@ -68,14 +68,16 @@ def test_current_user_choice_controls_aggregate_business_name(engine,response,co
 
 def test_source_version_change_invalidates_prior_business_mapping(engine):
     loop,rid,_,_=scenario(engine,"raw")
+    original_source = loop.context.workspace._publication_data_identity('sales')
     external_source_write(loop,"sales",pd.DataFrame({"channel":["all"],"amount":[99]}),restore=True)
+    assert loop.context.workspace._publication_data_identity('sales') != original_source
     with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     from tests.support.publication_runtime import native_tool_receipt
     parameters={"name":"sales","operation":"group_aggregate","group_by":["channel"],
         "aggregations":[{"column":"amount","functions":["sum","count"]}]}
     before=list(loop.context.analysis_state.tool_receipts)
     blocked,issue=native_tool_receipt(loop,'registry','transform_data',parameters)
-    assert not blocked and issue['code']=='stale_request_source'
+    assert not blocked and issue['code']=='business_source_binding' and issue['phase']=='admission'
     assert loop.context.analysis_state.tool_receipts==before
     request(loop,'汇总换版后sales的amount原值，不沿用旧销售额映射。',
         {'kind':'table','scope':{'datasets':['sales'],'parameters':{'transform_operation':'group_aggregate',

@@ -221,10 +221,9 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     assert 'UNSELECTED_SOURCE_Alice' not in encode(public)
     from data_agent.agent.operation_effects import _operation_effect
     from data_agent.agent.publication.facts import load_receipt_result
-    from data_agent.agent.publication.deliveries import catalogue
     from data_agent.agent.publication.presentation_scope import product_detail_paths
     effect = _operation_effect(*load_receipt_result(session_id=loop.session_id, receipt_id=rid, operation=True))
-    rows = catalogue(claims, effects=[effect], state=loop.context.analysis_state)
+    paths = product_detail_paths(claims, [effect])
     allowed = case not in {'partial_hour', 'midnight', 'restricted_gap', 'field_limited'}
     product = whole if allowed else effect
     base = ['target' if allowed else 'details', 'synthesis_method']
@@ -272,18 +271,17 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     assert 'UNSELECTED_SOURCE_Alice' not in encode(public)
     from data_agent.agent.operation_effects import _operation_effect
     from data_agent.agent.publication.facts import load_receipt_result
-    from data_agent.agent.publication.deliveries import catalogue
     from data_agent.agent.publication.presentation_scope import product_detail_paths
     effect = _operation_effect(*load_receipt_result(session_id=loop.session_id, receipt_id=rid, operation=True))
-    rows = catalogue(claims, effects=[effect], state=loop.context.analysis_state)
+    qualified_paths = product_detail_paths(claims, [effect])
     allowed = case not in {'partial_hour', 'midnight', 'restricted_gap', 'field_limited'}
     product = whole if allowed else effect
     base = ['target' if allowed else 'details', 'synthesis_method']
-    assert [*base, 'method'] in paths[product['id']] and [*base, 'grain'] in paths[product['id']]
+    assert [*base, 'method'] in qualified_paths[product['id']] and [*base, 'grain'] in qualified_paths[product['id']]
     if case == 'full_source':
-        assert all(([*base, 'observation', name, 'rows'] in paths[product['id']] for name in ('left', 'right')))
-        assert [*base, 'coverage', 'left', 'start'] in paths[product['id']]
-        assert [*base, 'metric_map', 'right'] in paths[product['id']]
+        assert all(([*base, 'observation', name, 'rows'] in qualified_paths[product['id']] for name in ('left', 'right')))
+        assert [*base, 'coverage', 'left', 'start'] in qualified_paths[product['id']]
+        assert [*base, 'metric_map', 'right'] in qualified_paths[product['id']]
     runtime.publication_prompt(loop)
     offered = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
     loop._active_request_frame = offered
