@@ -22,7 +22,7 @@
 | VP | S04 | “简短说明并给一个建议” | 简洁，但保留建议及必需条件，不退化为无解释纯答案 | 7 | A、B、C | 未核 | [VP-S04](2026-09-30-trusted-answer-pipeline-acceptance.md#L258) |
 | VP | S05 | “只要公式，不需要建议” | 满足简洁要求，不强加业务建议；必需适用边界仍保留 | 7 | A、B、C | 未核 | [VP-S05](2026-09-30-trusted-answer-pipeline-acceptance.md#L259) |
 | VP | S06 | pass_with_downgrades＋有效观察 | 可发布条件性建议，明确降级原因，不变成无建议或伪因果 | 8 | A、C | 偏离：e0175d7bba5c 条件建议整段丢失 | [VP-S06](2026-09-30-trusted-answer-pipeline-acceptance.md#L260) |
-| VP | S07 | 某证据失败，另一独立证据通过 | 仅约束依赖失败证据的主张，独立事实保留 | 8 | A、C | 偏离：S2 模型 13 段丢 5 段 | [VP-S07](2026-09-30-trusted-answer-pipeline-acceptance.md#L261) |
+| VP | S07 | 某证据失败，另一独立证据通过 | 仅约束依赖失败证据的主张，独立事实保留 | 8 | A、C | 偏离：S2 原稿 13 个文字段中 3 段修正被拒后扣留，另有 1 个标题未保留。[S2 原件与分项统计](../../audit/evidence/q17-stage-a/README.md#s2) | [VP-S07](2026-09-30-trusted-answer-pipeline-acceptance.md#L261) |
 | VP | S08 | 无任何业务证据 | 可给一般方法/补数计划，不能伪装已验证业务结论 | 8 | A、C | 未核 | [VP-S08](2026-09-30-trusted-answer-pipeline-acceptance.md#L262) |
 | VP | N01 | D7 为 10%，当前不能预测 D30 | 发布观察与边界 | 5 | C、D | 未核 | [VP-N01](2026-09-30-trusted-answer-pipeline-acceptance.md#L263) |
 | VP | N02 | 建议继续收集至第30天再验证 | 允许补数计划 | 5 | C、D | 未核 | [VP-N02](2026-09-30-trusted-answer-pipeline-acceptance.md#L264) |
@@ -34,7 +34,7 @@
 | VP | N08 | 某工具完成合法检验，另一无关主张没检验 | 只给关联主张使用检验元数据；不能全局放行 | 5 | C、D | 未核 | [VP-N08](2026-09-30-trusted-answer-pipeline-acceptance.md#L270) |
 | VP | N09 | 有效统计工具类型不是 ab_test | 按真实工具元数据判断，不因工具名遗漏全部视为未检验 | 5 | C、D | 未核 | [VP-N09](2026-09-30-trusted-answer-pipeline-acceptance.md#L271) |
 | VP | N10 | 合规事实＋一个无依据解释，可可靠定位 | 依一次块级审核保留有据事实，删除或有限纠正无据解释，并核保留组合。句级最小修订、第二审核和审核后作者重写按 G04／G05 退出 | 5、8 | A、C | 未核；沿现有段级回放承接 | [VP-N10](2026-09-30-trusted-answer-pipeline-acceptance.md#L272) |
-| VP | N11 | 复杂混合句无法可靠定位/修订 | 不盲删句子；一次受预算约束的重写或明确部分/失败说明 | 8 | A、C | 偏离：S2 三处正确修正被拒后候选整体被拒 | [VP-N11](2026-09-30-trusted-answer-pipeline-acceptance.md#L273) |
+| VP | N11 | 复杂混合句无法可靠定位/修订 | 不盲删句子；一次受预算约束的重写或明确部分/失败说明 | 8 | A、C | 偏离：S2 三段修正被拒。保存轨迹 33 条中 28 条接受，另有 1 个标题未保留及 1 条请求级记录；原问为部分完成。[S2 原件](../../audit/evidence/q17-stage-a/README.md#s2) | [VP-N11](2026-09-30-trusted-answer-pipeline-acceptance.md#L273) |
 | VP | N12 | 最终候选为空/含未执行工具标记/修订仍错 | 不发布错误候选，不无限重试，流式与同步语义一致 | 13 | B、C | 未核 | [VP-N12](2026-09-30-trusted-answer-pipeline-acceptance.md#L274) |
 | VP | C01 | F-SALES，statistical_inference=false | 不因 n=12 自动降低精确样本内加总的计算可信度 | 5 | C、D | 未核 | [VP-C01](2026-09-30-trusted-answer-pipeline-acceptance.md#L275) |
 | VP | C02 | 同 F-SALES 却推断全部市场 | 不因计算准确就允许总体外推 | 5 | C、D | 未核 | [VP-C02](2026-09-30-trusted-answer-pipeline-acceptance.md#L276) |
@@ -172,7 +172,7 @@
 | CP | AC26 | 文字包含2026-09-07、版本v2、编号1、用户引用错误式子 | 不误当宿主的新业务推算；修订不会破坏日期/原文引用 | 4 | C、D | 未核 | [CP-AC26](2026-09-30-trusted-answer-pipeline-acceptance.md#L422) |
 | CP | AC27 | 运算匹配但数据版本或对象不同；情景假设数值 | 不借正确算式跨来源背书；假设结果只标情景 | 4 | C、D | 未核 | [CP-AC27](2026-09-30-trusted-answer-pipeline-acceptance.md#L423) |
 | CP | AC28 | 零值策略exclude且语义unknown；候选“零值证明未到期”；另一句“不能断言未到期” | 前者不能成为已验证解释，后者合规；外推否定不误拒绝 | 5 | C、D | 未核 | [CP-AC28](2026-09-30-trusted-answer-pipeline-acceptance.md#L424) |
-| CP | AC29 | coverage、numeric、scope 同时出错；已耗修订；含独立可信发现 | 总修订不超过现有一次；不盲目删句、不清空独立结果、不新开审核调用 | 8 | A、C | 偏离：S2 修正被拒、候选被拒 | [CP-AC29](2026-09-30-trusted-answer-pipeline-acceptance.md#L425) |
+| CP | AC29 | coverage、numeric、scope 同时出错；已耗修订；含独立可信发现 | 总修订不超过现有一次；不盲目删句、不清空独立结果、不新开审核调用 | 8 | A、C | 偏离：S2 3 段修正被拒并扣留，1 个标题未保留，仍发布了部分答复。[S2 原件](../../audit/evidence/q17-stage-a/README.md#s2) | [CP-AC29](2026-09-30-trusted-answer-pipeline-acceptance.md#L425) |
 | CP | AC30 | 普通/详细/只要公式/简短但问两问题四种请求 | 深度和覆盖分开，简短不漏明确问题，详细方法不被四节上限压掉 | 7、10 | A、B、C | 偏离：S2 可读性 | [CP-AC30](2026-09-30-trusted-answer-pipeline-acceptance.md#L426) |
 | CP | AC31 | 同证据切换业务、分析师、管理者；明确不要建议/图标 | 事实与边界一致，遵守显式偏好，不按身份猜事实 | 7 | A、B、C | 偏离：S2 可读性 | [CP-AC31](2026-09-30-trusted-answer-pipeline-acceptance.md#L427) |
 | CP | AC32 | 有待验证解释、无因果识别；要求建议 | 保留条件建议与区分证据；无行业评级/干预收益杜撰 | 5、7 | A、B、C、D | 未核 | [CP-AC32](2026-09-30-trusted-answer-pipeline-acceptance.md#L428) |

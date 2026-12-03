@@ -1,0 +1,35 @@
+{
+ "sample_id": "project-S1.bad-model-id",
+ "kind": "harness_error",
+ "model": "openai/glm-5.3 (process override; .env value rejected by endpoint)",
+ "candidate": {
+  "head": "04ecde7f",
+  "tree": "main tree with uncommitted docs only"
+ },
+ "question": "分析一下这份数据",
+ "files": [
+  {
+   "path": "reference/test_doc/省钱卡订单.xlsx",
+   "sha256": "9475ab522503a735a49cd82346d655d9a38040e951a52c08b6b621f98323d4d3",
+   "rows": 71,
+   "cols": 7
+  }
+ ],
+ "requests": [],
+ "context_estimate_per_round": [
+  815
+ ],
+ "llm_outputs": [],
+ "tool_results": [],
+ "tool_issues": [],
+ "draft": null,
+ "answer": "**执行失败：** 本轮执行未完成。已保存的结论仍保留；内部诊断已记录，未完成项不代表有效结论。",
+ "status": "failed",
+ "answer_id": null,
+ "execution_notice": "**执行失败：** 本轮执行未完成。已保存的结论仍保留；内部诊断已记录，未完成项不代表有效结论。",
+ "charts": 0,
+ "timing": {
+  "seconds": 4.9,
+  "llm_calls": 1
+ }
+}

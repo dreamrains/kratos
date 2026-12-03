@@ -1,0 +1,30 @@
+{
+ "sample_id": "baseline-S1.tenacity-error",
+ "kind": "harness_error",
+ "model": "openai/glm-5.3flash",
+ "question": "分析一下这份数据",
+ "question_file": null,
+ "files": [
+  {
+   "path": "reference/test_doc/省钱卡订单.xlsx",
+   "sha256": "9475ab522503a735a49cd82346d655d9a38040e951a52c08b6b621f98323d4d3",
+   "rows": 71,
+   "cols": 7
+  }
+ ],
+ "requests": [],
+ "llm_outputs": [],
+ "tool_results": [],
+ "draft": "",
+ "answer": "",
+ "status": "provider_error: Exception: tenacity import failed please run `pip install tenacity`. ErrorNo module named 'tenacity'",
+ "charts": [],
+ "timing": {
+  "seconds": 0.9,
+  "llm_calls": 1
+ },
+ "usage": {
+  "prompt_tokens": [],
+  "completion_tokens": []
+ }
+}

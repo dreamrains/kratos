@@ -5,11 +5,39 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q17",
+      "id": "Q17-A",
+      "serves": "阶段 A、VP-S07／N11、CP-AC29 与 D12",
+      "action": "落实阶段 A 回放适配、止损、修正、独立交付与读回",
+      "entry": "[阶段 A 执行设计](../specs/2026-12-03-stage-A-stop-loss-execution-design.md)、[开工说明](#q17-stage-a)",
+      "criterion": "现有 runner 承接 T1／T3／T4／T10 的封存前缀与身份重绑；T1—T11 分层取证；D11b 只去重"
+    },
+    {
+      "id": "Q17-PERSIST",
+      "serves": "会话持久化、原附录 B.2、M03—M06",
+      "action": "细化并确认持久化包执行规格，再迁移会话持久化及其正常和回退消费者",
+      "entry": "[持久化包交接](#q17-session-persistence)、[分阶段设计 §5](../specs/2026-12-03-analysis-delivery-stage-design.md#5-原子公开准确冷读与各端呈现)",
+      "criterion": "先确认阶段 A 粒度规格；短事务、唯一身份、冷读、分支、撤权及旧写者退出有直接证据，并交付可供原问包消费的接口"
+    },
+    {
+      "id": "Q17-DELIVERY",
+      "serves": "真实原问、工具／发布／呈现／续问、D9／D11b、两份改进设计",
+      "action": "细化并确认原问交付包执行规格，再闭合真实原问及各端交付链",
+      "entry": "[原问交付包](#q17-real-session-delivery)、[分阶段设计](../specs/2026-12-03-analysis-delivery-stage-design.md)",
+      "criterion": "先确认阶段 A 粒度规格；原问覆盖、图和数据读回、同轮确认及续问用现有正常入口联合验，保原方法及可选方法各自的判据"
+    },
+    {
+      "id": "Q17-D6",
+      "serves": "原场景与独有见证、附录 B.0",
+      "action": "核承接入口并一次性退出被替代旧测试的默认收集",
+      "entry": "[承接与退出](#test-system-redesign)、[验收规程 §13.2](../../testing/acceptance-control-routes.md#132-d6-默认收集切换)",
+      "criterion": "各原场景有可运行去向，切换前后集合和独立判据对应，红例及未运行记录继续可见"
+    },
+    {
+      "id": "Q17-CLOSE",
       "serves": "原 96 项、180 行为、77 能力、附录 A／B／C 与九项批准退出",
-      "action": "实施阶段 A 的止损与独立交付；随后按阶段设计闭合原问、持久化、多轮和全部保留见证",
-      "entry": "[阶段 A](../specs/2026-12-03-stage-A-stop-loss-execution-design.md)、[原问与阶段入口](#q17-stage-a)、附录 B.0／B.2、[原 180 项](../validation/2026-12-03-vp-ic-cp-delivery-trace.md)",
-      "criterion": "阶段 A 核显式事实绑定、D12 止损后只交付仍获授权的可核结果和具体缺口、独立内容与读回、D11b 仅去重；随后核 D6 承接和一次默认收集切换、D9 默认三族及显式混合、原 180／77 联验"
+      "action": "按原范围核剩余项、旧决定权退出及同一候选联合证据",
+      "entry": "[原范围与证据](#q17-original-closeout)、[原 180 项](../validation/2026-12-03-vp-ic-cp-delivery-trace.md)",
+      "criterion": "前四行各闭合实际范围；同一候选证明保留项、持久化和原问联合闭合，未闭合项留在队列；最终冻结验收归 Q37"
     },
     {
       "id": "Q19",

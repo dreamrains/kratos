@@ -1,0 +1,94 @@
+[
+ {
+  "sample_id": "baseline-S1",
+  "kind": "baseline",
+  "question": "分析一下这份数据",
+  "file": "省钱卡订单.xlsx",
+  "status": "completed",
+  "seconds": 52.1,
+  "llm_calls": 6,
+  "answer_chars": 1763,
+  "answer_lines": 64,
+  "charts": [
+   "work\\charts\\chart1_daily_trend.html",
+   "work\\charts\\chart2_product_mix.html",
+   "work\\charts\\chart3_hourly.html",
+   "work\\charts\\chart4_monthly_card_ratio.html"
+  ]
+ },
+ {
+  "sample_id": "baseline-S1.tenacity-error",
+  "kind": "harness_error",
+  "question": "分析一下这份数据",
+  "file": "省钱卡订单.xlsx",
+  "status": "provider_error: Exception: tenacity import failed please run `pip install tenacity`. ErrorNo module named 'tenacity'",
+  "seconds": 0.9,
+  "llm_calls": 1,
+  "answer_chars": 0,
+  "answer_lines": 0,
+  "charts": []
+ },
+ {
+  "sample_id": "baseline-S2",
+  "kind": "baseline",
+  "question": "这是一个游戏的新用户留存率数据，请根据数据为我拟合留存率的公式",
+  "file": "游戏B留存.xlsx",
+  "status": "completed",
+  "seconds": 92.1,
+  "llm_calls": 7,
+  "answer_chars": 1699,
+  "answer_lines": 51,
+  "charts": [
+   "work\\charts\\retention_fit_curve.html",
+   "work\\charts\\retention_model_comparison.html"
+  ]
+ },
+ {
+  "sample_id": "project-S1",
+  "kind": "project",
+  "question": "分析一下这份数据",
+  "file": "省钱卡订单.xlsx",
+  "status": "failed",
+  "seconds": 68.5,
+  "llm_calls": 5,
+  "answer_chars": 48,
+  "answer_lines": 1,
+  "charts": 0
+ },
+ {
+  "sample_id": "project-S1.bad-model-id",
+  "kind": "harness_error",
+  "question": "分析一下这份数据",
+  "file": "省钱卡订单.xlsx",
+  "status": "failed",
+  "seconds": 4.9,
+  "llm_calls": 1,
+  "answer_chars": 48,
+  "answer_lines": 1,
+  "charts": 0
+ },
+ {
+  "sample_id": "project-S1b",
+  "kind": "project",
+  "question": "分析一下这份数据",
+  "file": "省钱卡订单.xlsx",
+  "status": "failed",
+  "seconds": 288.5,
+  "llm_calls": 8,
+  "answer_chars": 48,
+  "answer_lines": 1,
+  "charts": 0
+ },
+ {
+  "sample_id": "project-S2",
+  "kind": "project",
+  "question": "这是一个游戏的新用户留存率数据，请根据数据为我拟合留存率的公式",
+  "file": "游戏B留存.xlsx",
+  "status": "completed",
+  "seconds": 584.7,
+  "llm_calls": 18,
+  "answer_chars": 7873,
+  "answer_lines": 258,
+  "charts": 0
+ }
+]
