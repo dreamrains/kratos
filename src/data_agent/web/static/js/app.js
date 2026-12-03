@@ -65,7 +65,7 @@ function chatApp() {
         _thinkingTimer: null,
 
         // ── Per-session state ──────────────────────
-        // Stores: { turns, isLoading, tokenPct, isCompact, activeSteps, _interrupted }
+        // Stores: { turns, isLoading, tokenPct, isCompact, _interrupted }
         _sessionStates: {},
 
         // Direct reactive properties — synced on session switch
@@ -82,7 +82,6 @@ function chatApp() {
                 tokenPct: 0,
                 tokenSupported: false,
                 isCompact: false,
-                activeSteps: [],
                 _interrupted: false,
                 runGeneration: 0,
                 _localStreamActive: false,
@@ -1537,14 +1536,6 @@ function chatApp() {
             return match.exact || match.fuzzy;
         },
 
-        _chartArtifactFromText(text) {
-            const match = String(text || '').match(/Chart saved:\s*(sessions\/\S+?\.html)/);
-            if (!match) return null;
-            const path = match[1];
-            const desc = this._stripChartHash((path.split('/').pop() || '').replace(/\.html$/i, ''));
-            return { path, type: 'chart', description: desc };
-        },
-
         _artifactBelongsToSession(art, sessionId) {
             if (!art || !art.path || !sessionId || sessionId === '_pending_') return false;
             return String(art.path).startsWith(`sessions/${sessionId}/`);
@@ -2183,21 +2174,7 @@ function chatApp() {
                 case 'text_delta':
                     turn.isResponding = true;
                     turn.isThinking = false;
-                    // The reviewed answer replaces any draft shown before it.
-                    turn.draft = '';
-                    turn.isDraft = false;
                     turn.content = (turn.content || '') + data.text;
-                    if (isCurrentSession) {
-                        this._scrollToBottom();
-                    }
-                    break;
-                case 'draft_delta':
-                    // Unreviewed body text: shown while it streams, labelled as
-                    // a draft, and replaced by text_delta or dropped on retry.
-                    turn.isResponding = true;
-                    turn.isThinking = false;
-                    turn.isDraft = true;
-                    turn.draft = (turn.draft || '') + data.text;
                     if (isCurrentSession) {
                         this._scrollToBottom();
                     }
@@ -2205,12 +2182,12 @@ function chatApp() {
                 case 'tool_call':
                     turn.isResponding = true;
                     turn.isThinking = true;
-                    turn.thinkingText = `正在处理：${data.progress_label || data.name}`;
-                    state.activeSteps.push({
-                        tool_call_id: data.tool_call_id, name: data.name, progress_label: data.progress_label || data.name,
-                        duration_ms: 0,
-                        result_summary: '', status: 'running', _expanded: false,
-                    });
+                    turn.thinkingText = '正在处理本轮数据…';
+                    turn.toolCalls ||= [];
+                    if (!turn.toolCalls.some(step => step.id === data.tool_call_id)) {
+                        turn.toolCalls.push({id: data.tool_call_id, label: data.progress_label || '处理本轮请求',
+                            status: 'running'});
+                    }
                     break;
                 case 'products_changed':
                     // Existing session/generation checks above guard this GET;
@@ -2224,23 +2201,10 @@ function chatApp() {
                     turn.isResponding = true;
                     turn.isThinking = true;
                     turn.thinkingText = '处理结果中...';
-                    const step = state.activeSteps.find(s => s.tool_call_id === data.tool_call_id);
+                    const step = turn.toolCalls?.find(entry => entry.id === data.tool_call_id);
                     if (step) {
-                        step.duration_ms = data.duration_ms || 0;
-                        const web = data.web || {};
-                        step.status = web.status === 'failed' ? 'failed' : 'done';
-                        turn.thinkingText = `${step.status === 'failed' ? '未完成' : '已处理'}：${step.progress_label}；正在整理已取得的结果。`;
-                        step.result_summary = web.summary || web.content || '';
-                        if (web.artifacts) {
-                            for (const art of web.artifacts) {
-                                if (art.path) this._addTurnArtifact(turn, art, sessionId);
-                            }
-                        }
-                        const chartArtifact = this._chartArtifactFromText(web.summary || web.content || '');
-                        if (chartArtifact) this._addTurnArtifact(turn, chartArtifact, sessionId);
-                        if ((web.artifacts && web.artifacts.length) || chartArtifact) {
-                            this.loadSessionArtifacts(sessionId);
-                        }
+                        step.status = data.web?.status === 'failed' ? 'failed' : 'done';
+                        turn.thinkingText = '正在整理已取得的结果…';
                     }
                     break;
                 case 'suspended':
@@ -2358,7 +2322,7 @@ function chatApp() {
                     });
                 } else if (msg.role === 'assistant') {
                     if (currentAssistant && msg.reply_id && currentAssistant.replyId
-                        && msg.reply_id !== currentAssistant.replyId) {
+                        && msg.reply_id !== currentAssistant.replyId && currentAssistant.content.trim()) {
                         turns.push(currentAssistant);
                         currentAssistant = null;
                     }
@@ -2379,6 +2343,7 @@ function chatApp() {
                         };
                     }
                     if (msg.answer_id) {
+                        currentAssistant.replyId = msg.reply_id;
                         currentAssistant.answerId = msg.answer_id;
                         currentAssistant.content = newContent;
                     }
@@ -2386,13 +2351,10 @@ function chatApp() {
                         currentAssistant.acceptedChartArtifacts = msg.accepted_artifacts;
                         for (const art of msg.accepted_artifacts) this._addTurnArtifact(currentAssistant, art, this.currentSessionId);
                     }
-                } else if (msg.role === 'tool' && currentAssistant) {
-                    const c = msg.content || '';
-                    const chartMatch = c.match(/Chart saved:\s*(sessions\/\S+\.html)/);
-                    if (chartMatch) {
-                        const art = this._chartArtifactFromText(c);
-                        if (art) this._addTurnArtifact(currentAssistant, art, this.currentSessionId);
-                    }
+                } else if (msg.role === 'tool' && currentAssistant && msg.progress_label && msg.tool_call_id) {
+                    currentAssistant.toolCalls.push({
+                        id: msg.tool_call_id, label: msg.progress_label, status: msg.progress_status,
+                    });
                 }
             }
             if (currentAssistant) turns.push(currentAssistant);

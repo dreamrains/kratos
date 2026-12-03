@@ -122,17 +122,19 @@ def _chat(base: str, route: str, body: dict[str, Any]) -> dict[str, Any]:
                     payloads.append((event, value))
                 observed_ms = round((time.monotonic() - started) * 1000, 3)
                 if event in {"turn_start", "llm_call_start", "tool_call", "tool_result", "products_changed",
-                             "text_delta", "draft_delta", "suspended", "error", "turn_end"}:
+                             "text_delta", "suspended", "error", "turn_end"}:
                     observation = {"event": event, "observed_ms": observed_ms}
-                    if event == "draft_delta":
-                        observation.update(turn_id=value.get("turn_id"), draft=value.get("draft"),
-                                           round=value.get("round"), text=value.get("text"))
                     if event == "llm_call_start":
                         observation.update(purpose=value.get("purpose"), round=value.get("round"))
                     if event in {"tool_call", "tool_result"}:
                         observation.update(tool_call_id=value.get("tool_call_id"), tool=value.get("name"),
                                            duration_ms=value.get("duration_ms"))
                     observations.append(observation)
+                    if (event in {"llm_call_start", "tool_call"} and active_turn
+                            and value.get("turn_id") == active_turn
+                            and not any(row["event"] == "public_process_event" for row in observations)):
+                        observations.append({"event": "public_process_event", "observed_ms": observed_ms,
+                                             "turn_id": active_turn, "kind": event, "surface": "http_sse"})
                 if event == "turn_start":
                     active_turn = value.get("turn_id")
                 if event == "products_changed":

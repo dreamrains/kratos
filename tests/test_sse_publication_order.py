@@ -7,6 +7,7 @@ import math
 
 from data_agent.web.blueprints.chat import _feed_events
 from data_agent.web.event_bus import EventQueue, SSEEvent
+from tests.test_trusted_publication_semantics import engine  # noqa: F401
 
 
 class _Loop:
@@ -77,3 +78,19 @@ def test_event_queue_emits_comment_keepalive_without_fabricating_product_events(
 
     assert "event: turn_end" in remainder
     assert '"status": "completed"' in remainder
+
+
+def test_a_busy_session_still_refuses_a_direct_second_request(engine):
+    """Queueing is the page's behaviour; the API contract stays a refusal."""
+    from data_agent.web.app import create_app
+    from data_agent.web.run_state import RunStates
+
+    loop, _ = engine
+    app = create_app()
+    app.config["TESTING"] = True
+    runs = RunStates()
+    runs.begin(loop.session_id, "in_flight")
+    app.config["agent_manager"].runs = runs
+    response = app.test_client().post("/api/chat", json={
+        "session_id": loop.session_id, "message": "第二个问题"})
+    assert response.status_code == 409, response.get_json()

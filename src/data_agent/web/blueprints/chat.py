@@ -110,7 +110,7 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
         for event in gen:
             etype = event["type"]
             if etype == "llm_call_start":
-                eq.put(SSEEvent("llm_call_start", {"round": event["round"], "purpose": event.get("purpose", "main"), **_pct_payload()}))
+                eq.put(SSEEvent("llm_call_start", {"round": event["round"], "purpose": event.get("purpose", "main"), "turn_id": turn_id, **_pct_payload()}))
             elif etype == "tool_call":
                 label = event.get('progress_label', event['name'])
                 labels[event['tool_call_id']] = label
@@ -120,7 +120,7 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                     "tool_call_id": event["tool_call_id"],
                     "name": event["name"],
                     "round": event["round"],
-                    "progress_label": label,
+                    "progress_label": label, "turn_id": turn_id,
                 }))
             elif etype == "tool_result":
                 if runs is not None:
@@ -131,7 +131,7 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                     "tool_call_id": event["tool_call_id"],
                     "name": event["name"],
                     "web": event.get("web"),
-                    "duration_ms": event.get("duration_ms"),
+                    "duration_ms": event.get("duration_ms"), "turn_id": turn_id,
                 }))
             elif etype == "products_changed":
                 original = next((m['request_id'] for m in reversed(loop.messages)
@@ -149,14 +149,6 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                 if event.get("reply_id"):
                     replay_reply_id = event["reply_id"]
                 eq.put(SSEEvent("text_delta", {"text": event["text"], "turn_id": event.get("turn_id") or turn_id}))
-            elif etype == "draft_delta":
-                # An unreviewed draft, explicitly labelled. A retry withdraws it
-                # and the reviewed text_delta replaces it; the client must never
-                # treat it as the answer.
-                eq.put(SSEEvent("draft_delta", {"text": event["text"],
-                                                "round": event.get("round"),
-                                                "turn_id": turn_id,
-                                                "draft": True}))
             elif etype == "_response":
                 pass  # Internal event, skip
             elif etype == "suspended":

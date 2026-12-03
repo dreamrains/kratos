@@ -56,7 +56,7 @@ tests/test_analysis_quality_guard_scope.py	4dfd20b3ed0c2dc45e96d9633df573401d1d4
 tests/test_analysis_request_registration.py	0b5a8536a2c11955d594e708bf7255cc55ee9ce8	3	0		3	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_analysis_state_v2.py	0b1ffbc10331e5c057ea0d8012057467eeeaf649	53	0		69	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_answer_content_coverage.py	c896a5014bb0ca9dd666ad9b2675278d9d1ab666	5	0		5	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
-tests/test_answer_draft_stream.py	65f89482bfb333ced51a9ac92226c28de283ed77	5	0		11	0	保留独有见证	草稿分片、控制内容、未闭合引用与可见正文
+tests/test_answer_draft_stream.py	65f89482bfb333ced51a9ac92226c28de283ed77	5	0		11	0	已替换并删除	A03 修订后不公开候选；分片、控制和引用不公开见证迁 test_savings_card_open_analysis.py，API 忙态拒绝迁 test_sse_publication_order.py
 tests/test_answer_expressions_variadic.py	e644823d97a2357faf9c3d142c2008cef367b6e2	6	1		6	1	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；同一金额引用可重复求和：120＋120＝240 元；无参及混用无关曲线仍拒绝。原函数由 test_sum_refuses_unrelated_curve_operands_and_allows_a_repeated_scalar 承接。
 tests/test_answer_numeric_consistency.py	3103c62e84413494a8e392a2b2fa34f64a070c38	7	0		7	2	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向；k17count3 原 AC22／23 错误数及正确舍入经实际 Python、一次审核和原答冷读；本文件 9 节点通过
 tests/test_answer_presentation_contract.py	e884ed61c4d086c9b654d54b2bdfe1c627f430b7	3	0		3	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向

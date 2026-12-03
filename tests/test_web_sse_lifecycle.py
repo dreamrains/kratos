@@ -722,7 +722,8 @@ async function savedAcceptedChartsRemainPerReplyWithoutErasingOtherArtifacts() {
   const turns = app._reconstructTurns([
     {role:'user',content:'Original chart request'},
     {role:'assistant',content:'',reply_id:'first',tool_calls:[{id:'original-chart-call'}]},
-    {role:'tool',content:'Chart saved: '+exploratory.path},
+    {role:'tool',content:'Chart saved: '+exploratory.path, tool_call_id:'original-chart-call',
+      progress_label:'生成图表',progress_status:'done'},
     {role:'assistant',content:body,reply_id:'first',accepted_artifacts:charts},
     {role:'user',content:'Reuse the original accepted charts'},
     {role:'assistant',content:'Retained context\n\n'+body,reply_id:'second',accepted_artifacts:charts},
@@ -734,7 +735,9 @@ async function savedAcceptedChartsRemainPerReplyWithoutErasingOtherArtifacts() {
     assert.strictEqual((app._renderAcceptedChartLinks(reply.content,reply).html.match(/<iframe/g)||[]).length,6);
     assert(charts.every(a => reply.artifacts.some(b => b.path===a.path)));
   }
-  assert(replies[0].artifacts.some(a => a.path===exploratory.path));
+  assert(!replies[0].artifacts.some(a => a.path===exploratory.path));
+  assert.strictEqual(replies[0].toolCalls[0].label,'生成图表');
+  assert.strictEqual(replies[0].toolCalls[0].status,'done');
   assert(!replies[1].toolCalls.length);
   assert(!replies[1].artifacts.some(a => a.path===foreign.path));
 

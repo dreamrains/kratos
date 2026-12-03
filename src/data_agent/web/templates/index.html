@@ -213,29 +213,28 @@
 
                             <!-- Assistant turn -->
                             <div x-show="turn.role === 'assistant'" class="space-y-3">
-                                <!-- Thinking status -->
-                                <div x-show="turn.isThinking && !turn.content" class="flex items-center gap-2.5 text-stone-400 text-sm py-2">
-                                    <span class="relative flex h-2.5 w-2.5">
-                                        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand-400 opacity-75"></span>
-                                        <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-brand-500"></span>
-                                    </span>
-                                    <span x-text="turn.thinkingText || '思考中...'" class="transition-all duration-300"></span>
-                                </div>
-
-                                <!-- Final markdown content (revealed after turn_end) -->
-                                <template x-if="inflightReply(turn)">
-                                    <div>
-                                        <div class="text-xs font-medium text-stone-500 mb-2">已核结果 · 解释待交付</div>
-                                        <div class="prose prose-sm dark:prose-invert max-w-none" x-html="renderInflightReply(turn)"></div>
-                                    </div>
+                                <template x-if="turn.isThinking || turn.toolCalls?.length || inflightReply(turn)">
+                                    <details data-testid="reply-process" class="text-sm text-stone-500 dark:text-stone-400"
+                                             :open="turn.isResponding && !turn.replyId">
+                                        <summary class="cursor-pointer select-none"
+                                                 x-text="turn.isResponding ? '处理过程 · 进行中' : '查看处理过程'"></summary>
+                                        <div class="mt-2 space-y-2">
+                                            <p x-show="turn.isThinking" role="status" x-text="turn.thinkingText || '正在分析本轮问题…'"></p>
+                                            <ul x-show="turn.toolCalls?.length" class="space-y-1">
+                                                <template x-for="step in turn.toolCalls" :key="step.id">
+                                                    <li x-text="({running: '正在处理：', done: '已处理：', failed: '未完成：', recorded: '已记录：'}[step.status] || '') + step.label"></li>
+                                                </template>
+                                            </ul>
+                                            <template x-if="inflightReply(turn)">
+                                                <div>
+                                                    <div class="text-xs font-medium mb-2">已核阶段结果</div>
+                                                    <div class="prose prose-sm dark:prose-invert max-w-none" x-html="renderInflightReply(turn)"></div>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </details>
                                 </template>
-                                <div x-show="turn.content" class="prose prose-sm dark:prose-invert max-w-none leading-7" x-html="renderMarkdown(turn.content, turn)"></div>
-                                <!-- Unreviewed draft: shown while streaming, labelled, replaced by the reviewed answer. -->
-                                <div x-show="!turn.content && turn.isDraft && turn.draft" data-testid="answer-draft"
-                                     class="prose prose-sm dark:prose-invert max-w-none leading-7 opacity-90">
-                                    <div class="text-[11px] uppercase tracking-wide text-amber-600 dark:text-amber-500 mb-1">草稿 · 未经审核</div>
-                                    <div x-html="renderMarkdown(turn.draft, turn)"></div>
-                                </div>
+                                <div x-show="turn.content" data-testid="reply-body" class="prose prose-sm dark:prose-invert max-w-none leading-7" x-html="renderMarkdown(turn.content, turn)"></div>
                                 <template x-if="turn.replyId && turn.answerId && !turn.isResponding">
                                   <details class="answer-evidence-details mt-2" data-testid="accepted-reply-evidence"
                                            @toggle="if ($el.open) loadReplyEvidence(turn)">
@@ -271,15 +270,6 @@
                                     </template>
                                   </details>
                                 </template>
-                                <!-- Persistent active-response status after streamed text becomes visible -->
-                                <div x-show="turn.isResponding && turn.content" role="status" aria-live="polite"
-                                     class="inline-flex items-center gap-2 rounded-full border border-brand-100 dark:border-brand-900/60 bg-brand-50/70 dark:bg-brand-950/30 px-2.5 py-1 text-xs text-brand-600 dark:text-brand-300">
-                                    <span class="relative flex h-2 w-2">
-                                        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand-400 opacity-60"></span>
-                                        <span class="relative inline-flex rounded-full h-2 w-2 bg-brand-500"></span>
-                                    </span>
-                                    <span x-text="turn.isThinking ? (turn.thinkingText || '处理中…') : '正在响应…'"></span>
-                                </div>
                                 <template x-if="supplementalArtifacts(turn).length > 0">
                                     <div class="space-y-2">
                                         <div class="text-[11px] font-semibold text-stone-400 uppercase tracking-wider">补充图表</div>

@@ -352,7 +352,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P4-02 显式选品 | 已核空草稿、只选合法产品、全部正文扣留与其他数据集的成功回执。原问通过票与全部片段拒绝相冲突时，冷读为具名未完成；合法产品保实际数值。其他混合交付仍按 Q17 逐链核。 | `test_declared_derivations`、`test_answer_publication_contract` 与发布结算代码 |
 | P4-04 可选标量和派生 | 短名进入草稿并可计算，已有跨单位拒绝见证。派生审核来源、曲线两处身份、精度和冷读改写暂未闭合。 | `test_declared_derivations`、`test_calculation_declarations`、`answer_references`、`answer_expressions` |
 | P4-07 块级审核 | 同一产品的标题、列名、行名和说明分别送审。全留、逐位置扣留与审核不可用时，已核正式答复及冷读的原值、单位和必要说明。整答仅有错值且被扣时已核正式未完成、原缺口和冷读。独立片段的提交恢复与其他产品仍需逐项核。 | 块级在位正反见证、`test_session_operations_and_display` 与发布消费路径 |
-| P4-09 草稿 | SSE 有请求、轮次信息，队列能保入队文本、所属会话和附件。重试替换、后台会话排空、控制声明、实际浏览器与明确转向待核。 | 草稿 SSE、`test_answer_draft_stream` 与页面消费路径 |
+| P4-09 公开过程 | 省钱卡首链已核运行中过程、未审正文隔离、正式保存后默认折叠、同会话重开与刷新。排队保持原文本与附件身份，后台排空、明确转向和全量浏览器反例仍待核。 | 省钱卡原问、`test_savings_card_open_analysis`、`test_web_sse_lifecycle` 与同会话浏览器 |
 | P4-11 准确旧答 | 两份可区分正式旧答能分别冷读，坏摘要和坏身份被拒。已有零新增回执的局部证据。能明确证成部分交付、算法入口零重算、逐方法分页和实际文件仍待证。 | `test_answer_readback_evidence`、`answer_source`、`test_answer_source_handoff` |
 | P1-13／P4-08 数据写入 | 快照读取及普通会话保存已退出数据全量重写。已核单源和双源派生只持久化实际产物，独立换版后再加载另一附件保留已换版的数据和准确部分答复。三处派生持久化故障保父数据、旧元数据和原回执。 | `test_workspace_catalog_recovery`、`test_publication_runtime_semantics`、`test_native_publication_models` |
 | P1-14 真实操作身份 | 退休的 `_close_ledger_for_published_turn` 消费者已清除。确认使用 Loop 回执及动作身份，已有三条件见证 | 退休调用核验、`test_prior_effect_ownership` |

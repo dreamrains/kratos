@@ -229,7 +229,10 @@ class PublicationService:
         def add_remaining(target, displayed, inline):
             for kind, products in available_products.items():
                 for ref in products:
-                    owners = product_owners.get((kind, ref))
+                    # Only an explicit whole-product selection can stand
+                    # independently of the author's text. An inline reference
+                    # stays with the paragraph the reviewer kept or withheld.
+                    owners = pinned.get((kind, ref))
                     partial = kind == 'claim' and ref in inline and not set(owners or ()) <= inline[ref]
                     if owners and (ref not in displayed[kind] or partial):
                         add_product(target, kind, ref, 'host:'+ref, owners)
@@ -540,6 +543,7 @@ class PublicationService:
                 candidate.bind_presentation(presentation_rows)
                 candidate.bind_products(claim for cid,claim in claims.items() if ('claim',cid) in product_owners)
                 candidate_products = {kind: set() for kind in available_products}
+                candidate_inline = {}
                 selected = [node for node in nodes if 'error' not in node and selected_nodes.get(node['part_id'], True)]
                 for node in selected:
                     kind, pid = node['kind'], node['part_id']
@@ -547,10 +551,13 @@ class PublicationService:
                         add_text(candidate, node, value=node['text'])
                         if candidate.trace[-1]['disposition']=='accepted' and candidate.trace[-1].get('rendered_text'):
                             add_reference_context(candidate,node,node.get('host_bindings',[]))
+                            for ref in selected_inline_claim_refs(node.get('host_bindings', [])):
+                                candidate_inline.setdefault(ref, set()).update(part_inline_owners[pid].get(ref, ()))
+                                candidate_products['claim'].add(ref)
                     elif node['ref'] not in candidate_products[kind]:
                         add_product(candidate, kind, node['ref'], pid, selected_nodes[pid])
                         candidate_products[kind].add(node['ref'])
-                add_remaining(candidate, candidate_products, {})
+                add_remaining(candidate, candidate_products, candidate_inline)
                 add_prior_links(candidate)
                 request = {"schema":AUDIT_REQUEST_SCHEMA,"snapshot_digest":self.snapshot.digest,
                            "draft_digest":raw_digest,"requirements":list(active.values()),
@@ -790,8 +797,7 @@ class PublicationService:
                 if parent_trace['disposition']=='accepted' and parent_trace.get('rendered_text'):
                     for context in part.get('method_contexts',()):
                         renderer.add_saved_reference_context(context,source_part_id=parent_trace['part_id'],requirement_ids=owners)
-        # Host facts remain deliverable even when the model omits or corrupts
-        # its draft. A withdrawn-only binding is not revived by this recovery.
+        # Explicitly selected or retained independent products stay deliverable.
         add_remaining(renderer, published, inline_delivered)
         add_prior_links(renderer)
         # Grouped facts enter the trace when Renderer materializes the body.

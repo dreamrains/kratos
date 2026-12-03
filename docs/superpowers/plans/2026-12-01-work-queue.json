@@ -63,9 +63,9 @@
       "evidence": "块级在位正反见证、`test_session_operations_and_display` 与发布消费路径"
     },
     {
-      "id": "P4-09 草稿",
-      "what": "SSE 有请求、轮次信息，队列能保入队文本、所属会话和附件。重试替换、后台会话排空、控制声明、实际浏览器与明确转向待核。",
-      "evidence": "草稿 SSE、`test_answer_draft_stream` 与页面消费路径"
+      "id": "P4-09 公开过程",
+      "what": "省钱卡首链已核运行中过程、未审正文隔离、正式保存后默认折叠、同会话重开与刷新。排队保持原文本与附件身份，后台排空、明确转向和全量浏览器反例仍待核。",
+      "evidence": "省钱卡原问、`test_savings_card_open_analysis`、`test_web_sse_lifecycle` 与同会话浏览器"
     },
     {
       "id": "P4-11 准确旧答",

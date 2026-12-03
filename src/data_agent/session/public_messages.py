@@ -324,6 +324,13 @@ def public_artifacts(session_id: str, *, context=None) -> list[dict]:
     return projected
 
 
+def tool_progress_label(name: str) -> str:
+    from data_agent.tools.registry import registry
+
+    definition = registry.get(name) if isinstance(name, str) else None
+    return definition.description.split('。', 1)[0].split('\n', 1)[0] if definition else '处理本轮请求'
+
+
 def public_messages(messages: list[dict], session_id: str = "", *, include_accepted_artifacts: bool = False) -> list[dict]:
     messages = _expanded_public_history(messages, session_id) if session_id else messages
     projected = []
@@ -339,6 +346,10 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
             item['answer_id'] = item['answer_ref']['answer_id']
             item['answer_sha256'] = item['answer_ref']['content_sha256']
         item.pop("execution_error", None)
+        if item.get('role') == 'tool':
+            item['progress_label'] = tool_progress_label(item.get('name', ''))
+            item['progress_status'] = 'failed' if item.get('tool_issue') else (
+                'done' if isinstance(item.get('tool_receipt_ref'), dict) else 'recorded')
         if (item.get('role') == 'tool' and item.get('name') == 'preview_data'
                 and isinstance(item.get('tool_receipt_ref'), dict) and not item.get('tool_issue')):
             item['public_summary'] = PREVIEW_PROGRESS

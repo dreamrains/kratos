@@ -154,9 +154,18 @@ class TestArtifactFileServing:
                                   sessions=cfg.sessions_resolved,session_id=loop.session_id)
         methods=['list_files','read_file']
         native_operation_request(loop,'Deliver exactly the selected original file bytes; directory access grants no other source.',methods)
-        permission=business_scope(datasets=(),operations=('reference','file_read'))
-        author = loop.auxiliary_llm_client or loop.client
         rid,result=native_tool_receipt(loop,'registry','list_files',{'pattern':'**/*'})
+        if scope == 'project':
+            # A loose project file does not become a registered reference by
+            # changing the project root. The session's output is tested below.
+            assert rid and all(row['canonical_path'] != str(path.resolve()) for row in result['entries'])
+            def denied_unregistered():
+                with create_app().test_client() as http:
+                    query = urlencode({'session_id': loop.session_id, 'receipt_id': rid})
+                    assert http.get('/api/files/original.dat?' + query).status_code == 403
+                    assert http.get('/api/files/' + sibling.name + '/foreign.dat?' + query).status_code == 404
+            Context().run(denied_unregistered)
+            return
         assert rid and any(row['canonical_path']==str(path.resolve()) and row['sha256']==hashlib.sha256(raw).hexdigest() for row in result['entries'])
         receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
         display=tool_display_projection(loop.context,receipt,{'summary':'Exact catalogue','data':result})
@@ -238,10 +247,9 @@ class TestMermaidChartRendering:
         assert "supplementalArtifacts(turn)" in html
         assert "supplementalArtifacts(turn)" in js
 
-    def test_tool_result_chart_saved_updates_live_artifacts(self, js):
-        assert "_chartArtifactFromText" in js
-        assert "_addTurnArtifact" in js
-        assert "this._chartArtifactFromText(web.summary || web.content || '')" in js
+    def test_saved_result_uses_the_accepted_reply_artifacts(self, js):
+        assert "turn.acceptedChartArtifacts = data.reply_artifacts" in js
+        assert "currentAssistant.acceptedChartArtifacts = msg.accepted_artifacts" in js
 
 
     def test_chart_references_can_resolve_session_level_artifacts(self, js):
@@ -488,11 +496,12 @@ class TestThinkingAnimation:
         assert "bg-blue-500" in html
 
     def test_chinese_fallback_text(self, html):
-        assert "思考中" in html
+        assert "正在分析本轮问题" in html
 
-    def test_streamed_reply_keeps_a_visible_response_status(self, html, js):
-        assert 'turn.isResponding && turn.content' in html
-        assert '正在响应…' in html
+    def test_streamed_reply_keeps_process_and_formal_body_separate(self, html, js):
+        assert 'data-testid="reply-process"' in html
+        assert ':open="turn.isResponding && !turn.replyId"' in html
+        assert 'data-testid="reply-body"' in html
         assert 'turn.isResponding = false' in js
 
 
