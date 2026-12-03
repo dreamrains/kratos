@@ -30,6 +30,9 @@ except ModuleNotFoundError as exc:
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
+from data_agent.session.history import load_canonical_history, read_session_metadata
+from data_agent.web.run_state import read_durable_run
+
 # Scenario prompt prefixes (mirrors scripts/testing/p08_real_matrix_contract.json;
 # the contract file is authoritative when present, these are the offline default).
 SCENARIO_PROMPT_PREFIXES = {
@@ -175,11 +178,11 @@ def _detect_scenario_from(sdir: Path) -> str | None:
     one scenario are authoritative (M01-sales is shared by M01/M05/M06 and
     therefore never decides alone).
     """
-    meta = _read_json(sdir / "meta.json") or {}
+    meta = read_session_metadata(sdir.name, sessions_root=sdir.parent)
     scenario = _detect_scenario(meta.get("summary") or "")
     if scenario is not None:
         return scenario
-    messages = _read_json(sdir / "conversation.json") or []
+    messages = load_canonical_history(sdir.name, sessions_root=sdir.parent).messages
     for m in messages:
         if isinstance(m, dict) and m.get("role") == "user":
             scenario = _detect_scenario(str(m.get("content") or ""))
@@ -481,9 +484,9 @@ def audit_session(sdir: Path, scenario: str, actions: list[str] | None = None) -
     actions = list(actions if actions is not None else DEFAULT_ACTIONS.get(scenario, []))
     checks: list[dict] = []
 
-    run_state = _read_json(sdir / "run_state.json") or {}
-    meta = _read_json(sdir / "meta.json") or {}
-    messages = _read_json(sdir / "conversation.json") or []
+    run_state = read_durable_run(sdir.name, sessions_root=sdir.parent)
+    meta = read_session_metadata(sdir.name, sessions_root=sdir.parent)
+    messages = load_canonical_history(sdir.name, sessions_root=sdir.parent).messages
     final_text = _final_assistant_text(messages)
     all_text = _all_assistant_text(messages)
 
@@ -888,7 +891,7 @@ def audit_run_dir(run_dir: Path) -> dict:
     sessions_root = run_dir / "sessions"
     if sessions_root.exists():
         for sdir in sorted(sessions_root.iterdir()):
-            if not (sdir / "run_state.json").exists():
+            if not sdir.is_dir() or not read_durable_run(sdir.name, sessions_root=sessions_root):
                 continue
             scenario = authoritative.get(sdir.name) if http_path.exists() else _detect_scenario_from(sdir)
             if scenario is None:

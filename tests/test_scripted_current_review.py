@@ -354,7 +354,7 @@ def test_browser_author_uses_actual_uploads_and_keeps_three_format_downloads(eng
         before=load_canonical_history(sid)
         compact=http.post('/api/compact',json={'session_id':sid,'focus':'六源原图与完整比较的准确原件'})
         assert compact.status_code==200 and manager.get(sid)._compact_state.has_compacted
-        assert load_canonical_history(sid).message_count<before.message_count
+        assert compact.json['saved'] > 0 and load_canonical_history(sid) == before
         manager=cold_manager();app.config['agent_manager']=manager
         events=_events(http.post('/api/chat',json={'session_id':sid,'message':DOWNLOAD_QUESTION}))
         loop,_,answer=_answer(http,manager,sid,events)

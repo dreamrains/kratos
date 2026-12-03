@@ -72,7 +72,7 @@ def _run_compact(tmp_path, monkeypatch, client):
 
 
 def _compressed_user_text(result: list[dict]) -> str:
-    return next(m["content"] for m in result if m.get("canonical_transcript") and "Context compressed" in str(m.get("content")))
+    return next(m["content"] for m in result if m.get("context_kind") == "compaction_summary")
 
 
 def test_execution_ledger_survives_persistently_lying_summary(tmp_path, monkeypatch):
@@ -88,9 +88,9 @@ def test_execution_ledger_survives_persistently_lying_summary(tmp_path, monkeypa
     # inspectable, while the actual paired responses have their own status.
     assert 'Generated summary is reference material' in text
     assert text.count('"status": "response_recorded"')==3
-    from data_agent.session.history import read_canonical_prefix
-    marker=result[0]
-    exact=read_canonical_prefix('compaction_fidelity',marker['canonical_transcript'],marker)
+    from data_agent.session.history import _history_sha256
+    exact = _execution_messages()[:_state.covered_count]
+    assert _history_sha256(exact) == _state.covered_sha256
     assert any('"period_a": 210, "period_b": 231' in row.get('content','') for row in exact)
 
 
@@ -101,9 +101,9 @@ def test_bad_summary_preserves_exact_archive_without_second_request(tmp_path, mo
     result, _state = _run_compact(tmp_path, monkeypatch, client)
 
     text = _compressed_user_text(result)
-    from data_agent.session.history import read_canonical_prefix
-    marker = result[0]
-    original = read_canonical_prefix("compaction_fidelity", marker["canonical_transcript"], marker)
+    from data_agent.session.history import _history_sha256
+    original = _execution_messages()[:_state.covered_count]
+    assert _history_sha256(original) == _state.covered_sha256
     assert any("合计 210 与 231" in m["content"] for m in original)
     assert "[Deterministically preserved execution ledger" in text
     assert len(client.calls) == 1 and client.replies == [HONEST_SUMMARY]

@@ -15,6 +15,7 @@ from data_agent.session.history import (
     load_canonical_history,
     branch_rounds,
     delete_session,
+    session_is_deleted,
     _session_dir,
 )
 
@@ -29,7 +30,10 @@ def get_sessions():
 
 @sessions_bp.get("/sessions/<session_id>")
 def get_session(session_id: str):
-    data = load_session(session_id)
+    try:
+        data = load_session(session_id)
+    except (ValueError, OSError, KeyError, TypeError):
+        return jsonify({"error": "正式答复的正文或身份暂不可核，未展示该会话。"}), 409
     if not data:
         return jsonify({"error": "Session not found"}), 404
 
@@ -77,8 +81,14 @@ def get_session(session_id: str):
     runs = getattr(current_app.config["agent_manager"], "runs", None)
     data["run_state"] = runs.snapshot(session_id) if runs is not None else {}
     from data_agent.session.public_messages import public_messages
+    from data_agent.web.reply_presentation import accepted_reply_presentation
     try:
-        data["messages"] = public_messages(data.get("messages", []), session_id, include_accepted_artifacts=True)
+        public = public_messages(data.get("messages", []), session_id)
+        replies = [message for message in public if message.get("answer_ref") or message.get("inherited_answer_ref")]
+        for message in replies:
+            message["accepted_artifacts"], message["reply_placements"] = accepted_reply_presentation(
+                message, session_id, replies)
+        data["messages"] = public
     except (ValueError, KeyError, TypeError):
         return jsonify({"error": "正式答复的正文或身份暂不可核，未展示该会话。"}), 409
 
@@ -95,9 +105,10 @@ def get_reply_evidence(session_id: str, reply_id: str):
     from data_agent.agent.publication.contracts import digest,encode
     if session_id in {'.','..'} or Path(session_id).name!=session_id or '\\' in session_id:
         return jsonify({'error':'Invalid session identity'}),400
-    stored=load_session(session_id)
-    if not stored:return jsonify({'error':'Session not found'}),404
-    try:view,original_sha=accepted_reply_evidence(stored['messages'],session_id,reply_id)
+    try:
+        stored=load_session(session_id)
+        if not stored:return jsonify({'error':'Session not found'}),404
+        view,original_sha=accepted_reply_evidence(stored['messages'],session_id,reply_id)
     except LookupError:return jsonify({'error':'Accepted reply not found'}),404
     except (ValueError,OSError,KeyError,TypeError):
         return jsonify({'error':'Saved evidence identity or original bytes are unavailable'}),409
@@ -122,6 +133,29 @@ def remove_session(session_id: str):
     manager = current_app.config["agent_manager"]
     manager.remove(session_id)
     return jsonify({"deleted": ok})
+
+
+@sessions_bp.delete("/sessions/<session_id>/datasets/<name>")
+@sessions_bp.post("/sessions/<session_id>/datasets/<name>/revoke")
+def remove_dataset_access(session_id: str, name: str):
+    from data_agent.session.source_revocation import revoke_dataset_version
+    from data_agent.web.run_state import SessionBusy
+
+    version_id = (request.get_json(silent=True) or {}).get("version_id")
+    if not isinstance(version_id, str) or not version_id:
+        return jsonify({"error": "须指定要删除或撤权的数据版本。"}), 400
+    manager = current_app.config["agent_manager"]
+    try:
+        with manager.runs.hold_idle_session(session_id):
+            revoke_dataset_version(session_id, name, version_id, delete=request.method == "DELETE")
+            manager.remove(session_id)
+    except (LookupError, FileNotFoundError):
+        return jsonify({"error": "指定数据版本不存在或已换版。"}), 404
+    except SessionBusy as exc:
+        return jsonify({"error": str(exc)}), 409
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"version_id": version_id, "access": "revoked"})
 
 
 # ── Branch (P1-03) ──────────────────────────────────────────
@@ -222,6 +256,8 @@ def _analysis_summary_payload(state) -> dict:
 @sessions_bp.get("/sessions/<session_id>/analysis")
 def get_analysis_state(session_id: str):
     """Return progress counts; formal evidence is owned by the accepted reply."""
+    if session_is_deleted(session_id):
+        return jsonify({"error": "Session not found"}), 404
     from data_agent.agent.analysis_state import load_analysis_state
 
     manager = current_app.config.get("agent_manager")
@@ -256,6 +292,8 @@ def get_analysis_state(session_id: str):
 @sessions_bp.post("/sessions/<session_id>/analysis/reset")
 def reset_session_analysis_state(session_id: str):
     """Reset analysis state without deleting conversation, datasets, or artifacts."""
+    if session_is_deleted(session_id):
+        return jsonify({"error": "Session not found"}), 404
     from data_agent.agent.analysis_state import load_analysis_state, reset_analysis_state
 
     project_name = load_analysis_state(session_id).project_name
@@ -277,6 +315,8 @@ def session_artifacts(session_id: str):
 @sessions_bp.delete("/sessions/<session_id>/artifacts/<artifact_id>")
 def remove_artifact(session_id: str, artifact_id: str):
     """Delete the selected stable identity, never a filtered list position."""
+    if session_is_deleted(session_id):
+        return jsonify({"error": "Session not found"}), 404
     try:
         ok = delete_artifact(session_id, artifact_id)
     except (ValueError,OSError,KeyError,TypeError):

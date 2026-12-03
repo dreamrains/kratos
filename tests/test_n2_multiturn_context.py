@@ -335,14 +335,14 @@ def test_late_correction_and_full_tool_bytes_survive_compaction_and_cold_load(en
         def chat(self, messages, system):
             return Response(text='先前调用了 read_file，旧数据和范围见原件。')
 
-    compacted = compact_history(loop.session_id, Summarizer(), saved.messages, CompactState(), focus=correction)
+    from data_agent.session.history import save_model_context
+    state = CompactState()
+    compacted = compact_history(loop.session_id, Summarizer(), saved.messages, state, focus=correction)
     assert compacted[-3]['content'] == correction
-    marker = compacted[0]
-    assert read_canonical_prefix(loop.session_id, marker['canonical_transcript'], marker)[2]['content'] == full
-    save_session(compacted, loop.session_id, merge_protect=False,
-                 expected_history_revision=saved.revision, expected_history_sha256=saved.sha256)
+    assert saved.messages[:state.covered_count][2]['content'] == full
+    save_model_context(loop.session_id, state, saved)
     cold = load_session(loop.session_id)['messages']
-    assert cold[0]['canonical_transcript'] == marker['canonical_transcript']
+    assert cold == saved.messages
     assert cold[-3]['request_id'] == 'corrected' and cold[-3]['content'] == correction
     assert cold[-1]['request_id'] == 'current'
 
@@ -555,7 +555,7 @@ def test_cumulative_readback_keeps_both_precise_answers_after_cold_load(engine, 
         history = load_canonical_history(sid)
         compaction = http.post('/api/compact', json={'session_id': sid})
         assert compaction.status_code == 200, compaction.get_json()
-        assert len(load_canonical_history(sid).messages) < len(history.messages)
+        assert compaction.json['saved'] > 0 and load_canonical_history(sid) == history
     app, cold = _app(author, object())
     cold._client_factory = lambda **_: client
     cold._auxiliary_client_factory = client.for_purpose
@@ -839,30 +839,30 @@ def test_many_valid_archives_keep_oldest_request_for_cold_consumers(engine, tmp_
     from types import SimpleNamespace
     from data_agent.agent.compact import CompactState, compact_history
     from data_agent.agent.request_context import _source
-    from data_agent.session.history import branch_session, load_canonical_history
+    from data_agent.session.history import branch_session, load_canonical_history, load_model_context, save_model_context
     from data_agent.session.public_messages import public_messages
-    from data_agent.session.public_messages import _expanded_public_history
     from data_agent.web.agent_manager import AgentManager
 
     loop, _ = engine
 
     def turn(index):
         return [{'role': 'user', 'request_id': f'original-{index}', 'content': f'Question {index}.'},
-                {'role': 'assistant', 'content': f'Answer {index}, original words. ' * 40}]
+                {'role': 'assistant', 'reply_id': f'reply-original-{index}',
+                 'content': f'Answer {index}, original words. ' * 40}]
     client = SimpleNamespace(chat=lambda **kw: Response(text='Earlier context has exact archived originals.'))
     messages = turn(0)
+    state = CompactState()
     for index in range(1, 35):
-        uncompressed = messages + turn(index)
-        messages = compact_history(loop.session_id, client, uncompressed, CompactState())
-        assert messages is not uncompressed, index
+        messages.extend(turn(index))
+        projected = compact_history(loop.session_id, client, messages, state, focus='keep exact sources')
+        assert len(projected) < len(messages), index
     loop.messages[:] = messages
     loop._auto_save()
     saved = load_canonical_history(loop.session_id)
+    save_model_context(loop.session_id, state, saved)
     assert _source(saved, 'original-0') == 'Question 0.'
     assert any(m.get('request_id') == 'original-0' for m in public_messages(saved.messages, loop.session_id))
-    archives=[]
-    expanded=_expanded_public_history(saved.messages,loop.session_id,strict=True,archive_digests=archives)
-    assert len(archives)==34 and any(m.get('request_id')=='original-0' for m in expanded)
+    assert saved.message_count == 70 and load_model_context(loop.session_id)['stop'] == state.covered_count
     branch = branch_session(loop.session_id, 'continued archive history')
     assert branch['success'], branch
     child = load_canonical_history(branch['session_id'])
@@ -877,7 +877,7 @@ def test_many_valid_archives_keep_oldest_request_for_cold_consumers(engine, tmp_
     def cold_turn():
         manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=lambda: client)
         cold = manager.get_or_create(session_id=loop.session_id)
-        assert cold.messages[0]['canonical_transcript'] == messages[0]['canonical_transcript']
+        assert cold.messages == saved.messages and len(cold._provider_messages()) < len(cold.messages)
         declare_review_original(cold,original=next_input)
         return list(cold.stream_turn(next_input))
 
@@ -917,12 +917,17 @@ def test_capacity_fallback_carries_unmarked_correction_into_provider_history(eng
     cfg = get_config()
     # A known local model budget makes the fallback deterministic.
     client = SimpleNamespace(model_id=cfg.model_id, max_tokens=128000, chat=unexpected)
-    compacted = compact_history(loop.session_id, client, messages, CompactState())
+    from data_agent.session.history import save_model_context, save_session, load_canonical_history
+    save_session(messages, loop.session_id)
+    canonical = load_canonical_history(loop.session_id)
+    state = CompactState()
+    compacted = compact_history(loop.session_id, client, canonical.messages, state)
     marker = compacted[0]
     assert '容量不足' in marker['content']
-    exact = read_canonical_prefix(loop.session_id, marker['canonical_transcript'], marker)
+    exact = canonical.messages[:state.covered_count]
     assert exact[2]['content'] == output and exact[3]['content'] == correction
-    loop.messages[:] = compacted
+    save_model_context(loop.session_id, state, canonical)
+    loop.messages[:] = canonical.messages
     wire = loop._provider_messages()
     assert any(correction in m.get('content', '') and 'correction' in m['content'] for m in wire)
     assert [m['content'] for m in wire if m['role'] == 'user'] == ['解释偏度。', '解释方差。']

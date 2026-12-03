@@ -36,9 +36,9 @@ def publication_prompt(loop, *, base_prompt="", rebind_repair=True):
 
 def _publication_prompt(loop, snapshot, baselines, base_prompt, *, rebind_repair=True):
     instruction = """<accepted_answer_contract>
-登记提供实际对象及必要原文，方法和参数由对应工具表达。工具发现不授予许可；依赖可核后再提议。正式展示按原问、有效修订和实际回执；同一结果无需重复登记。
+登记提供实际对象及必要原文，方法和参数由对应工具表达。工具发现不授予许可；依赖可核后再提议。正式展示按原问、有效修订和实际回执；同一结果无需重复登记。制图和文件下载使用真实产品标记；不要手写应用内的文件地址或旧答 URL。
 完成计算后不再调用工具，直接输出普通Markdown作为终稿；解释、限制及建议都写在正文里，下一步分析与条件性业务行动保依据、所需字段/窗口/方法、就绪或缺口，推荐不表示已执行。终稿经同一次审核、保存后成为正式答案；工具轮中的散文不会进入审核、保存或正式答案。
-开放分析先交付实际结论和可核证据。走势、结构或比较用真实图能帮助理解时主动制图；显式要图依约交付，禁止或取消以最后有效要求为准。按受众用自然语言或准确的统计术语说明实际方法，将来源、去重规则、分母、窗口和限制写在相应结论旁。工具标识和回执字段留在证据里；可计算的原值放在相关标题下，删空标题和重复限制。只按已知字段解释金额，实收、单位等缺失口径保持未知。
+开放分析先交付实际结论和可核证据。走势、结构或比较用真实图能帮助理解时主动制图；显式要图依约交付，禁止或取消以最后有效要求为准。按受众用自然语言或准确的统计术语说明实际方法，将来源、去重规则、分母、窗口和限制写在相应结论旁。工具标识和回执字段留在证据里；可计算的原值放在相关标题下，删空标题和重复限制。有缺项时说明具体缺项以及需要什么才可补齐。只按已知字段解释金额，实收、单位等缺失口径保持未知。
 终稿可选用三种写法：独立成段的[[product:产品槽名]]选择并插入该项准确产品；行内[[value:标量槽名]]引用answer_references中的标量或本次声明的派生值；正文第一个顶层围栏若为calculations，其内容是[{id,op,inputs}]数组，op限difference、ratio、percent_change、percentage_point_change、sum、product，输入只用真实标量名，声明须先于依赖它的引用。行内代码、代码围栏、引用和反斜杠转义中的标记保持字面。未解析的标记所在块保留诊断并交同一次审核，宿主不猜换对象。
 product_slots列出本轮已提供的产品，都不会自动进入答复，用产品标记选择才加入。类型、指标、窗口、单位与来源由宿主从回执绑定。必需结果未取得仍保留缺口。改写旧答时先按answer_details用read_file读完全文，读完后该答已发布且仍有效的产品列入product_slots（带read_source）；再直接写新正文，用产品与标量引用保留原答的实际结果，宿主据此确定所改写的原答且不重算，本轮另有新证据时读取的原答产品不能带入；确有多个影响结果的候选时先用提问工具向用户确认。
 展示选择不改变原请求义务、必要效果或完成标准。解释和条件建议沿原一次审核；保持单位、范围和证据强度，建议不表示已经执行。无需生成内部ID、SHA或revision。
@@ -447,7 +447,13 @@ def model_publication_context(host, state, owner, *, rows, completed_detail,
     context["deferred_details"] = list(deferred_details.values())
     # The soft target never truncates a required value or excludes a source.
     # Expand to the actual whole-request allowance; split only at its hard bound.
-    context["model_view_instruction"] += " 实际计算按本请求原一次业务范围授权派发；工具的实际参数、来源版本和产物由宿主绑定回执。仅在当前工具无法完成原请求所需计算时搜索其他工具。工具参数使用当前实际提供的合同，selected_method_contracts描述产出。未请求且非解释所需的结果仅列于deferred_details；原件可用read_file及expected_sha256=file_sha256读取，不得把未读详情编成结论。预算按完整请求token核算，软目标不改变必答分母。"
+    context["model_view_instruction"] += (
+        "工具参数使用当前实际提供的合同，selected_method_contracts描述产出。"
+        "续问补充先前仅在回执中计算的指标时，从deferred_details选对应回执，"
+        "用read_file的raw视图读取path=result_ref、expected_sha256=file_sha256，必要时读完分页。"
+        "读取后使用本轮目录中该字段的标量或产品引用，保留原方法和来源。"
+        "工具的实际参数、来源版本和产物由宿主绑定回执。预算按完整请求token核算，软目标不改变必答分母。"
+    )
     from data_agent.agent.publication.contracts import public_effect, EFFECT_VALUE_GUIDANCE
     context['effects'] = [public_effect(effect, [c for c in host['claims'] if c['id'] in visible])
                           for effect in context.get('effects', [])]
@@ -729,9 +735,18 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
     owners = prepared.product_owners if prepared else {}
     if retain_from is not None:
         accepted = {}
+        whole_products = {}
         for trace in accepted_render_rows(retain_from, {'claim', 'artifact', 'effect'}, visible=True, spans=_render_spans):
-            accepted.setdefault((trace['kind'], trace['ref']), set()).update(trace['requirement_ids'])
+            key = (trace['kind'], trace['ref'])
+            accepted.setdefault(key, set()).update(trace['requirement_ids'])
+            if not trace.get('inline'):
+                whole_products.setdefault(key, set()).update(trace['requirement_ids'])
         owners = formal_product_owners(read.admissions, retained=accepted)
+        document = {**document, 'sections': [
+            {'requirement_ids': retained_owners, 'parts': [{'kind': kind, 'ref': ref}]}
+            for (kind, ref), retained_owners in
+            formal_product_owners(read.admissions, retained=whole_products).items()
+        ]}
     draft = PreparedDraft(encode(document), snapshot.digest, snapshot=snapshot,
         product_admissions=prepared.product_admissions if prepared else read.admissions, product_owners=owners,
         literal_evidence=prepared.literal_evidence if prepared else None)
@@ -871,8 +886,17 @@ def _commit(loop,assistant_msg,final_text):
         if host["mode"]=="consultation" and not host["uses_result_context"]:
             assistant_msg["context_kind"]="knowledge"
         metadata = loop._build_session_meta()
+        attempt = getattr(loop, '_web_publication_attempt', None)
+        commit_options = {'interrupt_event': loop._interrupt_event}
+        if attempt:
+            from datetime import datetime, timezone
+            commit_options['completed_run'] = {
+                'session_id': loop.session_id, 'turn_id': attempt,
+                'answer_id': answer['answer_id'], 'status': 'completed',
+                'updated_at': datetime.now(timezone.utc).isoformat(),
+            }
         committed=commit_accepted_answer(loop.session_id,loop.messages,assistant_msg,loop.context.analysis_state,answer,current,metadata,
-            interrupt_event=loop._interrupt_event)
+            **commit_options)
         loop.messages[:]=committed
         return None
     except Exception as exc:
@@ -907,7 +931,9 @@ def is_read_only_session(stored):
 
 
 def require_writable(session_id):
-    from data_agent.session.history import load_session
+    from data_agent.session.history import load_session, session_is_deleted
+    if session_is_deleted(session_id):
+        raise ReadOnlySessionError("会话已删除，请新建会话开始分析。")
     stored=load_session(session_id)
     if is_read_only_session(stored):
         raise ReadOnlySessionError("旧会话仅供查阅，请新建会话开始分析。")

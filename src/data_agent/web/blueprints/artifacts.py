@@ -7,7 +7,7 @@ from io import BytesIO
 from flask import Blueprint, current_app, jsonify, request, send_file
 
 from data_agent.config import get_config
-from data_agent.session.history import list_artifacts
+from data_agent.session.history import list_artifacts, session_is_deleted
 
 artifacts_bp = Blueprint("artifacts", __name__)
 
@@ -24,7 +24,8 @@ def _receipt_file_bytes(session_id,receipt_id,path):
     from data_agent.tools.file_ops import file_delivery_bytes
     from data_agent.tools.data_io import resolve_export_destination
     cfg=get_config();root=cfg.sessions_resolved.resolve();own=(root/session_id).resolve()
-    if own.parent!=root or own.name!=session_id:raise ValueError('Invalid session identity')
+    if own.parent!=root or own.name!=session_id or session_is_deleted(session_id):
+        raise ValueError('Invalid session identity')
     if path.is_relative_to(root) and not path.is_relative_to(own):raise ValueError('Foreign session file')
     manager=current_app.config.get('agent_manager')
     loop=manager.get(session_id) if manager is not None else None
@@ -66,8 +67,44 @@ def _receipt_file_bytes(session_id,receipt_id,path):
     return Context().run(read_original_receipt)
 
 
+def _inherited_file_bytes(session_id, reply_id, path):
+    from data_agent.session.history import load_session
+    from data_agent.session.public_messages import accepted_artifacts, accepted_reply_message, reply_original
+
+    session = load_session(session_id)
+    if not session:
+        raise LookupError(session_id)
+    message = accepted_reply_message(session["messages"], session_id, reply_id)
+    if not message.get("inherited_answer_ref"):
+        raise LookupError(reply_id)
+    root = get_config().sessions_resolved.resolve()
+    relative = path.relative_to(root)
+    owner, _ = reply_original(message, session_id)
+    if relative.parts[0] != owner:
+        raise LookupError(owner)
+    public_path = "sessions/" + relative.as_posix()
+    artifact_refs = {row["path"]: row for row in accepted_artifacts(message, session_id)}
+    selected = artifact_refs.get(public_path)
+    if selected is not None:
+        expected = selected["sha256"]
+    elif path.suffix in {".json", ".png"}:
+        html = artifact_refs.get(Path(public_path).with_suffix(".html").as_posix())
+        if not html or html["type"] != "chart":
+            raise LookupError(public_path)
+        manifest = [row for row in list_artifacts(owner) if row.get("id") == html["id"]]
+        expected = manifest[0].get("chart_files", {}).get(path.suffix) if len(manifest) == 1 else None
+    else:
+        raise LookupError(public_path)
+    raw = path.read_bytes()
+    if not expected or "sha256:" + hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError("Saved file bytes do not match the accepted reply.")
+    return raw
+
+
 @artifacts_bp.get("/artifacts/<session_id>")
 def get_artifacts(session_id: str):
+    if session_is_deleted(session_id):
+        return jsonify([]), 404
     from data_agent.session.public_messages import public_artifacts
     manager=current_app.config.get('agent_manager')
     loop=manager.get(session_id) if manager is not None else None
@@ -98,6 +135,14 @@ def serve_file(filepath: str):
         return jsonify({'error':'Use the accepted reply or its exact evidence detail.'}),403
 
     if request.args:
+        if (set(request.args) == {"session_id", "reply_id"}
+                and all(len(request.args.getlist(key)) == 1 and request.args[key]
+                        for key in ("session_id", "reply_id"))):
+            try:
+                raw = _inherited_file_bytes(request.args["session_id"], request.args["reply_id"], resolved)
+            except (LookupError, ValueError, OSError, TypeError, IndexError):
+                return jsonify({"error": "The file is unavailable for the inherited reply."}), 404
+            return send_file(BytesIO(raw), download_name=resolved.name, etag=hashlib.sha256(raw).hexdigest())
         if (set(request.args)!={'session_id','receipt_id'}
                 or any(len(request.args.getlist(key))!=1 or not request.args[key]
                        for key in ('session_id','receipt_id'))):
@@ -112,6 +157,8 @@ def serve_file(filepath: str):
     raw=None
     if resolved.is_relative_to(sessions):
         relative = resolved.relative_to(sessions).parts
+        if session_is_deleted(relative[0]):
+            return jsonify({"error": "Session not found"}), 404
         from data_agent.session.artifact_paths import ARTIFACT_DIRS
         if len(relative)<3 or relative[1] not in ARTIFACT_DIRS:
             return jsonify({'error':'Use the public session or accepted reply.'}),403

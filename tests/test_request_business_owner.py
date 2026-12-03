@@ -192,13 +192,15 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     loop.client = ReceiptAuthor([missing_orders_action()], lambda row: False,
                                 [{'purpose': 'knowledge', 'text': '尚未取得数据，原分析未完成。请上传 missing_orders 的原始数据文件。'}])
     review = RemainingReview()
+    review.expected_result_available = False
     loop.auxiliary_llm_client = review
     review.review_originals.add(text)
     review.review_texts.update(['尚未取得数据，原分析未完成。请上传 missing_orders 的原始数据文件。'])
     declare_review_original(loop,original=text)
     loop.run_turn_structured(text)
     state = loop.context.analysis_state
-    assert not state.active_business_requirement_id and not state.tool_receipts
+    assert not state.tool_receipts
+    assert not any(r.get('source_data_identities') or r.get('business_request') for r in state.answer_requirements)
     assert not state.evidence_records and 'analysis_plan' not in state.to_dict()
     issues = [m['tool_issue'] for m in loop.messages if m.get('tool_issue')]
     assert {i['code'] for i in issues} == {'business_source_missing'}

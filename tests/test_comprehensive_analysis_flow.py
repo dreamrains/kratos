@@ -812,12 +812,11 @@ class TestSessionPersistence:
         finally:config._config=old_cfg
 
     def test_history_merge_protection(self, tmp_path, clean_workspace):
-        """save_session 合并保护：磁盘数据更多时不会覆盖。
-
-        注意：load_session 可能对消息做 compact（多条合并为一条），
-        所以断言的是'内容完整'而非'消息数相等'。
-        """
-        from data_agent.session.history import save_session, load_session, _session_dir
+        """旧内存前缀不能覆盖独立写者的规范消息和分析状态。"""
+        from data_agent.session.history import CanonicalHistoryConflict, load_canonical_history, save_session
+        from data_agent.agent.analysis_state import load_analysis_state
+        from data_agent.agent.loop import AgentLoop
+        from data_agent.agent.publication.contracts import SCHEMA
         from data_agent import config
         from data_agent.config import AgentConfig
 
@@ -831,17 +830,20 @@ class TestSessionPersistence:
             {"role": "user", "content": f"消息{i}"}
             for i in range(20)
         ]
+        save_session(long_msgs[:5], session_id, extra_meta={'publication_schema': SCHEMA})
+        stale = AgentLoop(client=object(), session_id=session_id)
+        stale.messages = list(long_msgs[:5])
         save_session(long_msgs, session_id)
+        newer = load_analysis_state(session_id)
+        newer.goal = '后继写者实际保存的分析目标'
+        state_path = newer.save()
+        state_bytes = state_path.read_bytes()
 
-        # 模拟内存中只有较少消息（如部分加载）
-        short_msgs = long_msgs[:5]
-        save_session(short_msgs, session_id)
+        with pytest.raises(CanonicalHistoryConflict):
+            stale._auto_save()
 
-        # 合并保护后，磁盘数据应保留（可能被 compact 合并成单条）
-        loaded = load_session(session_id)
-        assert loaded and loaded.get('messages')
-        total_content=''.join(m.get('content','') for m in loaded['messages'])
-        assert all(f'消息{i}' in total_content for i in range(20))
+        assert state_path.read_bytes() == state_bytes
+        assert load_canonical_history(session_id).messages == long_msgs
 
 
 # ============================================================

@@ -12,6 +12,83 @@ from data_agent.config import get_config
 from .contracts import ContractError, HostSnapshot, SCHEMA, digest, encode
 
 
+def revoked_answer_products(answer, revoked):
+    """Find affected saved product identities from their actual source versions."""
+    from data_agent.session.source_revocation import identity_revoked
+
+    snapshot = answer["source_snapshot"]
+    all_products = {}
+    for kind in ("claims", "artifacts", "effects", "hypotheses"):
+        for product in snapshot.get(kind, ()):
+            sourced = [identity for basis in product.get("basis_refs", ())
+                       for identity in basis.get("data_identities", {}).values()]
+            sourced.extend(product.get("data_identities", {}).values())
+            sourced.extend(product.get("target", {}).get("data_identities", {}).values())
+            if identity := product.get("source_data_identity"):
+                sourced.append(identity)
+            all_products[product.get("id") or product["hypothesis_id"]] = sourced
+    denied = {ref for ref, identities in all_products.items()
+              if any(identity_revoked(identity, revoked) for identity in identities)}
+    restricted = bool(denied) or any(identity_revoked(identity, revoked)
+                                     for identity in snapshot["data_identities"].values())
+    return all_products, denied, restricted
+
+
+def public_answer_access(answer, *, evidence=False):
+    """Withdraw affected material while keeping the immutable original untouched."""
+    from data_agent.session.source_revocation import revoked_versions
+
+    revoked = revoked_versions(answer["session_id"])
+    if evidence:
+        from .answer_source import build_view
+    if not revoked:
+        return build_view(answer, "turn")[0] if evidence else (answer["body"], False)
+    products, denied, restricted = revoked_answer_products(answer, revoked)
+    if not restricted:
+        return build_view(answer, "turn")[0] if evidence else (answer["body"], False)
+    from .renderer import accepted_render_rows
+
+    def references(value):
+        if isinstance(value, dict):
+            for item in value.values():
+                yield from references(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from references(item)
+        elif isinstance(value, str) and value in products:
+            yield value
+
+    candidates, withheld = [], []
+    for trace in accepted_render_rows(answer, visible=True):
+        deps = set(references(trace))
+        # Free prose without a complete binding may disclose a withdrawn value.
+        # Keep only spans with positive evidence of independence.
+        if deps and not deps & denied and all(products[ref] for ref in deps):
+            candidates.append(trace)
+        else:
+            withheld.append((trace["start"], trace["end"]))
+    kept = [trace for trace in candidates
+            if all(trace["end"] <= start or trace["start"] >= end for start, end in withheld)]
+    body = "此答复涉及已删除或撤销访问的数据。受影响的内容已收回。"
+    offsets = {}
+    for start, end in sorted({(row["start"], row["end"]) for row in kept}):
+        if offsets and start < next(reversed(offsets))[1]:
+            continue
+        text = answer["body"][start:end]
+        offsets[start, end] = (len(body) + 2, len(body) + 2 + len(text))
+        body += "\n\n" + text
+    if not evidence:
+        return body, True
+    view, _ = build_view(dict(answer, render_trace=[
+        {key: value for key, value in row.items() if key != "scope_bindings"}
+        for row in kept if (row["start"], row["end"]) in offsets
+    ]), "turn")
+    for part in view["parts"]:
+        part["start"], part["end"] = offsets[part["start"], part["end"]]
+    view.update(body=body, content_sha256=digest(body), source_access="restricted")
+    return view
+
+
 def answer_sources_current(loop, snapshot):
     """Current source versions and source-existence predicates for exact reuse."""
     try:
@@ -166,8 +243,11 @@ def _answer_read_scope(session_id, *, loop=None, frame=None):
     return None
 
 
-def read_answer(session_id,reference, *, reads=None):
-    root=(get_config().sessions_resolved/session_id).resolve()
+def read_answer(session_id,reference, *, reads=None, sessions_root=None):
+    sessions = (get_config().sessions_resolved if sessions_root is None else sessions_root).resolve()
+    root = (sessions / session_id).resolve()
+    if root.parent != sessions or root.name != session_id:
+        raise ContractError("answer_path", "接受答案所属会话越界。")
     path=(root/reference["path"]).resolve()
     if not path.is_relative_to(root/"analyses") or path.suffix!=".json":
         raise ContractError("answer_path","接受答案引用越界。")

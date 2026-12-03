@@ -489,14 +489,6 @@ class TestCompactSystem:
         before=originals[0].read_bytes();micro_compact('test',messages,provided=provided)
         assert originals[0].read_bytes()==before
 
-    def test_write_transcript(self, env):
-        from data_agent.agent.compact import write_transcript
-        msgs = [{"role": "user", "content": "test"}]
-        path = write_transcript("test", msgs)
-        assert path.exists()
-        lines = path.read_text(encoding="utf-8").strip().split("\n")
-        assert len(lines) == 1
-
     def test_estimate_tokens(self):
         from data_agent.agent.compact import estimate_tokens
         msgs = [{"role": "user", "content": "Hello world"}]
@@ -1180,25 +1172,26 @@ class TestCompactHistoryMock:
 
     def test_basic_compaction(self, env):
         from data_agent.agent.compact import compact_history,CompactState
-        from data_agent.config import get_config
+        from data_agent.session.history import _history_sha256
         messages=_compaction_turns();author=_CompactionAuthor();state=CompactState()
         result=compact_history('test',author,messages,state,token_threshold=0)
         assert state.has_compacted and result[0]['role']=='assistant'
         assert result[0]['context_kind']=='compaction_summary'
-        original=next((get_config().sessions_resolved/'test').rglob(result[0]['canonical_transcript']['filename']))
-        assert [json.loads(line) for line in original.read_text(encoding='utf8').splitlines()]==messages
+        assert state.covered_sha256 == _history_sha256(messages[:state.covered_count])
+        assert result[1:] == messages[state.covered_count:]
 
     def test_compaction_with_focus(self, env):
         from data_agent.agent.compact import compact_history,CompactState
-        from data_agent.config import get_config
+        from data_agent.session.history import _history_sha256
         messages=_compaction_turns();messages[0]['content']='用户要求详细计算，保留原来源及方法，不得把草稿当结论。'
         author=_CompactionAuthor();state=CompactState();focus='用户要求详细计算'
         result=compact_history('test',author,messages,state,focus=focus,token_threshold=0)
         assert state.has_compacted
         actual=json.loads(author.requests[0]['messages'][0]['content'])
         assert actual['focus']==focus and actual['messages'][0]==messages[0]
-        original=next((get_config().sessions_resolved/'test').rglob(result[0]['canonical_transcript']['filename']))
-        assert json.loads(original.read_text(encoding='utf8').splitlines()[0])==messages[0]
+        assert actual['canonical_range'] == {'stop': state.covered_count,
+                                             'sha256': _history_sha256(messages[:state.covered_count])}
+        assert result[1:] == messages[state.covered_count:]
 
     def test_short_history_not_compacted(self, env):
         """消息太少时不应压缩。"""

@@ -72,6 +72,8 @@ def _registered_session_artifact(context, path):
         rows = list_artifacts(context.session_id)
     except (OSError, ValueError, KeyError, TypeError):
         return None
+    from data_agent.session.source_revocation import revoked_versions
+    withdrawn = revoked_versions(context.session_id)
     recorded = set()
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get('path'), str):
@@ -81,6 +83,11 @@ def _registered_session_artifact(context, path):
                 continue
         except (ValueError, OSError):
             continue
+        if withdrawn and row.get('type') in {'chart', 'file'}:
+            from data_agent.session.public_messages import public_artifacts
+            if not any(item.get('id') == row.get('id')
+                       for item in public_artifacts(context.session_id, context=context)):
+                raise ContractError('source_revoked', '该产物的来源已删除或撤销访问。')
         digest = str(row.get('sha256') or '')
         if digest:
             recorded.add(digest)
@@ -232,9 +239,11 @@ def _owned_raw_source(context, path, reference):
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.publication.products import verify_product_seal
     from data_agent.agent.compact import _content_addressed_path
+    from data_agent.session.source_revocation import identity_revoked, revoked_versions
     from data_agent.session.uploads import session_upload_tickets
     from data_agent.tools.data_io import _resolve_source
     own = (get_config().sessions_resolved / context.session_id / 'tool_outputs').resolve()
+    revoked = revoked_versions(context.session_id)
     changed = False
     for receipt in receipts:
         for key in ('detail_ref', 'product_ref', 'summary_ref'):
@@ -246,6 +255,8 @@ def _owned_raw_source(context, path, reference):
                     continue
             except (ValueError, OSError):
                 continue
+            if any(identity_revoked(identity, revoked) for identity in receipt.get('data_identities', {}).values()):
+                raise ContractError('source_revoked', '该原件包含已删除或撤销访问的数据。')
             if key == 'summary_ref':
                 prefix = _content_addressed_path(own, receipt.get('tool_call_id') or '', '').name.rsplit('__', 1)[0]
                 if (path.parent != own or not re.fullmatch(re.escape(prefix) + r'__[0-9a-f]{10}\.txt', path.name)
@@ -314,6 +325,9 @@ def require_readable_source(fp: Path, reference: str, *, message: str | None = N
         context = getattr(loop, 'context', None)
     if context is not None and context.session_id:
         resolved = fp.resolve()
+        from data_agent.session.source_revocation import path_matches_revoked_source
+        if path_matches_revoked_source(context.session_id, resolved):
+            raise ContractError('source_revoked', '该文件版本已删除或撤销访问。')
         versioned = (_owned_raw_source(context, resolved, reference),
                      _request_local_sources(context, resolved),
                      _registered_session_artifact(context, resolved),
@@ -559,6 +573,9 @@ def file_delivery_bytes(context,receipt,result,path):
     from data_agent.agent.publication.accepted_answers import is_answer_original
     from data_agent.session.artifact_paths import is_private_session_original
     path=path.resolve();action=receipt['tool_name']
+    from data_agent.session.source_revocation import path_matches_revoked_source
+    if path_matches_revoked_source(context.session_id, path):
+        raise ValueError('The selected source version has been revoked')
     if is_answer_original(path) or is_private_session_original(path,sessions=get_config().sessions_resolved):
         raise ValueError('Use the exact accepted reply or evidence view')
     if action=='read_file':

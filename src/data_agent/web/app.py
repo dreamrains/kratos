@@ -89,6 +89,9 @@ def create_app() -> Flask:
             return None
         if request.blueprint not in {"chat", "uploads", "commands", "sessions"}:
             return None
+        # A retained workspace source can be withdrawn after its session closes.
+        if request.endpoint == "sessions.remove_dataset_access":
+            return None
         sid = (request.view_args or {}).get("session_id") or (request.get_json(silent=True) or {}).get("session_id") or request.form.get("session_id")
         if sid:
             require_writable(sid)

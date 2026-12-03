@@ -3,8 +3,7 @@
 参考 Claude Code 的 compact 策略，针对数据分析场景调优：
 1. 大工具输出持久化到磁盘，用预览标记替代
 2. 旧工具结果微压缩为占位符（先持久化完整内容）
-3. 超阈值时 LLM 摘要早期对话（先保存 transcript）
-4. compact 作为 LLM 可调用工具，支持主动压缩
+3. 超阈值或主动压缩时摘要完整的早期对话，规范历史保持原样
 """
 
 from __future__ import annotations
@@ -12,7 +11,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -42,16 +40,12 @@ class CompactState:
     has_compacted: bool = False
     last_summary: str = ""
     recent_files: list[str] = field(default_factory=list)
+    covered_count: int = 0
+    covered_sha256: str = ""
 
 
 def _session_tool_outputs_dir(session_id: str) -> Path:
     d = get_config().sessions_resolved / session_id / "tool_outputs"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
-def _session_transcripts_dir(session_id: str) -> Path:
-    d = get_config().sessions_resolved / session_id / "transcripts"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -212,26 +206,6 @@ def micro_compact(session_id: str, messages: list[dict], *, provided=()) -> None
         )
 
 
-def write_transcript(
-    session_id: str,
-    messages: list[dict],
-    *,
-    metadata: dict | None = None,
-) -> Path:
-    """保存完整对话记录到 transcript 文件。"""
-    out_dir = _session_transcripts_dir(session_id)
-    path = out_dir / f"transcript_{time.time_ns()}.jsonl"
-    with path.open("w", encoding="utf-8") as f:
-        for msg in messages:
-            f.write(json.dumps(msg, default=str, ensure_ascii=False) + "\n")
-    if metadata is not None:
-        path.with_suffix(".meta.json").write_text(
-            json.dumps(metadata, default=str, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-    return path
-
-
 _LEDGER_ARG_KEYS = ("name", "path", "dataset", "metric", "period_a", "period_b", "file")
 
 
@@ -333,7 +307,7 @@ def _preserved_references(messages: list[dict]) -> str:
     return (
         "\n\n[Exact source references — context, not evidence]\n"
         + '\n'.join(f'- {line}' for line in kept)
-        + ('\nAdditional exact references remain in the signed transcript: '+str(omitted) if omitted else '')
+        + ('\nAdditional references remain in the canonical history: '+str(omitted) if omitted else '')
     )
 
 
@@ -352,8 +326,8 @@ def _fallback_originals(session_id, early, recent, policy, target, summary):
     ]
     if not originals:
         return ""
-    header = "\n\n已归档的用户原文（仅供理解，按原顺序）：\n"
-    omitted = "\n其余原文仅见验签归档。使用其条件或数值前须读取对应原件。"
+    header = "\n\n用户原文（仅供理解，按原顺序）：\n"
+    omitted = "\n其余原文保留在规范历史中。使用其条件或数值前须读取对应原件。"
     limit = min(target, policy.input_allowance)
     budget = limit - policy.estimate([{"role": "assistant", "content": summary + header + omitted}, *recent])["tokens"]
     kept = []
@@ -428,11 +402,11 @@ def compact_history(
     state: CompactState,
     focus: Optional[str] = None,
     token_threshold: int = 100_000,
-    history_identity: dict | None = None,
 ) -> list[dict]:
-    """Archive complete turns before replacing their active representation."""
+    """Build a model view over complete turns without changing canonical history."""
     from data_agent.llm.client import LLMClient, bind_request_purpose
     from data_agent.llm.request_policy import ONE_SHOT, resolve_request_budget
+    from data_agent.session.history import _history_sha256
 
     cfg = get_config()
     model = getattr(client, 'model_id', None)
@@ -441,30 +415,13 @@ def compact_history(
     output = getattr(client, 'max_tokens', None)
     policy = resolve_request_budget(model, cfg, output if type(output) is int else cfg.max_tokens)
     split_idx = _compact_boundary(messages, policy, token_threshold)
-    if not focus and split_idx <= 1 and messages and messages[0].get('canonical_transcript'):
-        from data_agent.session.history import read_canonical_prefix
-        read_canonical_prefix(session_id, messages[0]['canonical_transcript'], messages[0])
-        return messages
-    if not split_idx:
+    if not split_idx or not focus and split_idx <= state.covered_count:
         return messages
     early, recent = messages[:split_idx], messages[split_idx:]
     if validate_tool_message_sequence(early) or validate_tool_message_sequence(recent):
         return messages
 
-    transcript_meta = dict(history_identity or {})
-    transcript_meta.update(message_count=len(messages), split_index=split_idx,
-        early_message_count=split_idx, recent_message_count=len(recent))
-    transcript_path = write_transcript(session_id, messages, metadata=transcript_meta)
-    transcript_raw = transcript_path.read_bytes()
-    if len(transcript_raw) > 8_000_000:
-        return messages  # This archive cannot be replayed by the canonical reader.
-    prefix_raw = b"".join(transcript_raw.splitlines(keepends=True)[:split_idx])
-    reference = {
-        'filename': transcript_path.name,
-        'sha256': 'sha256:' + hashlib.sha256(transcript_raw).hexdigest(),
-        'early_range': {'schema': 'canonical_prefix.v2', 'stop': split_idx,
-                        'sha256': 'sha256:' + hashlib.sha256(prefix_raw).hexdigest()},
-    }
+    reference = {'stop': split_idx, 'sha256': _history_sha256(early)}
 
     # The tool previews already in history have exact underlying references.
     # Private reasoning isn't part of the summarizer's input or the summary.
@@ -473,12 +430,12 @@ def compact_history(
          if key not in {'reasoning_content', 'reasoning_model', 'execution_error', 'confirmation_display'}}
         for message in early if not message.get('execution_internal') and not message.get('publication_rejected')]
     system = COMPACTION_INSTRUCTIONS
-    user = {'focus': focus, 'archive': reference, 'messages': summary_input}
+    user = {'focus': focus, 'canonical_range': reference, 'messages': summary_input}
     prompt = [{'role': 'user', 'content': json.dumps(user, ensure_ascii=False, default=str)}]
     ledger = _execution_ledger(early)
     appendix = _execution_ledger_block(ledger) + _preserved_references(early)
     if policy.estimate([{'role': 'system', 'content': system}] + prompt)['tokens'] > policy.input_allowance:
-        summary = (f"原件共归档 {split_idx} 条消息。本次容量不足，未对该范围生成语义摘要。"
+        summary = (f"规范历史保留 {split_idx} 条早期消息。本次容量不足，未对该范围生成语义摘要。"
                    "需要旧条件、完整数值或原答案时读取准确原件。")
     else:
         if isinstance(client, LLMClient):
@@ -491,17 +448,33 @@ def compact_history(
     summary = '[Generated summary is reference material; actual responses and signed originals govern.]\n' + summary
     summary += _fallback_originals(session_id, early, recent, policy, token_threshold, summary + appendix)
     summary += appendix
-    compacted = [{'role': 'assistant', 'canonical_transcript': reference,
-                  'context_kind': 'compaction_summary',
-                  'content': '[Context compressed at turn boundary]\n' + summary}] + recent
+    compacted = [_summary_message(summary), *recent]
     # Avoid replacing a shorter or equally sized active history with a summary.
     if policy.estimate(compacted)['tokens'] >= policy.estimate(messages)['tokens']:
         return messages
     state.has_compacted = True
     state.last_summary = summary
+    state.covered_count = reference['stop']
+    state.covered_sha256 = reference['sha256']
     logger.info('History compacted', extra={'extra_data': {
         'early_messages': split_idx, 'recent_messages': len(recent), 'summary_length': len(summary)}})
     return compacted
+
+
+def _summary_message(summary: str) -> dict:
+    return {'role': 'assistant', 'context_kind': 'compaction_summary',
+            'content': '[Context compressed at turn boundary]\n' + summary}
+
+
+def model_context_messages(messages: list[dict], summary: dict) -> list[dict]:
+    """Check the exact prefix, including any revisions or edited tool pairs."""
+    from data_agent.session.history import _history_sha256
+
+    stop = summary.get('stop')
+    if (type(stop) is not int or not 0 < stop < len(messages)
+            or _history_sha256(messages[:stop]) != summary.get('sha256')):
+        return messages
+    return [_summary_message(summary['text']), *messages[stop:]]
 
 
 def validate_tool_message_sequence(messages: list[dict]) -> list[str]:

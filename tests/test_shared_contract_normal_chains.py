@@ -1139,8 +1139,8 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     assert all((page['sha256'] == reference['sha256'].removeprefix('sha256:') for page in pages))
     assert pages[0]['view_sha256'] == 'sha256:' + hashlib.sha256(view_text.encode()).hexdigest()
     assert pages[0]['view_sha256'] != reference['sha256']
-    from data_agent.agent.compact import write_transcript
-    transcript = write_transcript(loop.session_id, saved['messages'])
+    from tests.support.fixed_compaction import archived_transcript
+    transcript = archived_transcript(loop.session_id, saved['messages'])
     private_originals = [original_answer, private_path, transcript]
     private_bytes = {path: path.read_bytes() for path in private_originals}
     assert all((any((secret in raw.decode('utf-8') for secret in ('Alice', 'Bob', 'Carol'))) for raw in private_bytes.values()))

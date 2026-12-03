@@ -48,10 +48,16 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
         notice = ""
         reply = {}
         reply_artifacts = None
+        reply_placements = None
         def settle():
-            nonlocal terminal_status, notice, reply, reply_artifacts
+            nonlocal terminal_status, notice, reply, reply_artifacts, reply_placements
             from data_agent.llm.request_policy import close_stream
             close_stream(gen)
+            durable = runs.snapshot(loop.session_id) if runs is not None else {}
+            published = (durable.get("turn_id") == turn_id and durable.get("status") == "completed"
+                         and durable.get("answer_id"))
+            if published:
+                terminal_status = "completed"
             notice = ""
             if terminal_status == "failed":
                 notice = "**执行失败：** " + _PUBLIC_EXECUTION_FAILURE
@@ -68,8 +74,10 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                 messages = loop.messages
                 if not messages or messages[-1].get("content") != notice:
                     messages.append({"role": "assistant", "content": notice})
-            loop._auto_save()
-            from data_agent.session.public_messages import assistant_replies, accepted_chart_artifacts
+            if not published:
+                loop._auto_save()
+            from data_agent.session.public_messages import assistant_replies
+            from data_agent.web.reply_presentation import accepted_reply_presentation
             from data_agent.session.history import load_session
             snapshot = load_session(loop.session_id) or {}
             replies = assistant_replies(snapshot.get("messages", []), loop.session_id)
@@ -81,9 +89,11 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
             analysis = getattr(getattr(loop, 'context', None), 'analysis_state', None)
             committed = [ref for ref in getattr(analysis, 'accepted_answers', ())
                          if accepted and ref.get('answer_id') == accepted['answer_id']]
-            if committed:
-                owners = [item for item in replies if item.get('answer_id') == accepted['answer_id']]
-                if len(committed) != 1 or len(owners) != 1 or owners[0]['content'] != accepted['body']:
+            if published or committed:
+                answer_id = durable["answer_id"] if published else accepted["answer_id"]
+                owners = [item for item in replies if item.get('answer_id') == answer_id]
+                if (len(owners) != 1 or accepted and owners[0]['content'] != accepted['body']
+                        or not published and len(committed) != 1):
                     raise ValueError('The committed answer has no unique canonical public reply')
                 reply = owners[0]
             if terminal_status == "completed" and replay_reply_id:
@@ -91,8 +101,9 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                 if len(owners) != 1:
                     raise ValueError("Replayed accepted reply identity is not unique")
                 reply = owners[0]
-            reply_artifacts = accepted_chart_artifacts(reply, loop.session_id) if reply.get("answer_ref") else None
-            return terminal_status, {"notice": notice}
+            if reply.get("answer_ref"):
+                reply_artifacts, reply_placements = accepted_reply_presentation(reply, loop.session_id, replies)
+            return terminal_status, {"notice": notice, **({"answer_id": reply["answer_id"]} if reply.get("answer_id") else {})}
         if runs is not None:
             state = runs.finish(loop.session_id, turn_id, terminal_status, finalize=settle)
         else:
@@ -101,11 +112,14 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
         eq.put(SSEEvent("turn_end", {
             "session_id": loop.session_id, "turn_id": turn_id,
             "reply_id": reply.get("reply_id"), "reply_content": reply.get("content"),
-            "reply_artifacts": reply_artifacts, "answer_id": reply.get("answer_id"),
+            "reply_artifacts": reply_artifacts, "reply_placements": reply_placements,
+            "answer_id": reply.get("answer_id"),
             "status": terminal_status, "run_state": state, "execution_notice": notice, **_pct_payload(),
         }))
 
     labels = {}
+    if runs is not None:
+        loop._web_publication_attempt = turn_id
     try:
         for event in gen:
             etype = event["type"]
@@ -196,6 +210,8 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                 "execution_notice": notice,
             }))
     finally:
+        if getattr(loop, "_web_publication_attempt", None) == turn_id:
+            loop._web_publication_attempt = None
         from data_agent.llm.request_policy import close_stream
         try:
             close_stream(gen)
@@ -395,17 +411,13 @@ def list_models():
     recent_models = set()
     recent_models.add(cfg.model_id)
     try:
-        from data_agent.session.history import _sessions_dir
+        from data_agent.session.history import _read_meta_file, _sessions_dir
         for d in _sessions_dir().iterdir():
             if not d.is_dir():
                 continue
-            meta_path = d / "meta.json"
-            if meta_path.exists():
-                import json as _json
-                meta = _json.loads(meta_path.read_text(encoding="utf-8"))
-                m = meta.get("model_id")
-                if m:
-                    recent_models.add(m)
+            model = _read_meta_file(d).get("model_id")
+            if model:
+                recent_models.add(model)
     except Exception:
         pass
 

@@ -8,8 +8,6 @@ def component_record(loop, source_ref, *, source_start, source_end, semantic_kin
                      business_scope, attributes=None):
     """Construct one explicit component input from canonical original bytes."""
     from data_agent.agent.request_context import _source
-    from tests.support.publication_inputs import requirement_fixture
-    loop._auto_save()
     history=load_canonical_history(loop.session_id)
     content=_source(history,source_ref)
     return requirement_fixture(loop.session_id,history,source_ref,content[source_start:source_end],

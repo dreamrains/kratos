@@ -23,7 +23,7 @@ def test_soft_compaction_does_not_treat_utf8_upper_bound_as_tokens(engine, monke
     monkeypatch.setattr(loop, "_provider_messages", lambda: [{"role":"user", "content":"中" * 80_000}])
     monkeypatch.setattr(loop, "_get_system_prompt", lambda: "offline")
     monkeypatch.setattr(loop, "_tools_for_current_round", lambda: [])
-    monkeypatch.setattr(loop, "_repair_broken_tool_sequence", lambda: None)
+    monkeypatch.setattr(loop, "_repair_broken_tool_sequence", lambda messages: None)
     monkeypatch.setattr(module, "compact_history", lambda *_a, **_k: pytest.fail("soft byte bound paid for compaction"))
     assert loop._prepare_provider_request() is not None
     assert loop._request_budget_estimate["tokens"] > loop.token_threshold
@@ -34,26 +34,23 @@ def test_soft_compaction_does_not_treat_utf8_upper_bound_as_tokens(engine, monke
         loop._prepare_provider_request()
 
 
-def test_same_archived_early_range_is_not_summarized_again(tmp_path, monkeypatch):
-    from data_agent.agent import compact
+def test_same_canonical_early_range_is_not_summarized_again(tmp_path, monkeypatch):
+    from data_agent.agent import loop as module
     from data_agent.session import history as session_history
     root = tmp_path / "sessions"
     monkeypatch.setattr(session_history, "_sessions_dir", lambda: root)
-    def transcripts(sid):
-        p = root / sid / "transcripts"; p.mkdir(parents=True, exist_ok=True); return p
-    monkeypatch.setattr(compact, "_session_transcripts_dir", transcripts)
     calls = []
     client = SimpleNamespace(chat=lambda **_kw: (calls.append(1) or SimpleNamespace(text="Earlier request context.")))
     messages = [{"role":"user","content":"old"}] + [{"role":"assistant","content":"detail"}] * 11
     messages += [{"role":"user","content":"current"}] + [{"role":"assistant","content":"recent"}] * 10
-    first = compact.compact_history("reuse", client, messages, compact.CompactState())
-    second = compact.compact_history("reuse", client, first, compact.CompactState())
-    assert len(calls) == 1 and second == first
-    assert len(list(transcripts("reuse").glob("*.jsonl"))) == 1
-    original = transcripts("reuse") / first[0]["canonical_transcript"]["filename"]
-    original.write_bytes(original.read_bytes() + b"\n")
-    with pytest.raises(ValueError,match="digest mismatch"):
-        compact.compact_history("reuse",client,first,compact.CompactState())
+    loop = module.AgentLoop(client=client, session_id="reuse")
+    session_history.save_session(messages, loop.session_id)
+    snapshot = session_history.load_canonical_history(loop.session_id)
+    previous, first = loop.compact_model_context(snapshot)
+    current, second = loop.compact_model_context(snapshot)
+    assert first != previous and current == second == first and current is second
+    assert session_history.load_canonical_history(loop.session_id).messages == snapshot.messages
+    assert not (root / loop.session_id / "transcripts").exists()
     assert len(calls) == 1
 
 

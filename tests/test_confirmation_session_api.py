@@ -257,7 +257,7 @@ def test_s3_p7_old_protocol_is_readonly_across_refresh_restart_and_resume(tmp_pa
     sid = "s3_p7_" + legacy_kind
     messages = [] if legacy_kind == "future_empty" else [{"role": "user", "content": "original request"}, {"role": "assistant", "content": "original result 10%"}]
     schema = "answer_bindings.v99" if legacy_kind == "future_empty" else "answer_bindings.v2" if legacy_kind == "previous_current" else "answer_bindings.v1"
-    save_session(messages, sid, extra_meta={"publication_schema": schema}, merge_protect=False)
+    save_session(messages, sid, extra_meta={"publication_schema": schema})
     task = {'id':12}  # Opaque archived input; no retired task executor.
     params = {"confirmation_type": "method_confirmation", "decision_kind": "time_window", "missing_value": "original window", "affected_operations": ["period_compare"]}
     request = ConfirmationRequest(confirmation_id="cf_original", session_id=sid, turn_id="original_turn", decision_key="original_decision", source="unknown_source" if legacy_kind == "unknown_source" else "method_playbook", operation="period_compare", question="Confirm method?" if legacy_kind == "template" else "Which original window?", decision_impact="Original scope", answer_mode=AnswerMode.SINGLE_SELECT, options=(ConfirmationOption("7 days", "7 days"), ConfirmationOption("30 days", "30 days")) if legacy_kind == "window" else (ConfirmationOption("Original", "original"),), blocking_surfaces=("agent_turn",), skippable=True, resolution_action="record_confirmation_answer", resolution_params=params, continuation_context={"messages": messages, "task_id": task["id"], "checkpoint": "original"})

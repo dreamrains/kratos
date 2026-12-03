@@ -56,6 +56,14 @@ def _compact_context(base: str, session_id: str) -> dict[str, Any]:
                  timeout=(30, _STREAM_READ_TIMEOUT_SECONDS))
 
 
+def _compaction_outcome(response, before, after):
+    shortened = (response.get('saved', 0) > 0
+                 and after['model_message_count'] < before['model_message_count'])
+    preserved = (before['canonical_history_sha256'] == after['canonical_history_sha256']
+                 and before['accepted_answers'] == after['accepted_answers'])
+    return shortened, preserved
+
+
 def _http_original(response, method, url, *, elapsed_ms=None):
     """Preserve observed entity bytes before status/JSON errors discard them."""
     if _HTTP_ORIGINALS_ROOT is None:return
@@ -250,16 +258,13 @@ def _snapshot(base: str, run_dir: Path, session_id: str) -> dict[str, Any]:
             if not target.is_relative_to(directory) or _sha(target) != artifact["sha256"]:
                 raise RuntimeError("answer artifact identity mismatch")
             files[artifact["path"]] = artifact["sha256"]
-    canonical_count = 0
-    archives = []
-    for name in ("conversation.json", "conversation.jsonl"):
-        path = directory / name
-        if path.is_file():
-            files[name] = _sha(path)
-            raw = path.read_text(encoding="utf-8")
-            records = json.loads(raw) if name.endswith(".json") else [json.loads(line) for line in raw.splitlines() if line.strip()]
-            canonical_count += len(records)
-            archives.extend(m["canonical_transcript"] for m in records if m.get("canonical_transcript"))
+    from data_agent.agent.compact import model_context_messages
+    from data_agent.session.history import load_canonical_history, load_model_context
+    canonical = load_canonical_history(directory.name, sessions_root=directory.parent)
+    canonical_count = canonical.message_count
+    model_count = len(model_context_messages(canonical.messages,
+        load_model_context(directory.name, sessions_root=directory.parent)))
+    archives = [m["canonical_transcript"] for m in canonical.messages if m.get("canonical_transcript")]
     checked = set()
     while archives:
         ref = archives.pop()
@@ -315,7 +320,8 @@ def _snapshot(base: str, run_dir: Path, session_id: str) -> dict[str, Any]:
         formula_results[receipt["id"]] = json.loads(raw).get("measurement_records", [])
     return {"session":session,"analysis":analysis,"analysis_state":state,
             "analysis_state_sha256":state_sha,"analysis_state_original":original.relative_to(run_dir).as_posix(),"accepted_answers":answers,'source_identity_checks':source_checks,
-            "owned_file_digests":files,"canonical_message_count":canonical_count,"formula_results":formula_results,
+            "owned_file_digests":files,"canonical_message_count":canonical_count,
+            "canonical_history_sha256":canonical.sha256,"model_message_count":model_count,"formula_results":formula_results,
             "active_card_binding":card_binding}
 
 
@@ -836,8 +842,7 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
             raise RuntimeError('original publication incomplete: '+json.dumps(score,ensure_ascii=False))
         if any(snapshot['owned_file_digests'].get(path)!=expected for path,expected in prior_files.items()):
             raise RuntimeError('original immutable bytes changed')
-        prior_files = {path:expected for path,expected in snapshot['owned_file_digests'].items()
-                       if path not in ('conversation.json','conversation.jsonl')}
+        prior_files = snapshot['owned_file_digests']
         scores.append({'turn':number,**score})
         completed[number] = snapshot
         print(json.dumps({'scenario':scenario,'turn':number,'score':score},ensure_ascii=False),flush=True)
@@ -861,8 +866,7 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
         before = _snapshot(base, run_dir, sid)
         compacted = _compact_context(base, sid)
         after = _snapshot(base, run_dir, sid)
-        shortened = after['canonical_message_count'] < before['canonical_message_count']
-        preserved = before['accepted_answers'] == after['accepted_answers']
+        shortened, preserved = _compaction_outcome(compacted, before, after)
         _record(journal, {'action':'compact_context','session_id':sid,'response':compacted,
                           'before':before, 'after':after, 'model_history_shortened':shortened,
                           'public_originals_preserved':preserved})
@@ -1090,8 +1094,7 @@ def main() -> None:
                     before = _snapshot(base, run_dir, session_id)
                     compacted = _compact_context(base, session_id)
                     after = _snapshot(base, run_dir, session_id)
-                    shortened = after["canonical_message_count"] < before["canonical_message_count"]
-                    preserved = before["accepted_answers"] == after["accepted_answers"]
+                    shortened, preserved = _compaction_outcome(compacted, before, after)
                     if not shortened or not preserved:
                         errors.append("actual compaction/public original preservation oracle failed")
                     _record(evidence, {"scenario": scenario_id, "action": "compact_context", "session_id":session_id,

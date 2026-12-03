@@ -561,6 +561,7 @@ def test_artifact_id_delete_preserves_other_files_and_rolls_back_partial_writes(
     from tests.test_publication_runtime_chart_artifact_writes import _S3_WRITE_PNG
     cfg=get_config();root=cfg.sessions_resolved/context.session_id
     chart=session_charts_dir(context.session_id)/'owned.html'
+    chart.parent.mkdir(parents=True, exist_ok=True)
     chart.write_bytes(b'<html>Original registered output</html>')
     chart.with_suffix('.json').write_bytes(b'{"original":"owned metadata"}')
     chart.with_suffix('.png').write_bytes(_S3_WRITE_PNG)

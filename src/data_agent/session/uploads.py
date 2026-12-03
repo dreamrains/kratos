@@ -382,6 +382,9 @@ def resolve_upload_source_reference(context, upload_id):
     ticket = _object_ticket(context, upload_id)
     own = (get_config().sessions_resolved / _validate_session_id(context.session_id) / "uploads").resolve()
     path = own / ticket["upload_id"] / ticket["filename"]
+    from data_agent.session.source_revocation import path_matches_revoked_source
+    if path_matches_revoked_source(context.session_id, path):
+        raise ValueError("该附件版本已删除或撤销访问。")
     # Ticket identity is file metadata; it grants neither read nor execution permission.
     return path.resolve()
 

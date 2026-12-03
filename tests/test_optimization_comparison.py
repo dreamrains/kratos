@@ -558,7 +558,7 @@ class TestUserRequirementsPreservation:
         from data_agent.config import AgentConfig
         from data_agent.agent.compact import compact_history,CompactState
         from data_agent.llm.client import Response
-        from data_agent.session.history import read_canonical_prefix
+        from data_agent.session.history import _history_sha256
         class Author:
             def __init__(self):self.requests=[]
             def chat(self,messages,system='',**kwargs):
@@ -573,7 +573,8 @@ class TestUserRequirementsPreservation:
             author=Author();state=CompactState();result=compact_history('requirements',author,messages,state,token_threshold=0)
             sent=json.loads(author.requests[0]['messages'][0]['content'])
             assert sent['messages'][0]['content']==ORIGINAL_PROMPT
-            archived=read_canonical_prefix('requirements',result[0]['canonical_transcript'],result[0])
+            archived = messages[:state.covered_count]
+            assert state.covered_sha256 == _history_sha256(archived)
             assert archived[0]==messages[0] and archived[0]['content']==ORIGINAL_PROMPT
             assert archived+result[1:]==messages
         finally:config._config=old

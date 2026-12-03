@@ -109,7 +109,7 @@ def test_normal_and_restored_managers_never_install_the_retired_upload_action(tm
     restored_sid="restored_no_old_upload"
     original_messages=[{"role":"user","request_id":"original_restore_request",
                         "content":"保留这条原请求及其状态，不恢复旧附件动作。"}]
-    save_session(original_messages,restored_sid,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
+    save_session(original_messages,restored_sid,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA})
     state=AnalysisSessionState(restored_sid,goal="original persisted recovery goal")
     state.save()
     history=load_canonical_history(restored_sid)

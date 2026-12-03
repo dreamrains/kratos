@@ -160,7 +160,7 @@ def test_rootless_projection_cannot_publish_or_commit(engine):
     loop, _ = engine
     loop._reset_turn_tracking()
     loop.messages.append({'role':'user','content':'请核对这个原请求。','request_id':'rootless_original'})
-    save_session(loop.messages,loop.session_id,extra_meta={'publication_schema':SCHEMA},merge_protect=False)
+    save_session(loop.messages,loop.session_id,extra_meta={'publication_schema':SCHEMA})
     before = load_canonical_history(loop.session_id)
     snapshot=freeze_host_snapshot(session_id=loop.session_id,turn_id='rootless_candidate',
         history_revision=before.revision,requirement_revision=loop.context.analysis_state.requirement_revision,
@@ -218,7 +218,8 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
         prior, = review['historical_delivery']
         assert prior['answer_id'] == reference['answer_id'] and prior['products']
         original_reply = next((m['reply_id'] for m in loop.messages if m.get('answer_ref') == reference))
-        assert '/?session_id=' + loop.session_id + '&reply_id=' + original_reply in answer['body']
+        assert any(row['kind'] == 'continuation' and row.get('reply_id') == original_reply
+                   and row.get('answer_ref') == reference for row in answer['render_trace'])
         assert any((t.get('answer_ref') == reference and t['kind'] == 'continuation' for t in answer['render_trace']))
     else:
         q, = follow.audit_requests
@@ -331,10 +332,9 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
     receipts = tuple(r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset')
     third = ContinueMain()
     history = load_canonical_history(loop.session_id)
-    compacted = loop.compact_context(history.messages, loop._compact_state, token_threshold=0)
+    _, compacted = loop.compact_model_context(history, token_threshold=0)
     assert loop._compact_state.has_compacted and len(compacted) < len(history.messages)
-    save_session(compacted, loop.session_id, merge_protect=False, expected_history_revision=history.revision,
-                 expected_history_sha256=history.sha256)
+    assert load_canonical_history(loop.session_id) == history
     session_id = loop.session_id
 
     def cold_continue():
@@ -394,10 +394,9 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
         declare_review_original(loop,original=f'假设有团队{word}，如何记录待解决问题？')
         loop.run_turn_structured(f'假设有团队{word}，如何记录待解决问题？')
     history = load_canonical_history(loop.session_id)
-    compacted = loop.compact_context(history.messages, loop._compact_state, token_threshold=0)
+    _, compacted = loop.compact_model_context(history, token_threshold=0)
     assert loop._compact_state.has_compacted and len(compacted) < len(history.messages)
-    save_session(compacted, loop.session_id, merge_protect=False, expected_history_revision=history.revision,
-                 expected_history_sha256=history.sha256)
+    assert load_canonical_history(loop.session_id) == history
     sid = loop.session_id
     before_receipts = deepcopy(state.tool_receipts)
     source_bytes = (cfg.sessions_resolved / sid / first_ref['path']).read_bytes()
@@ -829,17 +828,17 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
         assert all((not v['claims'] and (not model_product_slots(v)) and ('reusable_products' not in v) for v in follow.views))
         assert latest['audit_status'] == 'reviewed'
         original_reply = next((m['reply_id'] for m in loop.messages if m.get('answer_ref') == reference))
-        assert '/?session_id=' + loop.session_id + '&reply_id=' + original_reply in latest['body']
+        assert any(row['kind'] == 'continuation' and row.get('reply_id') == original_reply
+                   and row.get('answer_ref') == reference for row in latest['render_trace'])
     else:
         assert follow.audit_requests and latest['audit_status'] == 'reviewed'
         assert not latest['artifact_refs']
     before = len(loop.messages)
     from data_agent.session.history import load_canonical_history, save_session
     saved_history = load_canonical_history(loop.session_id)
-    compacted = loop.compact_context(saved_history.messages, loop._compact_state, token_threshold=0)
+    _, compacted = loop.compact_model_context(saved_history, token_threshold=0)
     assert loop._compact_state.has_compacted and len(compacted) < before
-    save_session(compacted, loop.session_id, merge_protect=False, expected_history_revision=saved_history.revision, expected_history_sha256=saved_history.sha256)
-    loop.messages[:] = load_canonical_history(loop.session_id).messages
+    assert load_canonical_history(loop.session_id) == saved_history
     from data_agent.session.public_messages import public_messages
     saved = load_session(loop.session_id)
     message = next((m for m in public_messages(saved['messages'], loop.session_id) if m.get('answer_ref') == reference))

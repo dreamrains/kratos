@@ -35,7 +35,7 @@ def _chart_text(metadata, key):
 
 def _save_chart(fig: go.Figure, title: str = "chart", metadata: dict | None = None):
     """Publish chart files and the existing manifest together; retain the first PNG failure."""
-    from data_agent.session.history import session_charts_dir, register_artifact, _artifact_manifest_lock
+    from data_agent.session.history import register_artifact, _artifact_manifest_lock
     from data_agent.utils.atomic_files import rollback_atomic_writes, write_text_atomic, write_bytes_atomic, unlink_with_rollback
     from data_agent.tools._utils import sanitize_filename
     from data_agent.tools.registry import ToolResult, ArtifactRef

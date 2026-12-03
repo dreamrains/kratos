@@ -1761,22 +1761,30 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
         references = expand_answer_references(view)
         slot, = [key for key, row in references.items() if row.get('kind') == 'quantity' and row.get('claim_id') == count['id'] and (row.get('path') == [])]
         selected = []
-        content = [{'purpose': 'interpretation', 'runs': [{'text': 'The exact transformed row count is '}, {'ref': slot, 'display': {'style': 'raw', 'decimals': 0}}, {'text': '.'}]}]
+        content = [{'purpose': 'interpretation', 'runs': [
+            {'text': 'The exact transformed row count is '},
+            {'ref': slot, 'display': {'style': 'raw', 'decimals': 0}},
+            {'text': '. Grouped by group and calculated the sum and non-missing count of amount.'},
+        ]}]
     reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration, _operation_spec('transform_data', args, inputs)])
     if inline:
-        reviewer.review_texts = {'The exact transformed row count is 2.'}
+        reviewer.review_texts = {
+            'The exact transformed row count is 2. Grouped by group and calculated the sum and non-missing count of amount.',
+        }
     loop.auxiliary_llm_client = reviewer
     response = Response(text=markdown_from_typed({'products': selected, 'content': content}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and (has_number(body, count['label'], expected_rows) if not inline else 'The exact transformed row count is 2.' in body)
-    assert marker not in body and '2099-01-01' not in body and ('PRIVATE_RECORD_' not in body) and ('实际变换方法' in body)
-    assert ('部分变换配置详情未获' in body) is (not metadata)
+    assert marker not in body and '2099-01-01' not in body and 'PRIVATE_RECORD_' not in body
+    if not inline:
+        assert '实际变换方法' in body
+        assert ('部分变换配置详情未获' in body) is (not metadata)
     answer = loop._accepted_answer
     for kind, ref, prefix in [('claim', count['id'], 'target')] + ([('effect', effect['id'], 'details')] if metadata and (not inline) else []):
         actual = accepted_product_detail_paths(answer, kind, ref)
-        assert [prefix, 'transform_method', 'operation'] in actual
-        assert any((item[:3] == [prefix, 'transform_method', 'configuration'] for item in actual)) is metadata
+        assert ([prefix, 'transform_method', 'operation'] in actual) is (not inline)
+        assert any(item[:3] == [prefix, 'transform_method', 'configuration'] for item in actual) is (metadata and not inline)
         assert all(('parameters' not in item for item in actual))
     private = next((row for row in answer['source_snapshot']['claims'] if row['id'] == count['id']))
     assert private['target']['transform_method'] == expected and marker in private['scope']['time_scope']
@@ -1794,7 +1802,8 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
         assert accepted_product_detail_paths(answer, 'effect', effect['id']) == []
         assert not any((row['kind'] == 'claim' and row.get('ref') != count['id'] and (row['disposition'] == 'accepted') for row in answer['render_trace']))
         displayed = visible_text(public['body'])
-        assert 'group_aggregate' in displayed and marker not in displayed and (marker not in encode(public))
+        assert 'Grouped by group and calculated the sum and non-missing count of amount.' in displayed
+        assert 'group_aggregate' not in displayed and marker not in displayed and marker not in encode(public)
     assert path.read_bytes() == raw
     pd.testing.assert_frame_equal(read_original_frame(loop, 'orders'), original_frame)
 

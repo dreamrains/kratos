@@ -328,7 +328,7 @@ def test_actual_question_tool_generates_host_accounting_options_and_resumes_same
     if prior_message:
         from data_agent.session.history import save_session
         loop.messages.append({'role': 'user', 'content': content, 'request_id': 'msg_prior_accounting'})
-        save_session(loop.messages, loop.session_id, extra_meta={'publication_schema': CURRENT_ANSWER_SCHEMA}, merge_protect=False)
+        save_session(loop.messages, loop.session_id, extra_meta={'publication_schema': CURRENT_ANSWER_SCHEMA})
     formula_args = {'name': 'orders', 'operation': 'group_aggregate', 'group_by': ['group'], 'aggregations': [{'column': col, 'functions': ['sum']} for col in ['amount', 'coupon', 'channel']]}
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
@@ -445,11 +445,15 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
     parent_answer=load_session(loop.session_id)["messages"][-1]["answer_ref"]
     if compressed:
         from data_agent.agent.compact import compact_history,CompactState
+        from data_agent.session.history import load_canonical_history, save_model_context
         for i in range(12):
             loop.messages.extend([{"role":"user","content":"历史讨论"+str(i),"request_id":"parent_later_"+str(i)},{"role":"assistant","content":"历史说明"}])
         summary=SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text="父会话已讨论统计概念。"))
-        loop.messages=compact_history(loop.session_id,summary,loop.messages,CompactState())
-        save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
+        save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA})
+        base = load_canonical_history(loop.session_id)
+        state = CompactState()
+        compact_history(loop.session_id, summary, base.messages, state)
+        save_model_context(loop.session_id, state, base)
     parent_root=cfg.sessions_resolved/loop.session_id
     before={p.relative_to(parent_root).as_posix():p.read_bytes() for p in parent_root.rglob("*") if p.is_file()}
     result=branch_session(loop.session_id,"继续讨论")

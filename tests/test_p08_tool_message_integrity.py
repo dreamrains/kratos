@@ -128,7 +128,6 @@ def test_m04_version_reload_turn_recovers_instead_of_provider_400():
         _tool_result("orphan_after_reload"),
         {"role": "user", "content": "请提出并检验至少两种竞争性假设"},
     ]
-    loop._maybe_archive = lambda *_args: None
 
     result = loop.run_turn("请提出并检验至少两种竞争性假设")
 

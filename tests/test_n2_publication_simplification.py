@@ -199,8 +199,8 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(http_engine, tm
         produced = _events(http.post('/api/chat', json={'session_id': sid, 'message': setup, 'uploads': [ticket]}))
         (tmp_path / 'chart-producer-http.json').write_text(json.dumps({'events': produced, 'views': main.views,
             'review': reviewer.wire, 'errors': main.errors}, ensure_ascii=False), encoding='utf-8')
-        loop, _, first = _answer(http, manager, sid, produced)
-        loop.client, loop.auxiliary_llm_client = NativeRewriteModel(), NativeRewriteModel()
+        loop, first_message, first = _answer(http, manager, sid, produced)
+        loop.client = NativeRewriteModel()
         declare_review_original(loop, original=prompt)
         reviewer.review_originals.add(prompt)
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompt}))
@@ -224,8 +224,18 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(http_engine, tm
         assert proof['receipt_ids'] == [describe['id']]
         assert meta['dataset'] == 'orders' and meta['publication_level'] == 'result_bound'
         assert [value[:10] for value in meta['figure']['data'][0]['x']] == ['2026-10-01', '2026-10-02']
-        link = '/api/files/' + quote(f"sessions/{sid}/{artifact['path']}", safe='/')
-        assert 'charts/current%20chart_' in link and f']({link})' in answer['body']
+        completed, = [data for event, data in events if event == 'turn_end']
+        public, = completed['reply_artifacts']
+        location, = [item for item in completed['reply_placements'] if 'artifact_id' in item]
+        prior, = [item for item in completed['reply_placements'] if 'reply_id' in item]
+        assert prior['reply_id'] == first_message['reply_id']
+        assert answer['body'][prior['start']:prior['end']] == '查看已交付的结果与口径'
+        assert '/?session_id=' not in answer['body']
+        assert public['id'] == location['artifact_id'] == artifact['id']
+        assert public['path'] == f"sessions/{sid}/{artifact['path']}"
+        assert 'current chart' in answer['body'][location['start']:location['end']]
+        link = '/api/files/' + quote(public['path'], safe='/')
+        assert 'charts/current%20chart_' in link and link not in answer['body']
         downloaded = http.get(link)
         assert downloaded.status_code == 200 and downloaded.data == html
         original, = [r for r in answer['source_snapshot']['requirements'] if r.get('request_root')
@@ -233,6 +243,8 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(http_engine, tm
         outcome, = [r for r in answer['requirement_outcomes'] if r['requirement_id'] == original['id']]
         assert outcome['status'] == 'answered'
     cold = _cold_refresh_answer(cfg, sid, saved, answer)
+    retained, = [row for row in cold['refresh']['messages'] if row.get('answer_id') == answer['answer_id']]
+    assert retained['reply_placements'] == completed['reply_placements']
     (tmp_path / 'original-chart-result.json').write_text(json.dumps({'answer': answer, 'meta': meta, 'url': link,
         'html_sha256': artifact['sha256'], 'evidence': cold['evidence']}, ensure_ascii=False), encoding='utf-8')
 
@@ -647,14 +659,13 @@ def test_original_products_reach_same_formal_object_and_cold_export(detached_eng
             assert warm_loop is not None
             assert [r['status'] for e,r in side if e=='turn_end'] == ['completed']
             assert warm_loop.context.analysis_state.tool_receipts == prior
-            before = len(load_canonical_history(sid).messages)
+            before = load_canonical_history(sid)
             response = http.post('/api/compact', json={'session_id': sid})
             assert response.status_code == 200, response.get_json()
             compacted = load_canonical_history(sid)
-            assert len(compacted.messages) < before, response.get_json()
-            marker, = [m for m in compacted.messages if m.get('canonical_transcript')]
-            from data_agent.session.history import read_canonical_prefix
-            prefix = read_canonical_prefix(sid, marker['canonical_transcript'], marker)
+            assert compacted == before and response.json['saved'] > 0, response.get_json()
+            from data_agent.session.history import load_model_context
+            prefix = compacted.messages[:load_model_context(sid)['stop']]
             assert any(m.get('answer_ref') == reference for m in prefix)
 
         def forbid_repeat(*args, **kwargs):

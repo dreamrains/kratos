@@ -22,6 +22,7 @@ def test_unprovided_large_batch_survives_then_closed_request_is_recoverable(tmp_
     from data_agent.agent.publication.answer_source import complete_reads, record_provided, provided_outputs
     from data_agent.agent.publication import facts
     from data_agent.config import get_config
+    from data_agent.session.history import load_canonical_history, read_session_metadata, save_session
     cfg = get_config()
     monkeypatch.setattr(cfg, 'sessions_dir', tmp_path / 'sessions')
     text = '原文' * 27000
@@ -51,8 +52,15 @@ def test_unprovided_large_batch_survives_then_closed_request_is_recoverable(tmp_
     outgoing[:] = deepcopy(messages)
     expected = {('analyses/exact.json', sha, 'raw', '')}
     assert complete_reads(loop, 'request') == expected
-    frame = SimpleNamespace(request_id='request', turn_id='turn', history_digest='history', sources_json='{}')
-    record_provided(loop, frame, {'messages': deepcopy(outgoing), 'tools': [], 'system': 'source delivery'})
+    save_session(deepcopy(original), loop.session_id)
+    snapshot = load_canonical_history(loop.session_id)
+    frame = SimpleNamespace(request_id='request', turn_id='turn', history_digest=snapshot.sha256, sources_json='{}')
+    request = {'messages': deepcopy(outgoing), 'tools': [], 'system': 'source delivery'}
+    record_provided(loop, frame, request)
+    record_provided(loop, frame, request)
+    after = load_canonical_history(loop.session_id)
+    assert (after.revision, after.sha256) == (snapshot.revision, snapshot.sha256)
+    assert not (cfg.sessions_resolved / loop.session_id / 'meta.json').exists()
     assert messages == original  # journaling cannot mutate canonical message identity
     micro_compact('delivery', messages, provided=provided_outputs(loop, 'request'))
     assert sum(m['content'].startswith('[Compacted:') for m in messages) == 19
@@ -60,9 +68,14 @@ def test_unprovided_large_batch_survives_then_closed_request_is_recoverable(tmp_
     assert complete_reads(loop, 'request') == expected  # full closed request survives cold representation
     cold = SimpleNamespace(session_id='delivery', context=loop.context, messages=messages,
                            _provider_messages=lambda: outgoing)
-    assert complete_reads(cold, 'request') == expected  # original proof is read from meta/disk
+    assert complete_reads(cold, 'request') == expected  # original proof is read from SQLite and its original
     assert all('_source_provided' not in message and '_provided_content_sha256' not in message for message in messages)
-    marker, = loop._source_delivery['requests']
+    marker, = read_session_metadata(loop.session_id)['source_delivery']['requests']
+    save_session([*deepcopy(original), {'role': 'user', 'content': '另一轮'}], loop.session_id)
+    from data_agent.agent.publication.contracts import ContractError
+    with pytest.raises(ContractError, match='闭合请求的读取证明未能可靠保存'):
+        record_provided(loop, frame, {**request, 'system': 'late request'})
+    assert read_session_metadata(loop.session_id)['source_delivery']['requests'] == [marker]
     proof = cfg.sessions_resolved / 'delivery' / marker['path']
     proof.write_bytes(proof.read_bytes() + b' ')
     assert complete_reads(loop, 'request') == set()  # corrupt proof cannot fill 19 missing pages
@@ -468,7 +481,8 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
         from contextvars import Context
         warm,rows=_guidance(loop)
         cold=Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn')[0])
-        assert warm==cold and {row['text'] for row in rows}=={dependent_advice,independent_advice}
+        assert warm == cold
+        assert {row['text'] for row in rows} == {'Selected amount: 10', dependent_advice, independent_advice}
         assert all(answer['body'][row['start']:row['end']]==row['text'] for row in rows)
         assert claim['id'] not in {row['id'] for row in warm['claims']}
         assert marker not in json.dumps(rows)

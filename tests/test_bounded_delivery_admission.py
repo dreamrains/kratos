@@ -238,7 +238,7 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
     reviewer = _ChartCoverageReview(request, charts_requested=not forbidden)
     reviewer.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
     app, manager = _app(model, reviewer)
-    sid = 'm03_per_source_' + tmp_path.name
+    sid = 'm03'
     with app.test_client() as http:
         names = [filename.removesuffix('.csv') for filename in MATRIX_DATA['M03']['fixtures']]
         assert len(names) == len(set(names)) == 6 and set(names) == set(M03_SOURCES)
@@ -246,6 +246,14 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
         events = _events(http.post('/api/chat', json={
             'session_id': sid, 'message': request, 'uploads': list(model.tickets.values())}))
         _, saved, answer = _answer(http, manager, sid, events)
+        terminal, = [value for kind, value in events if kind == 'turn_end']
+        placements = {row['artifact_id']: row for row in terminal['reply_placements']}
+        projected_paths = {row['id']: row['path'] for row in terminal['reply_artifacts']}
+        refreshed, = [row for row in http.get('/api/sessions/' + sid).get_json()['messages']
+                      if row.get('answer_id') == answer['answer_id']]
+        assert refreshed['reply_placements'] == terminal['reply_placements']
+        assert refreshed['accepted_artifacts'] == terminal['reply_artifacts']
+        assert '/api/files/' not in answer['body']
         downloads = {}
         for artifact in answer['artifact_refs']:
             from tests.support.chart_publication import _chart_aggregation_values
@@ -260,9 +268,12 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
             number = int(source.rsplit('-', 1)[1])
             assert _chart_aggregation_values(metadata['figure']['data'][0]['y']) == [10 * number, 11 * number]
             path = f"sessions/{sid}/{artifact['path']}"
-            link = '/api/files/' + quote(path)
-            assert '](' + link + ')' in answer['body']
-            download = http.get(link)
+            assert projected_paths[artifact['id']] == path
+            location = placements[artifact['id']]
+            from tests.support.rendered_text import visible_text
+            visible = visible_text(answer['body'][location['start']:location['end']])
+            assert source + ' 两日金额对比' in visible and metadata['data_identity']['version_id'] in visible
+            download = http.get('/api/files/' + quote(path))
             assert download.status_code == 200 and b'Plotly.newPlot' in download.data
             assert 'sha256:' + sha256(download.data).hexdigest() == artifact['sha256']
             downloads[path] = download.data
@@ -295,6 +306,44 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
     assert all(verdicts[slot]['disposition'] == ('gap' if forbidden else 'accept') for slot in chart_slots)
     from tests.test_shared_contract_normal_chains import _cold_refresh_answer
     _cold_refresh_answer(isolated_storage, sid, saved, answer, artifact_bytes=downloads)
+    if mode == 'synonym':
+        source = 'M03-source-1'
+        version = answer['source_snapshot']['data_identities'][source]['version_id']
+        from data_agent.web.app import create_app
+        cold_app = create_app()
+        with cold_app.test_client() as cold:
+            cut = cold.delete(f'/api/sessions/{sid}/datasets/{source}', json={'version_id': version})
+            assert cut.status_code == 200, cut.json
+            source_root = isolated_storage.sessions_resolved / sid / 'data'
+            assert not any(source_root.glob(f'{source}.*'))
+            session = cold.get(f'/api/sessions/{sid}').get_json()
+            reply, = [m for m in session['messages'] if m.get('answer_id') == answer['answer_id']]
+            assert reply['source_access'] == 'restricted'
+            assert source not in reply['content']
+            retained = {row['path'] for row in reply['accepted_artifacts']}
+            assert len(retained) == 5
+            placements = reply['reply_placements']
+            assert {row['artifact_id'] for row in placements} == {row['id'] for row in reply['accepted_artifacts']}
+            assert all(0 <= row['start'] < row['end'] <= len(reply['content']) for row in placements)
+            evidence = cold.get(f"/api/sessions/{sid}/replies/{saved['reply_id']}/evidence")
+            assert evidence.status_code == 200 and source not in evidence.get_data(as_text=True)
+            assert evidence.json['source_versions']
+            from data_agent.agent.context import AgentContext
+            from data_agent.session.uploads import resolve_upload_source_reference
+            context = AgentContext(session_id=sid)
+            with pytest.raises(ValueError, match='已删除或撤销访问'):
+                resolve_upload_source_reference(context, model.tickets[source]['upload_id'])
+            for artifact in accepted:
+                path = f"sessions/{sid}/{artifact['path']}"
+                response = cold.get('/api/files/' + quote(path))
+                if artifact['target']['dataset'] == source:
+                    assert path not in retained and response.status_code == 403
+                else:
+                    assert path in retained and response.data == downloads[path]
+        cold_loop = cold_app.config['agent_manager'].get_or_create(sid)
+        provider_text = json.dumps(cold_loop._provider_messages(), ensure_ascii=False)
+        assert source + ' 两日金额对比' not in provider_text
+        assert 'M03-source-2 两日金额对比' in provider_text
     (tmp_path / 'm03-review.json').write_text(json.dumps({
         'request': request, 'tickets': model.tickets, 'calls': calls, 'review': wire,
         'decisions': verdicts, 'answer_ref': saved['answer_ref'],
@@ -451,6 +500,17 @@ def test_m03_chart_license_rejects_wrong_metric_or_window(tmp_path, isolated_sto
                        and event.get('code')=='chart_evidence_binding_mismatch' for name,event in events)
 
 
+def _assert_missing_source_dispatch(loop, dataset):
+    issue, = (message for message in loop.messages if message.get('name') == 'start_analysis'
+              and message.get('tool_issue', {}).get('code') == 'business_source_missing')
+    assert issue['tool_issue']['fault_scope'] == 'call'
+    assert issue['tool_issue']['recoverability'] == 'correct_proposal'
+    call, = (call['function'] for message in loop.messages for call in message.get('tool_calls', [])
+             if call['id'] == issue['tool_call_id'])
+    assert call['name'] == 'start_analysis'
+    assert json.loads(call['arguments']) == {'datasets': [dataset]}
+
+
 @pytest.mark.parametrize('new_manager', [False, True])
 @pytest.mark.parametrize('equivalent_step', [False, True])
 def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isolated_storage, new_manager, equivalent_step):
@@ -466,6 +526,7 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isola
                            [{'purpose': 'knowledge', 'text': '尚未取得该数据集；原分析未完成。'},
                             {'purpose':'conditional_action','text':next_step}])
     review = RemainingReview()
+    review.expected_result_available = False
     review.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
     with app.test_client() as http:
         manager._client_factory = lambda **_: author
@@ -485,11 +546,11 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isola
         body = answer['body']
         assert 'missing' in body and '上传' in body
         assert body.count('下一步') == 1, body
-        assert proposal['name']=='start_analysis'
-        assert proposal['action']['arguments']=={'datasets':['missing_orders']}
+        _assert_missing_source_dispatch(loop, 'missing_orders')
         outcomes = [o['status'] for o in answer['requirement_outcomes'] if o['requirement_id'] == root['id']]
         assert outcomes and outcomes[0] != 'answered', outcomes
     question = '团队复盘会上讨论容易跑题，请只给一个具体下一步动作。'
+    review.expected_result_available = None
     consultation = ReceiptAuthor([], lambda _: False, [{'purpose': 'knowledge',
         'text': '会前发一份议程，请每位参与者带来一条观察。'}])
     if new_manager:
@@ -543,7 +604,7 @@ def test_missing_source_proposal_checks_the_original_object_and_next_step(tmp_pa
         from contextvars import Context
         from data_agent.agent.context import use_agent_context
         from tests.support.publication_inputs import persist_original_data
-        private=manager.get_or_create('missing_scope')
+        private=manager.get_or_create('foreign_source')
         def seed_private():
             with use_agent_context(private.context):
                 persist_original_data(private,'other_orders',pd.DataFrame({'private_amount':[997]}))
@@ -551,10 +612,8 @@ def test_missing_source_proposal_checks_the_original_object_and_next_step(tmp_pa
     with app.test_client() as http:
         events = _events(http.post('/api/chat', json={'session_id': 'missing_scope', 'message': request}))
         _, _, answer = _answer(http, manager, 'missing_scope', events)
-    assert proposal['name']=='start_analysis'
-    assert proposal['action']['arguments']=={'datasets':['other_orders' if mode=='wrong-object' else 'missing_orders']}
-    assert any(name=='tool_issue' and event.get('code')=='execution_not_authorized'
-               for name,event in events)
+    _assert_missing_source_dispatch(manager.get('missing_scope'),
+                                    'other_orders' if mode == 'wrong-object' else 'missing_orders')
     assert not manager.get('missing_scope').context.analysis_state.tool_receipts
     body = answer['body']
     assert '请上传' not in body and 'other' not in body and '997' not in body

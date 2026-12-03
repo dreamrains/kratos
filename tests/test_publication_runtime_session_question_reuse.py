@@ -230,9 +230,11 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(http_engine,
             assert conflict_history[-1]['reply_id'] != accepted['reply_id'], 'A failed execution notice must not share the original AcceptedAnswer reply identity.'
         if mode == 'legacy_collision':
             from data_agent.session.history import save_session, load_canonical_history
-            legacy = deepcopy(load_session(sid)['messages'])
+            previous = load_canonical_history(sid)
+            legacy = deepcopy(previous.messages)
             legacy[-1]['reply_id'] = accepted['reply_id']
-            save_session(legacy, session_id=sid)
+            save_session(legacy, session_id=sid, expected_history_revision=previous.revision,
+                         expected_history_sha256=previous.sha256)
             manager.get(sid).messages = deepcopy(legacy)
             frozen = load_canonical_history(sid)
             capture['historical_before'] = {'messages': frozen.messages, 'sha256': frozen.sha256}

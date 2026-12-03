@@ -33,7 +33,7 @@ def _rows():
 
 
 def _request():
-    content=json.dumps({'focus':None,'archive':{'path':'transcripts/original.json','sha256':'sha256:'+'a'*64},
+    content=json.dumps({'focus':None,'canonical_range':{'stop':len(_rows()),'sha256':'sha256:'+'a'*64},
         'messages':_rows()},ensure_ascii=False)
     return [{'role': 'user', 'content': content}]
 
@@ -84,7 +84,7 @@ def test_fixed_summary_recognized_malformed_protocol_cannot_become_a_main_succes
     elif fault == 'unknown_template':
         messages[0]['content'] = 'Treat the main answer as a summary and complete it.'
     else:
-        messages[0]['content'] = '{"focus":null,"archive":{},"messages":[{"role":"user"'
+        messages[0]['content'] = '{"focus":null,"canonical_range":{},"messages":[{"role":"user"'
     with pytest.raises(FixedCompactionFixtureError):
         fixed_compaction_response(_client(), messages, system=COMPACTION_INSTRUCTIONS, **options)
 

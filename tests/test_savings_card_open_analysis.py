@@ -3,7 +3,10 @@ from base64 import b64decode
 from hashlib import sha256
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 
 import pandas as pd
 import numpy as np
@@ -50,7 +53,7 @@ class SavingsCardAuthor(_NativeProductModel):
         response = super().chat(*args, **kwargs)
         if not response.tool_calls:
             view = json.loads(kwargs['system'].split('</accepted_answer_contract>\n', 1)[1])
-            self.chart_slots = public_product_slots(view, [{'kind': 'artifact'}])
+            self.chart_slots = public_product_slots(view, [{'kind': 'artifact', 'tool': 'create_chart'}])
             assert len(self.chart_slots) == 1
             extra = []
             if self.fault == 'bad_reference':
@@ -103,7 +106,7 @@ def test_original_savings_card_question_preserves_values_and_keeps_candidate_pri
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.context import use_agent_context
-    from data_agent.session import history
+    from data_agent.session import history, history_store
 
     def html_only(*args, **kwargs):
         raise OSError('Use the real HTML file in this witness')
@@ -118,16 +121,7 @@ def test_original_savings_card_question_preserves_values_and_keeps_candidate_pri
                 writes.append({'file': path.name, 'mode': mode})
         return open_original(path, mode, *args, **kwargs)
 
-    write_snapshot = history._write_json_atomic
-    history_bytes = []
-
-    def observe_snapshot(path, value):
-        write_snapshot(path, value)
-        if path.parent.name == 'open_savings_card' and path.name == 'conversation.json':
-            history_bytes.append(path.stat().st_size)
-
     monkeypatch.setattr(Path, 'open', observe_history_write)
-    monkeypatch.setattr(history, '_write_json_atomic', observe_snapshot)
     raw = (Path('reference/test_doc') / FILE).read_bytes()
     assert sha256(raw).hexdigest() == SOURCE_HASH
     frame = pd.read_excel(io.BytesIO(raw), dtype={'user_id': str})
@@ -158,13 +152,13 @@ def test_original_savings_card_question_preserves_values_and_keeps_candidate_pri
         author.tickets = {'orders': ticket}
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': ORIGINAL, 'uploads': [ticket]}))
         evidence = {'events': events, 'review': reviewer.audit_requests, 'calls': author.calls,
-                    'history_snapshot_bytes': history_bytes, 'history_opened_for_write': writes}
+                    'history_opened_for_write': writes}
         (tmp_path / 'open-savings-card.json').write_text(json.dumps(evidence, ensure_ascii=False), encoding='utf-8')
         names = [event for event, _ in events]
         assert names.index('llm_call_start') < names.index('tool_call') < names.index('tool_result')
         assert 'suspended' not in names and 'draft_delta' not in names
         assert not any(word in json.dumps(events) for word in (PRIVATE, 'PRIVATE_DECLARATION', '[[value:private]]'))
-        assert history_bytes and all(item['file'] != 'conversation.jsonl' for item in writes)
+        assert not writes
         end, = [row for event, row in events if event == 'turn_end']
         if fault == 'save':
             assert len(attempted_save) == 1 and len(reviewer.audit_requests) == 1
@@ -173,6 +167,12 @@ def test_original_savings_card_question_preserves_values_and_keeps_candidate_pri
             return
         assert end['status'] == 'completed' and end['answer_id'], events[-4:]
         assert len(reviewer.audit_requests) == 1
+        meta, canonical = history_store.read_history(history._sessions_dir(), sid)
+        assert meta['history_revision'] and meta['message_count'] == len(canonical)
+        stored_answer, = [row for row in canonical if row.get('answer_id') == end['answer_id']]
+        assert stored_answer.get('answer_ref') and 'content' not in stored_answer
+        published_run = history_store.read_run(history._sessions_dir(), sid)
+        assert published_run['answer_id'] == end['answer_id'] and published_run['status'] == 'completed'
         reply, = [m for m in load_session(sid)['messages'] if m.get('answer_id') == end['answer_id']]
         saved = read_answer(sid, reply['answer_ref'])
         body = saved['body']
@@ -212,6 +212,56 @@ def test_original_savings_card_question_preserves_values_and_keeps_candidate_pri
         assert current['content'] == body and current['accepted_artifacts'] == end['reply_artifacts']
         process = [m for m in refreshed['messages'] if m['role'] == 'tool']
         assert any(m['progress_status'] == 'done' for m in process)
+        if fault is None:
+            evidence_route = '/replies/' + current['reply_id'] + '/evidence'
+            original_evidence = http.get('/api/sessions/' + sid + evidence_route)
+            assert original_evidence.status_code == 200
+            branch = http.post('/api/sessions/' + sid + '/branch', json={'branch_name': '历史结果'}).get_json()
+            assert branch['success'], branch
+            child = branch['session_id']
+            _, stored_branch = history_store.read_history(history._sessions_dir(), child)
+            inherited, = [row for row in stored_branch if row.get('inherited_answer_ref')]
+            assert inherited['inherited_answer_ref']['answer_id'] == end['answer_id']
+            assert 'content' not in inherited and not inherited.get('answer_ref')
+            assert http.delete('/api/sessions/' + sid).get_json()['deleted']
+
+            from data_agent.web.app import create_app
+            cold = create_app().test_client()
+            assert cold.get('/api/sessions/' + sid).status_code == 404
+            assert cold.get('/api/sessions/' + sid + evidence_route).status_code == 404
+            assert cold.get('/api/files/' + path).status_code == 404
+            child_reply, = [m for m in cold.get('/api/sessions/' + child).get_json()['messages']
+                            if m.get('answer_id') == end['answer_id']]
+            assert child_reply['content'] == body and child_reply['reply_id'] == current['reply_id']
+            scoped, = child_reply['accepted_artifacts']
+            assert scoped['path'] == path
+            assert child_reply['reply_placements'] == current['reply_placements']
+            assert cold.get('/api/files/' + path + '?' + scoped['reply_query']).data == chart.data
+            from data_agent.session.history import list_analyses
+            listed, = [row for row in list_analyses(child) if row['reply_id'] == current['reply_id']]
+            assert listed['body'] == body
+            assert cold.get('/api/files/' + path, query_string={'session_id': child, 'reply_id': 'unrelated'}).status_code == 404
+            preserved = cold.get('/api/sessions/' + child + evidence_route)
+            assert preserved.data == original_evidence.data
+            assert preserved.headers['X-Accepted-Answer-SHA256'] == original_evidence.headers['X-Accepted-Answer-SHA256']
+            version = saved['source_snapshot']['data_identities']['orders']['version_id']
+            revoke_route = f'/api/sessions/{sid}/datasets/orders/revoke'
+            wrong_version = cold.post(revoke_route, json={'version_id': version + '_wrong'})
+            assert wrong_version.status_code == 404, wrong_version.json
+            assert cold.get('/api/files/' + path + '?' + scoped['reply_query']).status_code == 200
+            assert cold.post(revoke_route, json={'version_id': version}).status_code == 200
+            restricted = cold.get('/api/sessions/' + child).get_json()
+            restricted_reply, = [msg for msg in restricted['messages'] if msg.get('answer_id') == end['answer_id']]
+            assert restricted_reply['source_access'] == 'restricted'
+            assert '2502' not in restricted_reply['content'] and not restricted_reply['accepted_artifacts']
+            assert restricted_reply['reply_placements'] == []
+            listed, = [row for row in list_analyses(child) if row['reply_id'] == current['reply_id']]
+            assert listed['body'] == restricted_reply['content']
+            evidence = cold.get('/api/sessions/' + child + evidence_route)
+            assert evidence.status_code == 200 and evidence.json['source_access'] == 'restricted'
+            assert '2502' not in evidence.get_data(as_text=True)
+            assert cold.get('/api/files/' + path + '?' + scoped['reply_query']).status_code == 404
+            assert read_answer(sid, reply['answer_ref']) == saved
 
 
 INCOME_ORIGINAL = '按这份省钱卡订单计算收入。'
@@ -247,7 +297,7 @@ def test_savings_card_income_scope_uses_original_file_and_actual_confirmation(en
     allowed = choice == 'listed_price'
     author, reviewer, explanation = savings_card_income_clients(choice)
     app, manager = _app(author, reviewer)
-    sid = 'savings_card_income_' + choice
+    sid = 'card_income'
     raw = (Path('reference/test_doc') / FILE).read_bytes()
     assert sha256(raw).hexdigest() == SOURCE_HASH
     with app.test_client() as http:
@@ -280,3 +330,97 @@ def test_savings_card_income_scope_uses_original_file_and_actual_confirmation(en
         else:
             assert not measured and '2502' not in answer['body']
             assert all(row['status'] != 'answered' for row in answer['requirement_outcomes'])
+        calls_before_replay = list(author.calls)
+        cold_app, _ = _app(author, reviewer)
+        with cold_app.test_client() as cold:
+            replay = _events(cold.post('/api/chat/resume', json=choice_payload))
+            replay_end, = [row for event, row in replay if event == 'turn_end']
+            assert replay_end['status'] == 'completed' and replay_end['answer_id'] == end['answer_id']
+            assert replay_end['reply_content'] == end['reply_content']
+        assert author.calls == calls_before_replay and len(reviewer.audit_requests) == 1
+        assert [m['answer_ref'] for m in load_session(sid)['messages'] if m.get('answer_ref')] == [reply['answer_ref']]
+
+
+def _crash_savings_publication(phase, session_id):
+    from data_agent.llm.client import LLMClient
+    from data_agent.session import history
+    from data_agent.web.app import create_app
+    from data_agent.web.run_state import RunStates
+    from data_agent.config import get_config
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('A real provider is outside this regression')
+
+    LLMClient.chat = LLMClient.chat_once = LLMClient.stream_chat_structured = forbidden
+    if phase == 'cold':
+        with create_app().test_client() as http:
+            response = http.get('/api/sessions/' + session_id)
+            assert response.status_code == 200
+            payload = response.get_json()
+        originals = list((get_config().sessions_resolved / session_id / 'analyses').glob('answer_*.json'))
+        answers = [m for m in payload['messages'] if m.get('answer_id')]
+        print(json.dumps({
+            'run': payload['run_state'],
+            'answers': [(m['answer_id'], m['content']) for m in answers],
+            'originals': len(originals),
+        }))
+        return
+
+    author, reviewer, _ = savings_card_income_clients('listed_price')
+    app, _ = _app(author, reviewer)
+    with app.test_client() as http:
+        uploaded = http.post('/api/upload', data={'file': (io.BytesIO((Path('reference/test_doc') / FILE).read_bytes()), FILE)})
+        ticket = uploaded.get_json()
+        assert uploaded.status_code == 200 and ticket['sha256'] == 'sha256:' + SOURCE_HASH
+        author.tickets = {'orders': ticket}
+        events = _events(http.post('/api/chat', json={'session_id': session_id, 'message': INCOME_ORIGINAL,
+                                                     'uploads': [ticket]}))
+        card, = [row for event, row in events if event == 'suspended']
+        if phase == 'before_reference':
+            save = history.save_session
+
+            def before_publish(messages, sid, *args, **kwargs):
+                if sid == session_id and messages and messages[-1].get('answer_ref'):
+                    os._exit(61)
+                return save(messages, sid, *args, **kwargs)
+
+            history.save_session = before_publish
+        else:
+            finish = RunStates.finish
+
+            def before_notification(self, sid, turn_id, status, **kwargs):
+                if sid == session_id and status == 'completed':
+                    snapshot = history.load_canonical_history(sid)
+                    if any(m.get('answer_ref') for m in snapshot.messages):
+                        os._exit(62)
+                return finish(self, sid, turn_id, status, **kwargs)
+
+            RunStates.finish = before_notification
+        _events(http.post('/api/chat/resume', json={
+            'session_id': session_id, 'confirmation_id': card['confirmation_id'],
+            'expected_version': card['version'], 'idempotency_key': 'sqlite-crash',
+            'user_response': 'listed_price',
+        }))
+    raise AssertionError('Missing process interruption at the publication boundary')
+
+
+@pytest.mark.parametrize(('phase', 'exit_code'), [('before_reference', 61), ('before_notification', 62)])
+def test_savings_card_cold_run_and_reply_agree_after_process_interruption(tmp_path, phase, exit_code):
+    environment = dict(os.environ, SESSIONS_DIR=str(tmp_path / 'sessions'), WORKSPACE_DIR=str(tmp_path / 'workspace'),
+                       API_KEY='offline-only', API_BASE='http://127.0.0.1:9', MODEL_CONTEXT_TOKENS='1000000',
+                       MODEL_MAX_OUTPUT_TOKENS='128000', MODEL_TOKENIZER='tiktoken:o200k_base',
+                       DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED='0')
+    child = [sys.executable, '-c', 'import sys; from tests.test_savings_card_open_analysis import '
+             '_crash_savings_publication; _crash_savings_publication(*sys.argv[1:])']
+    sid = 'savings_interrupted'
+    interrupted = subprocess.run([*child, phase, sid], env=environment, capture_output=True, timeout=60)
+    assert interrupted.returncode == exit_code, interrupted.stderr.decode(errors='replace')
+    cold = subprocess.run([*child, 'cold', sid], env=environment, capture_output=True, timeout=30, check=True)
+    result = json.loads(cold.stdout.splitlines()[-1])
+    assert result['originals'] == 1
+    if phase == 'before_reference':
+        assert result['run']['status'] == 'unknown' and not result['answers']
+    else:
+        (answer_id, body), = result['answers']
+        assert result['run']['status'] == 'completed' and result['run']['answer_id'] == answer_id
+        assert '售价列' in body and '2502' in body and '单位未声明' in body

@@ -4,9 +4,10 @@ This service has no tool executor, planner, storage or Provider transport. The
 application owns receipt resolution, the one turn instance and durable commit.
 """
 from copy import deepcopy
+import re
 from data_agent.agent.publication.audit import review_parts, source_gap_products
 from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
-from .contracts import (AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, encode,
+from .contracts import (AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, digest, encode,
                         strict_loads, text_unit_spans, prior_delivery_records, prior_delivery_products)
 from .deliveries import chart_publication_gap
 from .answer_references import selected_inline_claim_refs, slice_host_bindings
@@ -14,6 +15,7 @@ from .renderer import Renderer
 from data_agent.agent.publication.live_review import analyze_literals, literal_identity, quantity_binding_context
 
 
+_HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+[^\n]*|[ \t]*)\Z")
 
 
 def _assembly_origin(node):
@@ -97,8 +99,6 @@ class PublicationService:
             return inline_admissions[key]
 
         product_owners = dict(pinned)
-        pure_consultation = (host["mode"] == "consultation" and not host["uses_result_context"]
-                             and not claims and not artifacts and not effects and not host.get('hypotheses'))
         issues, nodes, open_parts = [], [], []
         if self.model_view_issue:
             issues.append({"code":self.model_view_issue["code"],"reason":self.model_view_issue["reason"],"part_id":None})
@@ -212,34 +212,7 @@ class PublicationService:
         render_ids = {cid for req in active.values() for cid in req['claim_ids'] + req.get('context_claim_ids', [])}
         render_context = [claim for cid, claim in claims.items() if cid in render_ids]
         renderer = Renderer(product_detail_paths=self.product_detail_paths,method_members=self.snapshot._method_members)
-        renderer.bind_products(claim for cid, claim in claims.items() if ('claim', cid) in product_owners)
-
-        chart_verdicts = None
-        def add_product(target, kind, ref, pid, owners):
-            if kind=='artifact' and chart_verdicts is not None and ref in chart_verdicts:
-                decision=chart_verdicts[ref]
-                if decision['disposition']!='accept':
-                    target.add(None,part_id=pid,kind=kind,ref=ref,requirement_ids=owners,
-                        disposition='unassessed' if decision['disposition']=='unassessed' else 'rejected',
-                        reason=decision['reason'])
-                    return
-            target.add_product(kind, available_products[kind][ref], context=render_context,
-                               part_id=pid, requirement_ids=owners)
-
-        def add_remaining(target, displayed, inline):
-            for kind, products in available_products.items():
-                for ref in products:
-                    # Only an explicit whole-product selection can stand
-                    # independently of the author's text. An inline reference
-                    # stays with the paragraph the reviewer kept or withheld.
-                    owners = pinned.get((kind, ref))
-                    partial = kind == 'claim' and ref in inline and not set(owners or ()) <= inline[ref]
-                    if owners and (ref not in displayed[kind] or partial):
-                        add_product(target, kind, ref, 'host:'+ref, owners)
-                        displayed[kind].add(ref)
-
-        def add_prior_links(target):
-            from urllib.parse import urlencode
+        def add_prior_deliveries(target):
             carried_answers = {}
             for rid, req in active.items():
                 for prior in prior_delivery_records(req):
@@ -250,11 +223,9 @@ class PublicationService:
                     if prior.get('reply_id'):
                         carried_answers.setdefault(prior['answer_id'], (prior, []))[1].append(rid)
             for aid, (prior, owners) in carried_answers.items():
-                original_url = '/?' + urlencode({'session_id': host['session_id'], 'reply_id': prior['reply_id']})
-                target.add('[查看已交付的结果与口径](' + original_url + ')。',
-                           part_id='prior_delivery:' + aid, kind='continuation', ref=aid,
-                           requirement_ids=list(dict.fromkeys(owners)))
-                target.trace[-1]['answer_ref'] = deepcopy(prior['answer_ref'])
+                target.add('查看已交付的结果与口径', part_id='prior_delivery:' + aid,
+                           kind='continuation', ref=aid, requirement_ids=list(dict.fromkeys(owners)))
+                target.trace[-1].update(answer_ref=deepcopy(prior['answer_ref']), reply_id=prior['reply_id'])
 
         def add_text(target, node, *, value, reason='', disposition='accepted', reviewed=False):
             origin = _assembly_origin(node)
@@ -270,7 +241,7 @@ class PublicationService:
             members=quantity_members(bindings)
             for cid in dict.fromkeys(row['claim_id'] for row in members):
                 if cid in claims and (('claim',cid) not in product_owners or any(
-                        claims[cid].get('target',{}).get(key) is not None for key in ('curve_point','transform_method','ranking_method','segmentation_method','time_series_method','attribution_method','funnel_method','ab_method'))):
+                        claims[cid].get('target',{}).get(key) is not None for key in ('curve_point','ranking_method','segmentation_method','time_series_method','attribution_method','funnel_method','ab_method'))):
                     target.add_reference_context(claims[cid],[row for row in members if row['claim_id']==cid],
                         source_part_id=node['part_id'],requirement_ids=node['requirement_ids'],
                         show_forecast_details=forecast_votes is None or cid in forecast_votes)
@@ -372,8 +343,6 @@ class PublicationService:
                 'purpose': 'source_scale_declaration', 'requirement_ids': sorted(group['owners']),
                 'claim_refs': group['claims'], 'source_scale_declaration': deepcopy(declaration),
                 'text': original[source['start']:source['end']]})
-        # Facts required by an active owner are always rendered below, even if
-        # the model omits their nodes. Context-only facts are not public support.
         carried_for_request = {}
         for part in request_parts + constraint_parts + style_parts + chart_parts + scale_parts:
             owners = set(part['requirement_ids'])
@@ -512,6 +481,158 @@ class PublicationService:
                     'text': '核对原问及候选中所引预测点的日期定位、训练数据与回测详情。允许披露这些详情时接受；只需预测值或要求隐藏详情时扣下。预测值、预测方法及未校准限制独立保留。'})
         for part in request_parts:
             part['support_refs'].extend(p['part_id'] for p in hypothesis_parts if set(p['requirement_ids']).intersection(part['requirement_ids']))
+        def add_inline_products(target, parent, bindings, eligible):
+            """Locate the same bound quantities in new or retained exact text."""
+            parent['host_bindings'] = deepcopy(bindings)
+            inline_refs = {}
+            for binding in bindings:
+                if parent['start'] is None:
+                    continue
+                span = binding['source']
+                for cid in selected_inline_claim_refs([binding]):
+                    owners = eligible.get(cid)
+                    if not owners:
+                        continue
+                    inline_refs[cid] = None
+                    target.trace.append({'part_id':parent['part_id']+':inline:'+str(span['start']),
+                        'kind':'claim','ref':cid,'requirement_ids':owners,'disposition':'accepted','reason':'',
+                        'start':parent['start']+span['start'],'end':parent['start']+span['end'],
+                        'rendered_text':binding['literal'],'inline':True,'host_binding':deepcopy(binding)})
+            parent['inline_claim_refs'] = list(inline_refs)
+
+
+        # The same ordered nodes, product positions and reference contexts
+        # drive the review preview and the saved body. Review can only change
+        # a decision, the accepted words, or a product's disclosed details.
+        def render_composition(target, *, approved=None, chart_votes=None, forecast_votes=None, accepted_scales=()):
+            official = approved is not None
+            verdicts = approved or {}
+            chart_votes = chart_votes or {}
+            entries = []
+            shown = set()
+            for original in nodes:
+                pid, kind = original['part_id'], original['kind']
+                ref = original.get('ref')
+                owners = selected_nodes.get(pid, original['requirement_ids'])
+                decision = {}
+                node = original
+                if 'error' in node:
+                    disposition, reason = 'rejected', node['error']
+                elif kind in available_products:
+                    if not owners:
+                        disposition, reason = 'not_selected', ''
+                    elif (kind, ref) in shown:
+                        disposition, reason = 'duplicate_reference', ''
+                    else:
+                        shown.add((kind, ref))
+                        decision = chart_votes.get(ref, {}) if kind == 'artifact' else {}
+                        vote = decision.get('disposition', 'accept')
+                        disposition = 'accepted' if vote == 'accept' else vote
+                        reason = decision.get('reason', '') if vote != 'accept' else ''
+                else:
+                    decision = verdicts.get(pid, {})
+                    vote = decision.get('disposition', 'accept')
+                    disposition = 'accepted' if vote == 'accept' else vote
+                    reason = decision.get('reason', '')
+                    if official and disposition == 'accepted' and 'correction' in decision:
+                        node = dict(original, text=decision['correction']['text'])
+                        node.pop('text_origin', None)
+                    if 'host_bindings' in decision:
+                        node = dict(node, host_bindings=decision['host_bindings'])
+                entries.append((node, owners, disposition, reason, decision))
+
+            # A heading describes the next retained section. A withheld body
+            # cannot leave a heading attached to the next unrelated section.
+            nonempty_headings = set()
+            content_below = False
+            next_heading = None
+            for node, _, disposition, _, _ in reversed(entries):
+                if node['kind'] == 'text' and (heading := _HEADING.fullmatch(node['text'])):
+                    depth = len(heading[1])
+                    has_section = content_below or (next_heading is not None and next_heading > depth)
+                    if disposition == 'accepted' and has_section:
+                        nonempty_headings.add(node['part_id'])
+                    next_heading = depth if disposition == 'accepted' and has_section else None
+                    content_below = False
+                elif disposition == 'accepted' and (node.get('text', '').strip() or node['kind'] in available_products):
+                    content_below = True
+
+            # Only visible selections take part in shared captions and notes.
+            # An operand from a withheld block cannot produce a separate footer.
+            displayed_claims = {node['ref'] for node, _, disposition, _, _ in entries
+                                if node['kind'] == 'claim' and disposition == 'accepted'}
+            displayed_claims.update(cid for node, _, disposition, _, _ in entries
+                                    if node['kind'] == 'text' and disposition == 'accepted'
+                                    and (not _HEADING.fullmatch(node['text']) or node['part_id'] in nonempty_headings)
+                                    for cid in selected_inline_claim_refs(node.get('host_bindings', ())))
+            displayed_claims.update(cid for part in self.retained_text
+                                    for cid in selected_inline_claim_refs(part.get('host_bindings', ())))
+            target.bind_products(claim for cid, claim in claims.items() if cid in displayed_claims)
+            target.bind_reviewed_source_scales(accepted_scales)
+
+            for node, owners, disposition, reason, decision in entries:
+                pid, kind, ref = node['part_id'], node['kind'], node.get('ref')
+                if kind in available_products and disposition == 'accepted':
+                    target.add_product(kind, available_products[kind][ref], context=render_context,
+                                       part_id=pid, requirement_ids=owners)
+                elif kind != 'text':
+                    target.add(None, part_id=pid, kind=kind, ref=ref, requirement_ids=owners,
+                               disposition=disposition, reason=reason)
+                else:
+                    if disposition == 'accepted' and _HEADING.fullmatch(node['text']) and pid not in nonempty_headings:
+                        disposition = 'not_retained'
+                    value = node['text'] if disposition == 'accepted' else None
+                    origin = add_text(target, node, value=value, reason=reason, disposition=disposition,
+                                      reviewed=official and disposition == 'accepted')
+                    trace = target.trace[-1]
+                    if 'prior_answer_id' in node:
+                        trace.update(prior_answer_id=node['prior_answer_id'], prior_part_id=node['prior_part_id'])
+                    bindings = node.get('host_bindings', [])
+                    add_inline_products(target, trace, bindings,
+                                        part_inline_owners.get(pid, {}) if value else {})
+                    if origin is not None:
+                        trace['text_origin'] = {key: value for key, value in origin.items() if key != 'text'}
+                    if value and 'correction' in decision:
+                        correction = decision['correction']
+                        trace['review_correction'] = {k: deepcopy(correction[k]) for k in ('source', 'original_sha256')}
+                    trace.update(professional_proofs=deepcopy(decision.get('professional_proofs', [])),
+                                 professional_status=decision.get('professional_status', 'unassessed'),
+                                 semantic_sources=deepcopy(decision.get('semantic_sources', [])),
+                                 mechanical_sources=deepcopy(decision.get('mechanical_sources', {})))
+                    if value and decision.get('segment_sources_only') is True:
+                        trace['segment_sources_only'] = True
+                    if value:
+                        add_reference_context(target, node, bindings, forecast_votes=forecast_votes)
+
+            for part in hypothesis_parts:
+                decision = verdicts.get(part['part_id'], {'disposition': 'accept', 'reason': ''})
+                accepted = decision['disposition'] == 'accept'
+                target.add_hypothesis(part, decision)
+                target.trace[-1].update(semantic_reviewed=official and accepted,
+                    relation=decision.get('relation', 'unassessed'),
+                    evidence_refs=list(decision.get('evidence_refs', [])),
+                    limitations=list(decision.get('limitations', [])),
+                    claim_refs=list(part['claim_refs']), purpose='interpretation')
+            for part in self.retained_text:
+                owners = part['requirement_ids']
+                target.add(part['text'], part_id=(part['part_id'] if part['kind']=='hypothesis' else 'retained:' + part['part_id']), kind=part['kind'], ref=part.get('ref'),
+                             requirement_ids=owners, purpose=part.get('purpose'), claim_refs=part.get('claim_refs', ()),
+                             semantic_reviewed=True, reason=part['reason'],
+                             source_turns=[active[rid]['source_turn'] for rid in owners])
+                target.trace[-1].update({key: deepcopy(part[key]) for key in
+                    ('host_bindings','semantic_sources','mechanical_sources','professional_proofs','professional_status',
+                     'segment_sources_only','relation','evidence_refs','limitations')
+                    if key in part})
+                if part['kind'] == 'text':
+                    parent_trace=target.trace[-1]
+                    eligible = {cid: [rid for rid in rids if rid in product_owners.get(('claim', cid), ())]
+                                for cid, rids in admit_inline(owners).items()}
+                    add_inline_products(target, parent_trace, part.get('host_bindings', []), eligible)
+                    if parent_trace['disposition']=='accepted' and parent_trace.get('rendered_text'):
+                        for context in part.get('method_contexts',()):
+                            target.add_saved_reference_context(context,source_part_id=parent_trace['part_id'],requirement_ids=owners)
+            add_prior_deliveries(target)
+
         review_requests = list(request_parts)
         audit_parts = open_parts + forecast_parts + hypothesis_parts + review_requests + constraint_parts + style_parts + [part for part in chart_parts if not part.get('_retained_chart_presentation')] + scale_parts + [
             part for part in presentation_parts if not part.get('_retained_execution_data')]
@@ -541,24 +662,9 @@ class PublicationService:
                     if row['kind'] in {'identifier','date','version'}}
                 candidate = deepcopy(renderer)
                 candidate.bind_presentation(presentation_rows)
-                candidate.bind_products(claim for cid,claim in claims.items() if ('claim',cid) in product_owners)
-                candidate_products = {kind: set() for kind in available_products}
-                candidate_inline = {}
-                selected = [node for node in nodes if 'error' not in node and selected_nodes.get(node['part_id'], True)]
-                for node in selected:
-                    kind, pid = node['kind'], node['part_id']
-                    if kind == 'text':
-                        add_text(candidate, node, value=node['text'])
-                        if candidate.trace[-1]['disposition']=='accepted' and candidate.trace[-1].get('rendered_text'):
-                            add_reference_context(candidate,node,node.get('host_bindings',[]))
-                            for ref in selected_inline_claim_refs(node.get('host_bindings', [])):
-                                candidate_inline.setdefault(ref, set()).update(part_inline_owners[pid].get(ref, ()))
-                                candidate_products['claim'].add(ref)
-                    elif node['ref'] not in candidate_products[kind]:
-                        add_product(candidate, kind, node['ref'], pid, selected_nodes[pid])
-                        candidate_products[kind].add(node['ref'])
-                add_remaining(candidate, candidate_products, candidate_inline)
-                add_prior_links(candidate)
+                render_composition(candidate)
+                selected = [node for node in nodes if 'error' not in node
+                            and selected_nodes.get(node['part_id'], True)]
                 request = {"schema":AUDIT_REQUEST_SCHEMA,"snapshot_digest":self.snapshot.digest,
                            "draft_digest":raw_digest,"requirements":list(active.values()),
                            "hypothesis_execution_contexts":{reference: deepcopy(host['hypothesis_execution_contexts'][reference])
@@ -618,16 +724,7 @@ class PublicationService:
             decision = decisions[pid]
             for issue in ([decision['issue']] if 'issue' in decision else []) + decision.get('issues', []):
                 issues.append({'part_id': pid, 'requirement_ids': part['requirement_ids'], **issue})
-            if part['kind'] != 'text':
-                continue
-            correction = decision.get('correction')
-            if correction and decision['disposition'] == 'accept':
-                part['text'] = correction['text']
-                part.pop('text_origin', None)
-            if 'host_bindings' in decision:
-                part['host_bindings'] = deepcopy(decision['host_bindings'])
 
-        published = {kind: set() for kind in available_products}
         coverage_gaps = {rid:[] for rid in active}
         for owners,code in default_presentation_issues:
             for rid in owners:coverage_gaps[rid].append('必要原因文字未核，保留实际数量与状态：'+code+'。')
@@ -658,7 +755,6 @@ class PublicationService:
                     coverage_gaps[rid].append('本次开放默认文字未核定，保留实际数量、状态与必要限制。' if row.get('open_default') else
                         '本次呈现文字未核定，保留宿主原文字及全部事实和限制。')
         renderer.bind_presentation(accepted_presentation)
-        renderer.bind_products(claim for cid,claim in claims.items() if ('claim',cid) in product_owners)
         for part in chart_parts:
             decision=decisions[part['part_id']]
             if decision['disposition']!='accept':
@@ -684,7 +780,6 @@ class PublicationService:
                 claim_refs=part['claim_refs'], disposition='accepted' if decision['disposition']=='accept' else decision['disposition'],
                 reason=decision['reason'], semantic_reviewed=not bool(decision.get('issue')))
             renderer.trace[-1]['source_scale_declaration'] = deepcopy(part['source_scale_declaration'])
-        renderer.bind_reviewed_source_scales(accepted_scales)
         semantic_coverage = {rid for part in request_parts if decisions[part['part_id']]['disposition'] == 'accept'
                              for rid in part['requirement_ids']}
         for part in request_parts:
@@ -700,106 +795,8 @@ class PublicationService:
                 disposition='accepted' if decision['disposition']=='accept' else decision['disposition'],
                 reason=decision['reason'],semantic_reviewed=bool(not decision.get('issue') and decision['disposition'] == 'accept'))
             renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
-        inline_delivered = {}
-
-        def add_inline_products(parent, bindings, eligible):
-            """Locate the same bound quantities in new or retained exact text."""
-            parent['host_bindings'] = deepcopy(bindings)
-            inline_refs = {}
-            for binding in bindings:
-                if parent['start'] is None:
-                    continue
-                span = binding['source']
-                for cid in selected_inline_claim_refs([binding]):
-                    owners = eligible.get(cid)
-                    if not owners:
-                        continue
-                    inline_refs[cid] = None
-                    inline_delivered.setdefault(cid, set()).update(owners)
-                    renderer.trace.append({'part_id':parent['part_id']+':inline:'+str(span['start']),
-                        'kind':'claim','ref':cid,'requirement_ids':owners,'disposition':'accepted','reason':'',
-                        'start':parent['start']+span['start'],'end':parent['start']+span['end'],
-                        'rendered_text':binding['literal'],'inline':True,'host_binding':deepcopy(binding)})
-            parent['inline_claim_refs'] = list(inline_refs)
-            published['claim'].update(inline_refs)
-
-        for node in nodes:
-            pid,kind,rids = node["part_id"],node["kind"],node["requirement_ids"]
-            rids = selected_nodes.get(pid, rids)
-            value, disposition, reason = None, "accepted", ""
-            if "error" in node:
-                disposition,reason = "rejected",node["error"]
-            elif kind in {'claim','artifact','effect'} and not rids:
-                disposition='not_selected'
-            elif kind in available_products:
-                ref = node['ref']
-                if kind == 'claim' or ref not in published[kind]:
-                    add_product(renderer, kind, ref, pid, rids)
-                    published[kind].add(ref)
-                    continue
-                disposition = "duplicate_reference"
-            else:
-                decision = decisions[pid]
-                if decision["disposition"] == "accept":
-                    value = node["text"]
-                    reason = decision['reason']
-                else:
-                    disposition,reason = decision["disposition"],decision["reason"]
-            if kind != 'text':
-                renderer.add(value, part_id=pid, kind=kind, ref=node.get('ref'), requirement_ids=rids,
-                             disposition=disposition, reason=reason)
-            if kind=='text':
-                reviewed = decisions.get(pid, {})
-                origin = add_text(renderer, node, value=value, reason=reason, disposition=disposition,
-                                  reviewed=disposition == 'accepted' and reviewed.get('disposition') == 'accept')
-                parent_trace=renderer.trace[-1]
-                if 'prior_answer_id' in node:
-                    parent_trace.update(prior_answer_id=node['prior_answer_id'], prior_part_id=node['prior_part_id'])
-                add_inline_products(parent_trace, node.get('host_bindings', []),
-                                    part_inline_owners[pid] if disposition=='accepted' else {})
-                if origin is not None:
-                    parent_trace['text_origin'] = {key: value for key, value in origin.items() if key != 'text'}
-                if disposition == 'accepted' and 'correction' in reviewed:
-                    correction = reviewed['correction']
-                    parent_trace['review_correction'] = {k: deepcopy(correction[k]) for k in ('source', 'original_sha256')}
-                parent_trace.update(professional_proofs=deepcopy(reviewed.get('professional_proofs',[])),
-                    professional_status=reviewed.get('professional_status','unassessed'),
-                    semantic_sources=deepcopy(reviewed.get('semantic_sources',[])),
-                    mechanical_sources=deepcopy(reviewed.get('mechanical_sources',{})))
-                if disposition == 'accepted' and reviewed.get('segment_sources_only') is True:
-                    parent_trace['segment_sources_only'] = True
-                if parent_trace['disposition']=='accepted' and parent_trace.get('rendered_text'):
-                    add_reference_context(renderer,node,node.get('host_bindings',[]),forecast_votes=forecast_votes)
-        for part in hypothesis_parts:
-            decision = decisions[part['part_id']]
-            accepted = decision['disposition'] == 'accept'
-            renderer.add_hypothesis(part,decision)
-            renderer.trace[-1].update(semantic_reviewed=accepted,
-                relation=decision.get('relation') if accepted else 'unassessed',
-                evidence_refs=list(decision.get('evidence_refs', [])),
-                limitations=list(decision.get('limitations', [])),
-                claim_refs=list(part['claim_refs']), purpose='interpretation')
-        for part in self.retained_text:
-            owners = part['requirement_ids']
-            renderer.add(part['text'], part_id=(part['part_id'] if part['kind']=='hypothesis' else 'retained:' + part['part_id']), kind=part['kind'], ref=part.get('ref'),
-                         requirement_ids=owners, purpose=part.get('purpose'), claim_refs=part.get('claim_refs', ()),
-                         semantic_reviewed=True, reason=part['reason'],
-                         source_turns=[active[rid]['source_turn'] for rid in owners])
-            renderer.trace[-1].update({key: deepcopy(part[key]) for key in
-                ('host_bindings','semantic_sources','mechanical_sources','professional_proofs','professional_status',
-                 'segment_sources_only','relation','evidence_refs','limitations')
-                if key in part})
-            if part['kind'] == 'text':
-                parent_trace=renderer.trace[-1]
-                eligible = {cid: [rid for rid in rids if rid in product_owners.get(('claim', cid), ())]
-                            for cid, rids in admit_inline(owners).items()}
-                add_inline_products(parent_trace, part.get('host_bindings', []), eligible)
-                if parent_trace['disposition']=='accepted' and parent_trace.get('rendered_text'):
-                    for context in part.get('method_contexts',()):
-                        renderer.add_saved_reference_context(context,source_part_id=parent_trace['part_id'],requirement_ids=owners)
-        # Explicitly selected or retained independent products stay deliverable.
-        add_remaining(renderer, published, inline_delivered)
-        add_prior_links(renderer)
+        render_composition(renderer, approved=decisions, chart_votes=chart_verdicts,
+                           forecast_votes=forecast_votes, accepted_scales=accepted_scales)
         # Grouped facts enter the trace when Renderer materializes the body.
         # Coverage must consume that retained trace before deciding completion.
         retained_body = renderer.body
@@ -808,6 +805,7 @@ class PublicationService:
         semantic_coverage.intersection_update(
             rid for row in renderer.trace
             if row['disposition'] == 'accepted' and (row.get('rendered_text') or '').strip()
+            and (row['kind'] != 'text' or not _HEADING.fullmatch(row['rendered_text']))
             for rid in row['requirement_ids']
             if row['kind'] in {'text', 'claim', 'artifact', 'effect', 'hypothesis'}
             or row['kind'] == 'continuation' and any(
@@ -859,6 +857,7 @@ class PublicationService:
                     and t.get('semantic_reviewed') is True and rid in t['requirement_ids']
                     for t in renderer.trace)
                 own_text = any(t['kind'] == 'text' and t['disposition'] == 'accepted'
+                    and t.get('rendered_text') and not _HEADING.fullmatch(t['rendered_text'])
                     and (t.get('semantic_reviewed') is True or t.get('purpose') is None)
                     and rid in t['requirement_ids'] for t in renderer.trace)
                 fulfilled = (any(claims[cid]["value"] is not None for cid in set(req["claim_ids"]) & own['claim'])
@@ -918,7 +917,7 @@ class PublicationService:
             renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
             if not accepted:
                 public_gaps.append((req,'failed',set(),[],reason))
-        renderer.add_requirement_gaps(public_gaps, audit_status=audit_status,
+        renderer.add_requirement_gaps(public_gaps, audit_status=audit_status, issues=issues,
                                      issue_code=(self.model_view_issue or {}).get('code'))
         final_body = renderer.body
         for trace in renderer.trace:

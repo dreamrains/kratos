@@ -404,7 +404,8 @@ def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_i
             for row in saved["messages"]:
                 if row.get("answer_ref") == ref:
                     row["answer_ref"] = old_ref
-            save_session(saved["messages"], sid, merge_protect=False)
+            save_session(saved["messages"], sid, expected_history_revision=saved['history_revision'],
+                         expected_history_sha256=saved['history_sha256'])
             assert json.loads(old_path.read_bytes())['body'] == original['body']
         original_loop=manager.get(sid)
         app.config['agent_manager']=AgentManager(client_factory=lambda **_:object(),auxiliary_client_factory=lambda:object())

@@ -202,5 +202,5 @@ def append_canonical_inputs(session_id, messages):
     from data_agent.session.history import load_canonical_history, save_session
 
     original = load_canonical_history(session_id)
-    save_session([*original.messages, *messages], session_id, merge_protect=False,
+    save_session([*original.messages, *messages], session_id,
                  expected_history_revision=original.revision, expected_history_sha256=original.sha256)

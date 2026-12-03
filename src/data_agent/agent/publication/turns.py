@@ -451,6 +451,9 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
                 on_input_preparation(input_retirement,sources)
             if tool.name in {'start_analysis','continue_analysis','withdraw_current_analysis','replace_current_analysis_source'}:
                 from data_agent.tools.analysis_flow import _business_owner
+                if tool.name == 'start_analysis':
+                    from data_agent.tools.analysis_flow import _start_source_identities
+                    _start_source_identities(loop.context.workspace, effective['datasets'])
                 with bind_turn_owner(loop,frame):
                     owner=root if tool.name=='start_analysis' else _business_owner(
                         data=arguments.get('data') if tool.name=='replace_current_analysis_source' else None,

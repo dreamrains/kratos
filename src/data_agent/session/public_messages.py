@@ -108,10 +108,18 @@ def _expanded_public_history(messages: list[dict], session_id: str, *, strict=Fa
     return expanded
 
 
-def _validate_reply_reference(message: dict) -> None:
+def reply_original(message: dict, session_id: str) -> tuple[str, dict]:
+    if reference := message.get('answer_ref'):
+        return session_id, reference
+    reference = dict(message['inherited_answer_ref'])
+    return reference.pop('session_id'), reference
+
+
+def _validate_reply_reference(message: dict, reference=None) -> None:
     """Match canonical prose to its saved AA identity without loading all AAs."""
     from data_agent.agent.publication.contracts import digest
-    reference = message.get('answer_ref')
+    if reference is None:
+        reference = message.get('answer_ref')
     body = message.get('content')
     if (not isinstance(reference, dict) or not isinstance(body, str)
             or not isinstance(reference.get('answer_id'), str) or not reference['answer_id']
@@ -125,9 +133,10 @@ def read_accepted_reply(message: dict, session_id: str, *, answer=None) -> dict:
     """Verify the canonical reply and its exact persisted accepted answer."""
     from data_agent.agent.publication.accepted_answers import read_answer
 
-    _validate_reply_reference(message)
+    owner, reference = reply_original(message, session_id)
+    _validate_reply_reference(message, reference)
     if answer is None:
-        answer = read_answer(session_id, message['answer_ref'])
+        answer = read_answer(owner, reference)
     if (answer["body"] != message.get("content")
             or message.get("answer_id", answer["answer_id"]) != answer["answer_id"]
             or message.get("answer_sha256", answer["content_sha256"]) != answer["content_sha256"]):
@@ -136,18 +145,23 @@ def read_accepted_reply(message: dict, session_id: str, *, answer=None) -> dict:
 
 
 
-def accepted_reply_evidence(messages: list[dict], session_id: str, reply_id: str) -> tuple[dict, str]:
-    """Read exact published membership as history, without granting current use."""
-    from data_agent.agent.publication.answer_source import build_view
+def accepted_reply_message(messages: list[dict], session_id: str, reply_id: str) -> dict:
     candidates=[message for message in _expanded_public_history(messages,session_id,strict=True)
-        if message.get('role')=='assistant' and message.get('reply_id')==reply_id and message.get('answer_ref')
+        if message.get('role')=='assistant' and message.get('reply_id')==reply_id
+        and (message.get('answer_ref') or message.get('inherited_answer_ref'))
         and message.get('publication_rejected') is not True and message.get('execution_internal') is not True]
     if not candidates:raise LookupError('No accepted reply has this identity')
     if len(candidates)!=1:raise ValueError('Accepted reply identity is ambiguous')
-    message=candidates[0]
+    return candidates[0]
+
+
+def accepted_reply_evidence(messages: list[dict], session_id: str, reply_id: str) -> tuple[dict, str]:
+    """Read exact published membership as history, without granting current use."""
+    from data_agent.agent.publication.accepted_answers import public_answer_access
+    message=accepted_reply_message(messages,session_id,reply_id)
     answer=read_accepted_reply(message,session_id)
-    view,_=build_view(answer,'turn')
-    return view,message['answer_ref']['sha256']
+    view=public_answer_access(answer, evidence=True)
+    return view,reply_original(message, session_id)[1]['sha256']
 
 
 def accepted_artifacts(message: dict, session_id: str, *, answer=None) -> list[dict]:
@@ -158,6 +172,7 @@ def accepted_artifacts(message: dict, session_id: str, *, answer=None) -> list[d
     from data_agent.session.history import list_artifacts
     from data_agent.config import get_config
     try:
+        session_id, _ = reply_original(message, session_id)
         cfg = get_config()
         sessions = cfg.sessions_resolved.resolve()
         own = (sessions / session_id).resolve()
@@ -165,11 +180,15 @@ def accepted_artifacts(message: dict, session_id: str, *, answer=None) -> list[d
         if own.parent != sessions or own.name != session_id or charts != own / "charts":
             return []
         accepted = read_accepted_reply(message, session_id) if answer is None else answer
+        from data_agent.agent.publication.accepted_answers import revoked_answer_products
+        from data_agent.session.source_revocation import revoked_versions
+        revoked = revoked_versions(session_id)
+        _, denied, _ = revoked_answer_products(accepted, revoked) if revoked else ({}, set(), False)
         from data_agent.agent.publication.renderer import accepted_render_rows
         visible={row['ref'] for row in accepted_render_rows(accepted,{'artifact'},visible=True, spans=_render_spans)}
         # Old originals can retain rejected selections. Their bytes remain
         # history; only actual accepted members authorize a public download.
-        selected = [row for row in accepted["artifact_refs"] if row.get('id') in visible]
+        selected = [row for row in accepted["artifact_refs"] if row.get('id') in visible - denied]
         manifest = list_artifacts(session_id)
         if not isinstance(selected, list) or not isinstance(manifest, list):
             return []
@@ -211,6 +230,38 @@ def accepted_chart_artifacts(message: dict, session_id: str, *, answer=None) -> 
     return [row for row in accepted_artifacts(message,session_id,answer=answer) if row['type']=='chart']
 
 
+def model_history_inputs(messages: list[dict], session_id: str) -> list[dict]:
+    """Remove withdrawn material before sending any model history or summary input."""
+    from data_agent.session.source_revocation import revoked_versions
+    from data_agent.agent.publication.accepted_answers import public_answer_access
+
+    revoked = {sid: revoked_versions(sid) for sid in {
+        session_id, *(m["inherited_from"] for m in messages if m.get("inherited_from")),
+        *(m["inherited_answer_ref"]["session_id"] for m in messages if m.get("inherited_answer_ref")),
+    }}
+    if not any(revoked.values()):
+        return messages
+    projected = []
+    for message in messages:
+        own = message.get("inherited_from", session_id)
+        if message.get("answer_ref") or message.get("inherited_answer_ref"):
+            own, _ = reply_original(message, session_id)
+            body, restricted = public_answer_access(read_accepted_reply(message, session_id))
+            # Keep the trusted link only when the entire saved disclosure is readable.
+            projected.append({"role": "assistant", "content": body} if restricted else message)
+        elif revoked.get(own) and message.get("role") != "user":
+            row = {"role": message["role"], "content": "原过程涉及已撤销访问的数据。"}
+            if "tool_call_id" in message:
+                row["tool_call_id"] = message["tool_call_id"]
+            if "tool_calls" in message:
+                row["tool_calls"] = [dict(call, function={"name": call["function"]["name"], "arguments": "{}"})
+                                     for call in message["tool_calls"]]
+            projected.append(row)
+        else:
+            projected.append(message)
+    return projected
+
+
 def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -> list[dict]:
     """Project chart, data-export and research files through their original owner.
 
@@ -243,12 +294,16 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
     from data_agent.agent.context import AgentContext,get_current_context,use_agent_context
     from data_agent.agent.publication.facts import receipt_artifact_path, read_receipt_payload, read_chart_metadata
     from data_agent.agent.publication.products import collect_products
+    from data_agent.session.source_revocation import identity_revoked, revoked_versions
+    revoked = revoked_versions(session_id)
     current=context if context is not None else get_current_context()
     def read_original_receipts(state):
         isolated=AgentContext(session_id=session_id,project_name=state.project_name,analysis_state=state)
         with use_agent_context(isolated):
             for receipt in state.tool_receipts:
                 if receipt.get('tool_name') not in {'create_chart','export_data'} | RECORD_OPERATIONS.keys():continue
+                if any(identity_revoked(identity, revoked) for identity in receipt.get('data_identities', {}).values()):
+                    continue
                 path=None
                 try:
                     if receipt['tool_name']=='create_chart':
@@ -300,10 +355,12 @@ def public_chart_artifacts(session_id: str, *, manifest=None, context=None) -> l
 
 def public_artifacts(session_id: str, *, context=None) -> list[dict]:
     """Project receipted chart/data files once for every existing public list."""
-    from data_agent.session.history import list_artifacts
+    from data_agent.session.history import list_artifacts, session_is_deleted
     from data_agent.session.artifact_paths import resolve_reference,is_private_session_original
     from data_agent.agent.publication.accepted_answers import is_answer_original
     from data_agent.config import get_config
+    if session_is_deleted(session_id):
+        return []
     records=list_artifacts(session_id)
     if not isinstance(records,list):return []
     visible={row['path'] for row in _public_receipt_artifacts(session_id,manifest=records,context=context)}
@@ -332,19 +389,35 @@ def tool_progress_label(name: str) -> str:
 
 
 def public_messages(messages: list[dict], session_id: str = "", *, include_accepted_artifacts: bool = False) -> list[dict]:
+    from data_agent.session.source_revocation import revoked_versions
+
     messages = _expanded_public_history(messages, session_id) if session_id else messages
     projected = []
     current_reply = None
     accepted_replies = set()
+    access = {}
+
+    def withdrawn(owner):
+        if owner not in access:
+            access[owner] = revoked_versions(owner)
+        return access[owner]
+
     for index, message in enumerate(messages):
         item = dict(message)
         item.pop("accepted_artifacts", None)
         if item.get("publication_rejected") is True or item.get("execution_internal") is True:
             continue
-        if item.get('role') == 'assistant' and item.get('answer_ref'):
-            _validate_reply_reference(item)
-            item['answer_id'] = item['answer_ref']['answer_id']
-            item['answer_sha256'] = item['answer_ref']['content_sha256']
+        formal = item.get('role') == 'assistant' and (item.get('answer_ref') or item.get('inherited_answer_ref'))
+        if formal:
+            owner, reference = reply_original(item, session_id)
+            _validate_reply_reference(item, reference)
+            item['answer_id'] = reference['answer_id']
+            item['answer_sha256'] = reference['content_sha256']
+            if owner and withdrawn(owner):
+                from data_agent.agent.publication.accepted_answers import public_answer_access
+                item['content'], restricted = public_answer_access(read_accepted_reply(item, session_id))
+                if restricted:
+                    item['source_access'] = 'restricted'
         item.pop("execution_error", None)
         if item.get('role') == 'tool':
             item['progress_label'] = tool_progress_label(item.get('name', ''))
@@ -366,6 +439,9 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
             item['content'] = item.get('public_summary') or '本次工具调用未完成；相关未完成项不代表有效结论。'
             item.pop('tool_issue', None)
             item.pop('resolves', None)
+        if item.get('role') == 'tool' and session_id and withdrawn(item.get('inherited_from') or session_id):
+            item['content'] = '部分数据已删除或撤权。保留的结果可在正式答复中查看。'
+            item.pop('public_summary', None)
         if _is_compaction_ack(messages, index):
             continue
         # Provider history retains actual calls for execution and reproduction.
@@ -382,7 +458,7 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
         elif item.get("role") == "assistant":
             # Read-only compatibility for old sessions; no migration writes.
             stored_reply = item.get("reply_id")
-            if item.get("answer_ref") and stored_reply:
+            if formal and stored_reply:
                 current_reply = stored_reply
             elif not current_reply:
                 current_reply = stored_reply if stored_reply not in accepted_replies else None
@@ -390,8 +466,15 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
                     anchor = json.dumps([session_id, index, messages[:index + 1]], sort_keys=True, ensure_ascii=False, default=str)
                     current_reply = "legacy_" + hashlib.sha256(anchor.encode()).hexdigest()
             item["reply_id"] = current_reply
-        if include_accepted_artifacts and item.get("role") == "assistant" and item.get("answer_ref"):
-            item["accepted_artifacts"] = accepted_chart_artifacts(item, session_id)
+        if include_accepted_artifacts and formal:
+            if item.get("inherited_answer_ref"):
+                from urllib.parse import urlencode
+                query = urlencode({"session_id": session_id, "reply_id": item["reply_id"]})
+                item["accepted_artifacts"] = [
+                    dict(artifact, reply_query=query) for artifact in accepted_artifacts(message, session_id)
+                ]
+            else:
+                item["accepted_artifacts"] = accepted_chart_artifacts(message, session_id)
         content = item.get("content")
         if item.get("role") == "user" and isinstance(content, str):
             value = content.strip()
@@ -405,7 +488,7 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
                         item["content"] = "\n".join(filter(None, [display.get("question"), display["answer"]]))
                     item["is_confirmation_response"] = True
         projected.append(item)
-        if item.get("role") == "assistant" and item.get("answer_ref"):
+        if formal:
             accepted_replies.add(item["reply_id"])
             current_reply = None
     return projected

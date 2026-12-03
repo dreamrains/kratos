@@ -552,10 +552,10 @@ class AgentLoop:
         Old metadata remains history. Without a version/SHA it cannot trigger
         parsing, cleaning, SQL, backup promotion or a new source identity.
         """
-        from data_agent.session.history import _session_dir
+        from data_agent.session.history import _session_location
         from data_agent.session.workspace import workspace
 
-        sdir = _session_dir(self.session_id)
+        sdir = _session_location(self.session_id)
         meta_path = sdir / "workspace_meta.json"
         if not meta_path.exists():
             workspace._restore_persisted_namespace_metadata()
@@ -907,11 +907,11 @@ class AgentLoop:
         except Exception:
             return persist_large_output(self.session_id, tc.id, summary)
 
-    def _repair_broken_tool_sequence(self) -> None:
-        """Scan messages for assistant tool_calls missing corresponding tool responses and fill them in."""
+    def _repair_broken_tool_sequence(self, messages: list[dict]) -> None:
+        """Pair missing results in the model projection after an interrupted turn."""
         i = 0
-        while i < len(self.messages):
-            msg = self.messages[i]
+        while i < len(messages):
+            msg = messages[i]
             if msg.get("role") != "assistant" or "tool_calls" not in msg:
                 i += 1
                 continue
@@ -919,8 +919,8 @@ class AgentLoop:
             expected_ids = {tc["id"] for tc in msg["tool_calls"]}
             # Scan subsequent messages for tool responses
             j = i + 1
-            while j < len(self.messages):
-                following = self.messages[j]
+            while j < len(messages):
+                following = messages[j]
                 if following.get('role') in {'user', 'assistant'}:
                     break
                 if following.get('role') == 'tool':
@@ -928,7 +928,7 @@ class AgentLoop:
                 j += 1
             # Fill in any missing responses
             for missing_id in expected_ids:
-                self.messages.insert(j, {
+                messages.insert(j, {
                     "role": "tool",
                     "tool_call_id": missing_id,
                     "content": json.dumps({"error": "Previous turn ended early", "error_type": "repaired"}, ensure_ascii=False),
@@ -993,10 +993,6 @@ class AgentLoop:
         return {name:sorted(value) if isinstance(value,set) else copy.deepcopy(value)
             for name in self._continuation_tracking_fields if (value:=getattr(self,name,None)) is not None}
 
-    def _has_substantive_turn_evidence(self) -> bool:
-        """Whether this turn has executed a computation suitable for synthesis."""
-        return bool(getattr(self, "_turn_successful_substantive_tools", set()))
-
     def _has_publishable_turn_evidence(self) -> bool:
         """Whether this turn produced a receipt suitable for factual publication."""
         return bool(getattr(self, "_turn_successful_publication_tools", set()))
@@ -1028,6 +1024,24 @@ class AgentLoop:
         client = (self.auxiliary_llm_client or self.client) if auxiliary else self.client
         with use_agent_context(self.context):
             return compact_history(self.session_id, client, messages, state, **kwargs)
+
+    def compact_model_context(self, original, *, focus=None, auxiliary=False, token_threshold=None):
+        from data_agent.agent.compact import model_context_messages
+        from data_agent.session.history import load_model_context, save_model_context
+        from data_agent.session.public_messages import model_history_inputs
+
+        prior = load_model_context(self.session_id)
+        model_inputs = model_history_inputs(original.messages, self.session_id)
+        active_view = model_context_messages(model_inputs, prior)
+        state = CompactState(covered_count=prior['stop'] if active_view is not model_inputs else 0)
+        candidate = self.compact_context(model_inputs, state, focus=focus, auxiliary=auxiliary,
+            token_threshold=self.token_threshold if token_threshold is None else token_threshold)
+        if candidate is model_inputs or state.covered_count <= 0 or self._interrupt_event.is_set():
+            return active_view, active_view
+        save_model_context(self.session_id, state, original)
+        self._compact_state = state
+        self.invalidate_prompt_cache()
+        return active_view, candidate
 
     def _tools_for_current_round(self):
         """The offered contract for the current round, fixed when the round began."""
@@ -1362,13 +1376,13 @@ class AgentLoop:
         if isinstance(result, _owned_models.SuspendedForConfirmation):
             # CLI mode: handle suspension inline by prompting user
             reply = self._handle_cli_suspension(result)
-            self._maybe_archive(user_input, reply)
-            self._auto_save()
+            if not self.messages[-1].get('answer_ref'):
+                self._auto_save()
             logger.info("Turn completed (with confirmation)", extra={"extra_data": {"session": self.session_id}})
             return reply
         reply = result.content
-        self._maybe_archive(user_input, reply)
-        self._auto_save()
+        if not self.messages[-1].get('answer_ref'):
+            self._auto_save()
         logger.info("Turn completed", extra={"extra_data": {"session": self.session_id}})
         return reply+("\n\n"+result.execution_notice if result.execution_notice else "")
 
@@ -1392,9 +1406,9 @@ class AgentLoop:
             self.messages.append({"role": "assistant", "content": fallback})
             self._auto_save()
             return FinalResponse(content=fallback)
-        if isinstance(result, FinalResponse):
-            self._maybe_archive(user_input, result.content)
+        if isinstance(result, _owned_models.SuspendedForConfirmation) or not self.messages[-1].get('answer_ref'):
             self._auto_save()
+        if isinstance(result, FinalResponse):
             logger.info("Turn completed (structured)", extra={"extra_data": {"session": self.session_id}})
         return result
 
@@ -1407,42 +1421,36 @@ class AgentLoop:
     def _auto_save(self) -> None:
         """保存会话消息和状态。数据内容与血缘由输入和派生事务保存。"""
         with self.__context_operation("use"):
-            from data_agent.session.history import _session_dir
+            from data_agent.session.history import _session_location, ensure_native_session_identity, save_session
             from data_agent.session.workspace import workspace
-            if self.context.analysis_state is not None:
-                self.context.analysis_state.save()
-            from data_agent.session.history import save_session, ensure_native_session_identity
+            from data_agent.utils.atomic_files import rollback_atomic_writes
+
             ensure_native_session_identity(self.session_id, project_name=self.context.project_name)
             meta = self._build_session_meta()
             scope = self.context.workspace_scope
-            if (scope is not None and scope.phase == "execution" and not meta["datasets"]
-                    and not (_session_dir(self.session_id) / "workspace_meta.json").exists()):
-                # An actually known empty catalogue must also survive restart.
-                # Never promote a missing or unreadable historical catalogue.
-                try:
-                    workspace.get_transform_log()
-                except ValueError:
-                    pass
-                else:
-                    workspace.save_meta(self.session_id)
-            save_session(
-                self.messages,
-                self.session_id,
-                data_file=self._last_data_file,
-                extra_meta=meta,
-            )
+            with rollback_atomic_writes():
+                if self.context.analysis_state is not None:
+                    self.context.analysis_state.save()
+                if (scope is not None and scope.phase == "execution" and not meta["datasets"]
+                        and not (_session_location(self.session_id) / "workspace_meta.json").exists()):
+                    # Persist a known-empty namespace once for restart.
+                    try:
+                        workspace.get_transform_log()
+                    except ValueError:
+                        pass
+                    else:
+                        workspace.save_meta(self.session_id)
+                save_session(self.messages, self.session_id, data_file=self._last_data_file, extra_meta=meta)
 
     def _build_session_meta(self) -> dict:
         """构建丰富的 session 元数据。"""
         from data_agent.agent.publication.contracts import SCHEMA
-        from data_agent.agent.publication.answer_source import source_delivery_checkpoint
         from data_agent.session.workspace import workspace
 
         datasets = workspace.list_datasets()
 
         return {
             "publication_schema":SCHEMA,
-            'source_delivery': source_delivery_checkpoint(self),
             "project_name": self.context.project_name,
             "datasets": {
                 name: {"rows": info["rows"], "columns": info["columns"]}
@@ -1501,11 +1509,8 @@ class AgentLoop:
         if replay is not None:
             return FinalResponse(content=replay["body"])
         result = self._loop(resumed_input)
-        if isinstance(result, FinalResponse):
-            if getattr(self,'_accepted_answer',None) is not None:
-                self._maybe_archive("", result.content)
-            # Sync/CLI continuation owns the same durable call/result closure
-            # as the streaming Web adapter, including a terminal tool failure.
+        if isinstance(result, _owned_models.SuspendedForConfirmation) or not self.messages[-1].get('answer_ref'):
+            # The formal commit writes successful results. This closes pending or failed continuations.
             self._auto_save()
         return result
 
@@ -1682,7 +1687,6 @@ class AgentLoop:
         from data_agent.llm.client import _tool_payload
 
         def assemble():
-            self._repair_broken_tool_sequence()
             messages = self._provider_messages()
             if messages is None:
                 return None
@@ -1711,21 +1715,12 @@ class AgentLoop:
                 or getattr(self, "_publication_model_view_issue", None)):
             # One existing compaction attempt, at a safe user-turn boundary.
             # No paid retry or alternate output policy is introduced here.
-            from data_agent.session.history import load_canonical_history, save_session
+            from data_agent.session.history import load_canonical_history
             original = load_canonical_history(self.session_id)
-            compact_state = copy.deepcopy(self._compact_state)
-            compacted = self.compact_context(original.messages, compact_state, auxiliary=True,
-                        token_threshold=min(self.token_threshold, policy.input_allowance),
-                        history_identity={'history_revision': original.revision, 'history_sha256': original.sha256})
-            if compacted is not original.messages:
-                if self._interrupt_event.is_set():
-                    return None
-                save_session(compacted, self.session_id, data_file=self._last_data_file,
-                             extra_meta=self._build_session_meta(), merge_protect=False,
-                             expected_history_revision=original.revision, expected_history_sha256=original.sha256)
-                self.messages[:] = compacted
-                self._compact_state = compact_state
-                self._prompt_cache_dirty = True
+            self.compact_model_context(original, auxiliary=True,
+                token_threshold=min(self.token_threshold, policy.input_allowance))
+            if self._interrupt_event.is_set():
+                return None
             assembled = assemble()
             if assembled is None:
                 return None
@@ -1866,8 +1861,8 @@ class AgentLoop:
         def retain(retirement, sources):
             if prepared:
                 raise ContractError('input_transaction_owner', 'One input call cannot prepare two scope transitions.')
-            from data_agent.session.history import _session_dir
-            metadata=_session_dir(self.session_id)/'workspace_meta.json'
+            from data_agent.session.history import _session_location
+            metadata=_session_location(self.session_id)/'workspace_meta.json'
             prepared.append((retirement, sources,
                 {r['id'] for r in self.context.analysis_state.tool_receipts}, copy.deepcopy(call.arguments),
                 (metadata,metadata.read_bytes() if metadata.exists() else None)))
@@ -2302,9 +2297,6 @@ class AgentLoop:
 
             # The former 300-round forced-summary reminder exited with the fixed-round protocol
             # (plan 7.2.2): only the existing budget hints and the generic 310-round stop remain.
-            from data_agent.agent.publication.answer_source import provided_outputs
-            _microcompact(self.session_id, self.messages, provided=provided_outputs(self))
-
             blocked_confirmation = confirmation_runtime.confirmation_checkpoint(self)
             if blocked_confirmation is not None:
                 yield self._suspended_event(blocked_confirmation)
@@ -2459,7 +2451,6 @@ class AgentLoop:
                     "session": self.session_id, "rounds": round_num,
                 }})
                 yield {"type": "error", "message": "分析未完成：已达到安全轮次上限。"}
-                self._auto_save()
                 return
 
 
@@ -2503,30 +2494,6 @@ class AgentLoop:
                     return FinalResponse(content=event["message"])
             return FinalResponse(content=text)
 
-    def _maybe_archive(self, user_input: str, reply: str) -> None:
-        """当有实质性分析结果时自动归档。"""
-        with self.__context_operation("use"):
-            return self._maybe_archive_impl(user_input, reply)
-
-    def _maybe_archive_impl(self, user_input: str, reply: str) -> None:
-        from data_agent.session.workspace import workspace
-        from data_agent.session.history import archive_analysis
-
-        datasets = workspace.list_datasets()
-        if not datasets or not reply or not self._has_substantive_turn_evidence():
-            return
-
-        data_file = self._last_data_file or list(datasets.keys())[0]
-        summary = reply[:500] if reply else ""
-
-        archive_analysis(
-            session_id=self.session_id,
-            data_file=data_file,
-            summary=summary,
-            insights=[],
-            tools_used=sorted(self._turn_successful_substantive_tools),
-        )
-
     def _serialize_messages(self) -> list:
         """Preserve canonical messages and transport fields during suspension."""
         return copy.deepcopy(self.messages)
@@ -2539,24 +2506,30 @@ class AgentLoop:
         """
         from data_agent.agent.compact import (
             drop_orphan_tool_messages,
+            model_context_messages,
             validate_tool_message_sequence,
         )
 
-        from data_agent.session.history import message_request_id, request_message_owners
-        from data_agent.session.public_messages import _expanded_public_history, drop_compaction_acks
+        from data_agent.agent.publication.answer_source import provided_outputs
+        from data_agent.session.history import load_model_context, message_request_id, request_message_owners
+        from data_agent.session.public_messages import _expanded_public_history, drop_compaction_acks, model_history_inputs
         from data_agent.llm.client import provider_history
 
-        messages = self.messages
-        current = next((m for m in reversed(messages) if message_request_id(m)), {})
+        inputs = model_history_inputs(self.messages, self.session_id)
+        messages = model_context_messages(inputs, load_model_context(self.session_id))
+        current = next((m for m in reversed(self.messages) if message_request_id(m)), {})
         if owner := current.get('confirmation_request_id'):
             if not any(m.get('request_id') == owner for m in messages):
-                markers = [m for m in messages if m.get('canonical_transcript')]
-                archived = _expanded_public_history(markers, self.session_id, strict=True)
+                archived = _expanded_public_history(inputs, self.session_id, strict=True)
                 restored = [m for identity, m in request_message_owners(archived) if identity == owner]
                 if restored:
-                    insert = max(i for i, m in enumerate(messages) if m.get('canonical_transcript')) + 1
+                    insert = next((i + 1 for i, m in enumerate(messages)
+                                   if m.get('context_kind') == 'compaction_summary' or m.get('canonical_transcript')), 0)
                     messages = [*messages[:insert], *restored, *messages[insert:]]
         provider_copy, dropped = drop_orphan_tool_messages(messages)
+        provider_copy = [dict(m) if m.get('role') == 'tool' else m for m in provider_copy]
+        self._repair_broken_tool_sequence(provider_copy)
+        _microcompact(self.session_id, provider_copy, provided=provided_outputs(self))
         if dropped:
             logger.warning(
                 "Dropped orphan tool messages from provider copy",

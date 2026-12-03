@@ -10,7 +10,6 @@ from tests.support.publication_runtime import _NativeProductModel
 def source_unit_disclosures(loop):
     """Observe native unit disclosures; callers explicitly choose the owners."""
     from data_agent.agent.publication.products import collect_products
-    loop._auto_save()
     return [gap['public_context'] for gap in collect_products(loop.context.analysis_state,loop.session_id)[2]
         if gap.get('public_context',{}).get('kind')=='source_unit']
 
@@ -47,15 +46,14 @@ from contextlib import contextmanager
 
 @contextmanager
 def changed_original_data(loop,name,frame):
-    """Persist the original prior state, write a real new version, and reopen.
+    """Write a real new version and reopen the saved history.
 
     This test-owned producer grants no model permission. The caller supplies
     an explicit new request after reopening; its ordinary current C14 is still needed.
     """
-    from copy import deepcopy
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
-    loop._auto_save()
+    from data_agent.session.history import load_canonical_history
     # End the prior component request before selecting a cold context. A live
     # execution context cannot be swapped, and its grant must not return when
     # this independent source-version context exits.
@@ -63,7 +61,7 @@ def changed_original_data(loop,name,frame):
     external_source_write(loop,name,frame)
     reopened=AgentLoop(client=loop.client,session_id=loop.session_id,
         auxiliary_llm_client=loop.auxiliary_llm_client)
-    reopened.messages=deepcopy(loop.messages)
+    reopened.messages=load_canonical_history(loop.session_id).messages
     reopened._restore_workspace()
     with use_agent_context(reopened.context):
         yield reopened

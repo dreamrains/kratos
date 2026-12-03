@@ -28,6 +28,7 @@ from data_agent.session.history import (
     list_analyses,
     branch_session,
     list_branches,
+    load_canonical_history,
 )
 from data_agent.tools.registry import ToolResult
 
@@ -252,18 +253,14 @@ def _print_history(session_id: str = "") -> None:
         console.print("[dim]没有历史分析记录[/dim]")
         return
     table = Table(title="Analysis History")
-    table.add_column("ID", style="cyan", width=25)
-    table.add_column("Time", width=20)
+    table.add_column("Reply", style="cyan", width=25)
     table.add_column("Session", width=14)
-    table.add_column("Data File", width=20)
     table.add_column("Summary", width=40)
     for a in analyses[:20]:
         table.add_row(
-            a["archive_id"],
-            a["timestamp"],
-            a.get("session_id", ""),
-            a.get("data_file", ""),
-            (a.get("summary") or "")[:60],
+            a["reply_id"],
+            a["session_id"],
+            a["body"][:100],
         )
     console.print(table)
 
@@ -466,9 +463,6 @@ def run_repl() -> None:
     MAX_CONCURRENT_SESSIONS = 5
 
     def cmd_exit(args: str):
-        if loop.messages:
-            save_session(loop.messages, loop.session_id, data_file=loop._last_data_file)
-            console.print(f"[dim]Session saved: {loop.session_id}[/dim]")
         console.print("[dim]Goodbye![/dim]")
         _ctx["running"] = False
         return None
@@ -481,13 +475,15 @@ def run_repl() -> None:
 
     def cmd_compact(args: str):
         if loop.messages:
+            from data_agent.session.history import CanonicalHistoryConflict, load_canonical_history
             focus = args.strip() if args else None
-            loop.messages[:] = loop.compact_context(
-                loop.messages,
-                loop._compact_state, focus=focus,
-                token_threshold=loop.token_threshold,
-            )
-            console.print("[green]上下文已压缩并保存 transcript[/green]")
+            try:
+                before, after = loop.compact_model_context(load_canonical_history(loop.session_id), focus=focus)
+            except CanonicalHistoryConflict:
+                console.print("[yellow]会话已有新消息，本次未更新上下文摘要。[/yellow]")
+                return None
+            console.print("[green]模型上下文已压缩[/green]" if after is not before
+                          else "[dim]当前没有可独立压缩的完整早期轮次[/dim]")
         else:
             console.print("[dim]当前没有对话内容可压缩[/dim]")
         return None
@@ -552,10 +548,12 @@ def run_repl() -> None:
 
     def cmd_save(args: str):
         tag = args.strip() if args else ""
-        if not loop.messages:
+        saved = load_canonical_history(loop.session_id)
+        if not saved.messages:
             console.print("[yellow]当前没有对话内容可保存[/yellow]")
             return None
-        save_session(loop.messages, loop.session_id, tag=tag, data_file=loop._last_data_file)
+        save_session(saved.messages, loop.session_id, tag=tag,
+                     expected_history_revision=saved.revision, expected_history_sha256=saved.sha256)
         console.print(f"[green]Session saved: {loop.session_id}" + (f" (tag: {tag})" if tag else "") + "[/green]")
         return None
 
@@ -600,9 +598,6 @@ def run_repl() -> None:
             new_loop.restore_project_context()
             new_loop._restore_workspace()
             loop = new_loop
-            # Ensure session directory exists
-            from data_agent.session.history import _session_dir
-            _session_dir(data["session_id"])
             obj_info = f" → 对象: {data.get('project_name')}" if data.get("project_name") else ""
             console.print(f"[green]已切换到会话: {data['session_id']} ({data.get('message_count', 0)} msgs){obj_info}[/green]")
         return None
@@ -735,7 +730,6 @@ def run_repl() -> None:
         elif action=='select':
             try:
                 if mgr.get(name) is None:raise ValueError("Project not found")
-                loop._auto_save()
                 _sessions_cache[loop.session_id]=loop
                 loop=AgentLoop(project_name=name)
                 loop._auto_save();mgr.register_session(name,loop.session_id)
@@ -831,7 +825,7 @@ def run_repl() -> None:
         return None
 
     # Register all commands
-    CMD.register("exit", cmd_exit, "退出并自动保存", aliases=["q"])
+    CMD.register("exit", cmd_exit, "退出", aliases=["q"])
     CMD.register("help", cmd_help, "显示帮助信息", aliases=["h", "?"])
     CMD.register("compact", cmd_compact, "手动压缩上下文")
     CMD.register("clear", cmd_clear, "清空对话历史")
@@ -963,9 +957,6 @@ def run_repl() -> None:
         try:
             user_input = _repl_input("data-agent >> ").strip()
         except (EOFError, KeyboardInterrupt):
-            if loop.messages:
-                save_session(loop.messages, loop.session_id, data_file=loop._last_data_file)
-                console.print(f"\n[dim]Session saved: {loop.session_id}[/dim]")
             console.print("[dim]Goodbye![/dim]")
             break
 

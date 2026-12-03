@@ -115,7 +115,7 @@ def test_identity_free_stop_cannot_interrupt_the_current_run(engine, target):
     sid = 'stop_requires_identity'
     loop = manager.get_or_create(session_id=sid)
     manager.runs.begin(sid, 'current')
-    path = cfg.sessions_resolved / sid / 'run_state.json'
+    path = cfg.sessions_resolved / 'session-history.sqlite3'
     before = path.read_bytes()
     payload = {'session_id':sid}
     if target is not None:

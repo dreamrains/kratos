@@ -276,10 +276,9 @@ class TestSessionSorting:
         assert resp.status_code == 200
         assert isinstance(resp.get_json(), list)
 
-    def test_sessions_sorted_by_saved_at_desc(self, client, sessions):
+    def test_sessions_sorted_by_saved_at_desc(self, client):
         """P7/R3：不再因隔离目录空而跳过；用两个合成会话验证排序。"""
-        if len(sessions) <= 1:
-            sessions = self._seed_two_sessions(client)
+        sessions = self._seed_two_sessions(client)
         dates = [s.get("saved_at", "") for s in sessions]
         for i in range(len(dates) - 1):
             if dates[i] and dates[i + 1]:
@@ -289,9 +288,6 @@ class TestSessionSorting:
 
     @staticmethod
     def _seed_two_sessions(client):
-        import json as _json
-
-        from data_agent.config import get_config
         from data_agent.session.history import save_session
 
         messages = [
@@ -302,12 +298,11 @@ class TestSessionSorting:
             ("web_overhaul_sort_newer", "2026-09-06 21:00:00"),
             ("web_overhaul_sort_older", "2026-09-06 20:00:00"),
         ):
-            save_session(messages, session_id)
-            meta_path = get_config().sessions_resolved / session_id / "meta.json"
-            meta = _json.loads(meta_path.read_text(encoding="utf-8"))
-            meta["saved_at"] = saved_at
-            meta_path.write_text(_json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-        return client.get("/api/sessions").get_json()
+            save_session(messages, session_id, extra_meta={"saved_at": saved_at})
+        sessions = client.get("/api/sessions").get_json()
+        seeded = [entry for entry in sessions if entry["session_id"].startswith("web_overhaul_sort_")]
+        assert [entry["session_id"] for entry in seeded] == ["web_overhaul_sort_newer", "web_overhaul_sort_older"]
+        return sessions
 
 
 class TestPopoverOverflow:
@@ -433,7 +428,6 @@ class TestRewindUI:
         save_session(
             [{"role": "user", "content": "round 1"}, {"role": "assistant", "content": "answer 1"}],
             session_id,
-            merge_protect=False,
         )
 
         persisted = load_session(session_id)

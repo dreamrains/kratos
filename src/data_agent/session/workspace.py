@@ -419,12 +419,12 @@ class Workspace:
 
     def restore_persisted_namespace_metadata(self, session_id: str) -> bool:
         """Restore same-owner graph/log only after actual original snapshots."""
-        from data_agent.session.history import _session_dir
+        from data_agent.session.history import _session_location
         from .workspace_metadata import decode_workspace_metadata
         self._lineage_known=False
         try:
             datasets,state=decode_workspace_metadata(json.loads(
-                (_session_dir(session_id)/'workspace_meta.json').read_text('utf8')))
+                (_session_location(session_id)/'workspace_meta.json').read_text('utf8')))
             if state is None or not state['lineage_known'] or set(datasets)!=set(self._datasets):return False
             for name,info in datasets.items():
                 identity=info.get('data_identity',{})
@@ -585,8 +585,8 @@ class Workspace:
         before_state={key:copy.deepcopy(getattr(state,key)) for key in trust_fields} if state is not None else None
         meta=None;before_meta=None
         if state is not None:
-            from data_agent.session.history import _session_dir
-            meta=_session_dir(state.session_id)/'workspace_meta.json'
+            from data_agent.session.history import _session_location
+            meta=_session_location(state.session_id)/'workspace_meta.json'
             before_meta=meta.read_bytes() if meta.exists() else None
         try:
             with self._namespace_transaction(), rollback_atomic_writes():
@@ -750,6 +750,10 @@ def _create_workspace_registry(
 
     def readable(scope,name,storage):
         if scope.phase != 'execution':return False
+        if scope.session_id:
+            from data_agent.session.source_revocation import identity_revoked, revoked_versions
+            if identity_revoked(storage.get_data_identity(name), revoked_versions(scope.session_id)):
+                return False
         if name in scope.allowed_datasets:return True
         current=input_transaction.get()
         return bool(current is not None and current['storage'] is storage
@@ -1590,6 +1594,9 @@ def _read_persisted_snapshot(session_id, name, *, sessions_root=None):
         meta = workspace_metadata_datasets(json.loads(meta_path.read_text(encoding="utf-8")))
         info = meta.get(name)
         if not isinstance(info, dict) or not isinstance(info.get("data_identity"), dict) or not info["data_identity"]:
+            return None
+        from data_agent.session.source_revocation import identity_revoked, revoked_versions
+        if identity_revoked(info["data_identity"], revoked_versions(session_id, sessions_root=sessions)):
             return None
         for suffix,read in (('.parquet',pd.read_parquet),('.pkl',pd.read_pickle)):
             path=(data/(name+suffix)).resolve()

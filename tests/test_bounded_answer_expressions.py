@@ -288,16 +288,15 @@ def test_new_professional_handles_cannot_render_as_numbers_and_remain_source_bou
                    'necessary_scope': {'results': [{'scope': {'parameters': {'minimum': 7, 'range': [2, 3]}}}]}}
     catalog = build_reference_catalog([claim], requirements=[requirement])
     window, = [key for key, row in catalog.items() if row['kind'] == 'window_record']
-    scope = next(key for key, row in catalog.items() if row['kind'] == 'confirmed_scope' and row['value'] == 7)
-    assert window.startswith('w_') and scope.startswith('k_')
-    assert resolve_reference(catalog, window, kind='window_record')['path'] == ['amount']
-    assert resolve_reference(catalog, scope, kind='confirmed_scope')['path'] == ['results', 0, 'scope', 'parameters', 'minimum']
-    assert public_reference_catalog(catalog)[scope]['value'] == 7
-    for handle in (scope, window):
-        with pytest.raises(ContractError):
-            compile_runs([{'ref': handle}], catalog)
-        with pytest.raises(ContractError):
-            verify_literal({'ref': handle}, catalog, '7')
+    assert window.startswith('w_')
+    block = resolve_reference(catalog, window, kind='window_record')
+    assert block['claim_id'] == 'window' and block['path'] == ['amount']
+    assert all(row['kind'] != 'confirmed_scope' and row.get('value') != 7
+               for row in public_reference_catalog(catalog).values())
+    with pytest.raises(ContractError):
+        compile_runs([{'ref': window}], catalog)
+    with pytest.raises(ContractError):
+        verify_literal({'ref': window}, catalog, '7')
     with pytest.raises(ContractError):
         resolve_reference(catalog, window, kind='quantity')
 

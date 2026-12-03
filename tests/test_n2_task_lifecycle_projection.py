@@ -17,6 +17,9 @@ def test_owned_run_termination_survives_cold_read_without_creating_an_answer(eng
     assert live.snapshot(sid)['status']=='running'
     if terminal=='unknown':
         cold=RunStates()
+        assert cold.snapshot(sid)['status']=='running'
+        # Model the loss of this process-owned lock while its running row remains.
+        live._attempt_locks.pop(sid).close()
         assert cold.snapshot(sid)['status']=='unknown'
         assert cold.snapshot(sid)['reason']=='runtime_restarted'
     else:
@@ -28,8 +31,8 @@ def test_owned_run_termination_survives_cold_read_without_creating_an_answer(eng
         assert RunStates().snapshot(sid)['status']==terminal
     assert live.snapshot('another_session')['status']=='running'
     assert not loop.context.analysis_state.accepted_answers
-    path=cfg.sessions_resolved/sid/'run_state.json'
-    assert json.loads(path.read_text('utf-8'))['status']==terminal
+    from data_agent.web.run_state import read_durable_run
+    assert read_durable_run(sid)['status'] == terminal
 
 
 def test_native_progress_uses_actual_definition_and_keeps_parameters_at_the_call_owner(engine):

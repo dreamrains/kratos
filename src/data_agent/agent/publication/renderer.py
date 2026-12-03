@@ -3,7 +3,6 @@ from decimal import Decimal
 from copy import deepcopy
 from html import escape
 import json
-from urllib.parse import quote
 from contextvars import ContextVar
 from contextlib import contextmanager
 
@@ -187,6 +186,8 @@ def product_label(claim, *, allowed_paths=None):
     curve=claim.get('target',{}).get('curve_observation')
     if curve is not None and curve['label_fields'] and allowed_paths is not None and ['label'] not in allowed_paths:
         return '观测值'
+    if claim.get('target', {}).get('tool') == 'transform_data' and claim['basis_refs'][0]['result_path'] == ['measurement_records']:
+        return '汇总结果'
     return claim['label']
 
 
@@ -232,10 +233,6 @@ def _unit_unknown():
 
 def verified_limit_text(item, *, path=('verified_limits',)):
     """One typed, host-verified limitation in products and final answers."""
-    if item['kind'] == 'dataset_absence':
-        return _cell(_present([*path,'dataset'], '所查询数据集 '))+_cell(item['dataset'])+_cell(_present([*path,'kind'], ' 当前不存在；未产生计算结果', 'limitation'))
-    if item['kind'] == 'dataset_presence':
-        return _cell(_present([*path,'dataset'], '所查询数据集 '))+_cell(item['dataset'])+_cell(_present([*path,'kind'], ' 当前存在；存在性不代表已取得本次分析结果', 'limitation'))
     if item["kind"] == "source_unit":
         label={"unit_mixed":"混合源单位，未执行换汇，金额不可相加比较","unit_missing":"有效度量观测存在缺失或非文本源单位","unit_unverified":"原源单位范围尚未核定"}[item["code"]]
         return _cell(item['dataset'])+' / '+_cell(item['metric'])+'：'+_cell(_present([*path,'code'], label, 'limitation'))+('（'+', '.join(_cell(u) for u in item['units'])+'）' if item['units'] else '')
@@ -243,7 +240,7 @@ def verified_limit_text(item, *, path=('verified_limits',)):
             +_cell(_present([*path,'kind'],'；未决；缺少可核当前原测量关系。','limitation')))
 
 
-def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
+def _public_gap_details(requirement, status, missing_purposes, coverage_gaps, *, has_specific_gap=False):
     """Project typed missing work, never turn a reject reason into public prose."""
     kinds={"measurement":"测量结果","comparison":"对照结果","table":"结果表","chart":"图表",
            "forecast":"实际预测序列","hypothesis":"假设检验","artifact":"产物","operation":"操作"}
@@ -258,7 +255,10 @@ def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
         details.append(_cell(_present(['gap_context','code'], labels[context['code']], 'limitation'))+', '.join(_cell(n) for n in context['datasets']))
         if context.get('next_step') == 'upload_dataset':
             details.append(_cell(_present(['gap_context','next_step'], '下一步：请上传 ')) + _cell(context['datasets'][0]))
-    details.extend(verified_limit_text(item,path=('verified_limits',index)) for index,item in enumerate(requirement.get('verified_limits',[])))
+    # A lookup proves what the proposed name returned. The author and review decide its relevance.
+    details.extend(verified_limit_text(item, path=('verified_limits', index))
+                   for index, item in enumerate(requirement.get('verified_limits', []))
+                   if item['kind'] not in {'dataset_absence', 'dataset_presence'})
     for claim in requirement.get('undelivered_claims', ()):
         target = claim.get('target', {})
         scope = target.get('business_product', {})
@@ -269,9 +269,9 @@ def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
     purposes={"knowledge":"知识说明未核","interpretation":"方法与结果解释未核",
               "limitation":"限制说明未核","conditional_action":"条件性建议未核"}
     details.extend(_cell(_present(['open_purposes',p], purposes[p], 'limitation')) for p in sorted(missing_purposes))
-    if coverage_gaps and not missing_purposes:details.append(_cell(_present(['coverage_gaps'], '原请求仍有未完成或未核的交付', 'limitation')))
+    if coverage_gaps and not missing_purposes and not has_specific_gap:details.append(_cell(_present(['coverage_gaps'], '原请求仍有未完成或未核的交付', 'limitation')))
     _present(['coverage_gaps'], '原请求仍有未完成或未核的交付', 'limitation')
-    if not details:details.append(_cell(_present(['gap'], '该需求仍有未完成或未核的交付', 'limitation')))
+    if not details and not has_specific_gap:details.append(_cell(_present(['gap'], '该需求仍有未完成或未核的交付', 'limitation')))
     return details
 
 
@@ -826,10 +826,6 @@ def reference_context_text(claim, members, *, portion):
             row['kind']=='quantity' and row['path']==[] for row in members):
         return _curve_point_context(claim,target['curve_point'],['target','curve_point'],'quantity',portion=portion)
     if portion=='specific' and target.get('tool') not in {'forecast','curve_fitting','synthesize_time_series'}:return ''
-    if target.get('tool')=='transform_data' and target.get('transform_method') is not None and any(
-            row['kind']=='quantity' and row['path']==[] for row in members):
-        return _transform_caption(target['transform_method'],['target','transform_method'],target['parameters']['name'],
-            observed=target.get('observed_date_columns'))
     if target.get('tool')=='top_n' and target.get('ranking_method') is not None and any(
             row['kind']=='quantity' and row['path']==[] for row in members):
         return _ranking_caption(target['ranking_method'])
@@ -1045,7 +1041,9 @@ def _scope_caption(claim, context, *, include_time=True):
         # constants. Exact requested text uses the existing execution_text ref.
         if claim['target']['parameters']['operation']=='filter':
             return (_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])+'；'+
-                _cell(_present(['target','parameters','operation'],'实际方法：filter；筛选表达式保留在原执行依据中，未在此公开。','limitation')))
+                _cell(_present(['target','parameters','operation'],'已按原条件筛选。','limitation')))
+        if claim['basis_refs'][0]['result_path'] == ['measurement_records']:
+            return _cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])
         return (_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])+'\n\n'+
             _transform_caption(claim['target'].get('transform_method'),['target','transform_method'],claim['target']['parameters']['name'],
                 observed=claim['target'].get('observed_date_columns')))
@@ -1211,11 +1209,7 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
 
 
 def artifact_text(artifact):
-    label = artifact["description"].replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
-    reference=artifact["path"].replace("\\", "/")
-    if not reference.startswith("sessions/"): reference="sessions/"+artifact["session_id"]+"/"+reference
-    path = "/api/files/" + quote(reference, safe="/")
-    link = "[" + label + "](" + path + ")"
+    label = _cell(artifact['description'])
     target = artifact.get("target", {})
     target = target if isinstance(target, dict) else {}
     dataset = target.get("dataset")
@@ -1225,8 +1219,8 @@ def artifact_text(artifact):
             and isinstance(dataset, str) and dataset and isinstance(identities, dict)
             and set(identities) == {dataset} and isinstance(identity, dict)
             and isinstance(identity.get("version_id"), str) and identity["version_id"].strip()):
-        return _cell(_present(['target','dataset'], '图表数据来源')) + '：' + _cell(dataset) + '；' + _cell(_present(['target','data_identities','version_id'], '数据版本')) + '：' + _cell(identity["version_id"]) + "。\n\n" + link
-    return link
+        return _cell(_present(['target','dataset'], '图表数据来源')) + '：' + _cell(dataset) + '；' + _cell(_present(['target','data_identities','version_id'], '数据版本')) + '：' + _cell(identity["version_id"]) + "。\n\n" + label
+    return label
 
 
 def hypothesis_text(part, decision):
@@ -1889,8 +1883,20 @@ class Renderer:
                 self.trace.append(previous)
             if location not in previous['owner_ranges']:previous['owner_ranges'].append(dict(location))
 
-    def add_requirement_gaps(self, gaps, *, audit_status=None, issue_code=None):
+    def add_requirement_gaps(self, gaps, *, audit_status=None, issue_code=None, issues=()):
         """One public block per canonical request; every child keeps its trace."""
+        issue_descriptions = {
+            'value_reference_unknown': '部分数值没有可核引用，相关结论未交付',
+            'product_reference_unknown': '部分表、图或文件没有可核引用，相关产物未交付',
+            'calculations_declaration': '部分推导的计算声明无效，相关结果未交付',
+            'audit_correction': '部分修正未能与原依据核对，相关说明未交付',
+        }
+        local_gaps = {}
+        for issue in issues:
+            explanation = issue_descriptions.get(issue['code'])
+            if explanation:
+                for rid in issue.get('requirement_ids', ()):
+                    local_gaps.setdefault(rid, []).append(explanation)
         groups={}
         for req,status,missing,coverage,reason in gaps:
             key=(req['source_turn'],req['source_request']) if req.get('source_request') else ('requirement',req['id'])
@@ -1904,7 +1910,9 @@ class Renderer:
             labels=[]
             for req,status,missing,coverage,_ in group:
                 with _presenting({'requirement_id':req['id']},labels=self._labels, method_members=self._method_members):
-                    details.extend(_public_gap_details(req,status,missing,coverage))
+                    specific = local_gaps.get(req['id'], ())
+                    details.extend(_cell(note) for note in specific)
+                    details.extend(_public_gap_details(req,status,missing,coverage, has_specific_gap=bool(specific)))
                     labels.append(_present(['status',status],STATUS_LABELS[status],'status_text'))
             details=list(dict.fromkeys(details))
             if audit_status == 'unavailable':

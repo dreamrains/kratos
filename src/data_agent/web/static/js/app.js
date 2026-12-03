@@ -689,9 +689,10 @@ function chatApp() {
         },
 
         renderInflightReply(turn) {
-            return this.renderMarkdown(this.inflightReply(turn), {
-                acceptedChartArtifacts: this.analysisState?.inflight_reply?.artifacts || [],
-            });
+            const text = this.inflightReply(turn);
+            if (!text) return '';
+            const artifacts = this.analysisState?.inflight_reply?.artifacts || [];
+            return this.renderMarkdown(text) + artifacts.map(artifact => this._chartArtifactHtml(artifact)).join('');
         },
 
         async _refreshCompletedSession(sessionId) {
@@ -1556,7 +1557,7 @@ function chatApp() {
         },
 
         _chartArtifactHtml(art) {
-            const src = this._escapeHtml(this.artifactUrl(art.path));
+            const src = this._escapeHtml(this.artifactUrl(art.path, art.reply_query));
             const title = this._escapeHtml(art.description || art.type || 'chart');
             return `
 <div class="inline-chart-artifact rounded-lg border border-stone-200 dark:border-stone-700 overflow-hidden bg-white dark:bg-stone-900 shadow-sm not-prose my-3" data-inline-chart="${title}">
@@ -1577,14 +1578,56 @@ function chatApp() {
                 const candidates = turn && Array.isArray(turn.acceptedChartArtifacts)
                     ? turn.acceptedChartArtifacts : ((turn && turn.artifacts) || []);
                 const matches = candidates.filter(art =>
-                    art && art.type === 'chart' && art.path === path &&
-                    this._artifactBelongsToSession(art, this.currentSessionId));
+                    art && art.path === path &&
+                    (art.reply_query || (art.type === 'chart' && this._artifactBelongsToSession(art, this.currentSessionId))));
                 if (matches.length !== 1) return link;
+                if (matches[0].type !== 'chart') {
+                    return `[${label}](${this.artifactUrl(path, matches[0].reply_query)})`;
+                }
                 if (paths.has(path)) return link;
                 paths.add(path);
                 return this._chartArtifactHtml(matches[0]);
             });
             return { html, paths };
+        },
+
+        _placeAcceptedReferences(text, turn) {
+            const placements = turn?.replyPlacements;
+            if (!Array.isArray(placements) || !placements.length) return text;
+            // Python offsets count Unicode code points. JS strings count code units.
+            const characters = Array.from(text);
+            const output = [];
+            let start = 0;
+            for (const placement of [...placements].sort((left, right) => left.start - right.start)) {
+                const {start: begin, end} = placement;
+                if (!Number.isInteger(begin) || !Number.isInteger(end) ||
+                    begin < start || end <= begin || end > characters.length) continue;
+                const label = characters.slice(begin, end).join('');
+                let component;
+                if (placement.artifact_id) {
+                    const artifact = turn.acceptedChartArtifacts?.find(item => item.id === placement.artifact_id);
+                    if (!artifact) continue;
+                    if (artifact.type === 'chart') {
+                        const captionEnd = label.lastIndexOf('\n\n');
+                        const caption = captionEnd < 0 ? '' : label.slice(0, captionEnd) + '\n\n';
+                        component = caption + this._chartArtifactHtml(artifact);
+                    } else {
+                        const url = this._escapeHtml(this.artifactUrl(artifact.path));
+                        component = label + '\n\n<a href="' + url + '" download>下载文件</a>';
+                    }
+                } else if (placement.reply_id && this.currentSessionId) {
+                    const query = new URLSearchParams({
+                        session_id: this.currentSessionId, reply_id: placement.reply_id,
+                    });
+                    component = '<a href="/?' + this._escapeHtml(query.toString()) + '">' +
+                        this._escapeHtml(label) + '</a>';
+                }
+                if (component === undefined) continue;
+                output.push(characters.slice(start, begin).join(''), component);
+                start = end;
+            }
+            output.push(characters.slice(start).join(''));
+            return output.join('');
         },
 
         _replaceChartReferences(text, turn) {
@@ -1613,16 +1656,22 @@ function chatApp() {
             if (!artifacts.length) return [];
             const refs = this._chartRefsFromContent(this._normalizeChartWrappers(turn.content || ''));
             const accepted = this._renderAcceptedChartLinks(turn.content || '', turn).paths;
-            return artifacts.filter(art => !accepted.has(art.path) && !refs.some(ref => this._artifactMatchesChartRef(art, ref)));
+            const placed = new Set((turn.replyPlacements || []).map(placement => placement.artifact_id));
+            return artifacts.filter(art => !placed.has(art.id) && !accepted.has(art.path) && !refs.some(ref => this._artifactMatchesChartRef(art, ref)));
         },
 
         renderMarkdown(text, turn = null, allowArtifacts = true) {
             if (!text) return '';
             // Pre-process: extract Plotly JSON outside code blocks
             if (allowArtifacts) {
-                text = this._normalizeChartWrappers(text);
-                text = this._replaceChartReferences(text, turn);
-                text = this._extractPlotlyJson(text);
+                if (turn?.answerId && Array.isArray(turn.replyPlacements)) {
+                    const placed = this._placeAcceptedReferences(text, turn);
+                    text = this._renderAcceptedChartLinks(placed, turn).html;
+                } else {
+                    text = this._normalizeChartWrappers(text);
+                    text = this._replaceChartReferences(text, turn);
+                    text = this._extractPlotlyJson(text);
+                }
             }
             // Extract math before markdown parsing
             const mathResult = this._extractMath(text);
@@ -1932,10 +1981,11 @@ function chatApp() {
             }
         },
 
-        artifactUrl(path) {
+        artifactUrl(path, replyQuery = '') {
             if (!path) return '';
             // Encode each segment but preserve slashes so Flask <path:> routes correctly
-            return '/api/files/' + path.split('/').map(encodeURIComponent).join('/');
+            const url = '/api/files/' + path.split('/').map(encodeURIComponent).join('/');
+            return replyQuery ? url + '?' + replyQuery : url;
         },
 
         injectChartPlotly(event) {
@@ -2207,6 +2257,7 @@ function chatApp() {
                         turn.replyId = data.reply_id;
                         turn.content = data.reply_content;
                         turn.answerId = data.answer_id || null;
+                        turn.replyPlacements = data.reply_placements;
                         if (Array.isArray(data.reply_artifacts)) {
                             turn.acceptedChartArtifacts = data.reply_artifacts;
                             for (const art of data.reply_artifacts) this._addTurnArtifact(turn, art, sessionId);
@@ -2316,6 +2367,7 @@ function chatApp() {
                     if (msg.answer_id) {
                         currentAssistant.replyId = msg.reply_id;
                         currentAssistant.answerId = msg.answer_id;
+                        currentAssistant.replyPlacements = msg.reply_placements;
                         currentAssistant.content = newContent;
                     }
                     if (Array.isArray(msg.accepted_artifacts)) {

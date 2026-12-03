@@ -5,7 +5,9 @@ These tests replay the R4 M03 failure shape without contacting a Provider.
 
 from __future__ import annotations
 
+import hashlib
 import json
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -13,10 +15,12 @@ import pytest
 from flask import Flask
 
 from data_agent.agent import compact as compact_module
-from data_agent.agent.compact import CompactState, _find_safe_boundary, compact_history
+from data_agent.agent.compact import CompactState, _find_safe_boundary, compact_history, model_context_messages
+from data_agent.agent.publication.contracts import SCHEMA
 from data_agent.session import history
 from data_agent.web.blueprints.commands import commands_bp
 from data_agent.web.blueprints.sessions import sessions_bp
+from tests.support.fixed_compaction import archived_transcript
 
 
 def _use_session_root(monkeypatch, tmp_path):
@@ -27,11 +31,6 @@ def _use_session_root(monkeypatch, tmp_path):
         path = sessions / session_id / child
         path.mkdir(parents=True, exist_ok=True)
         return path
-    monkeypatch.setattr(
-        compact_module,
-        "_session_transcripts_dir",
-        lambda session_id: scoped_dir(session_id, "transcripts"),
-    )
     monkeypatch.setattr(
         compact_module,
         "_session_tool_outputs_dir",
@@ -163,13 +162,17 @@ def test_compaction_write_uses_revision_and_hash_cas(tmp_path, monkeypatch):
     history.save_session([{"role": "user", "content": "original"}], "s3")
     snapshot = history.load_canonical_history("s3")
 
-    history.save_session([{"role": "user", "content": "concurrent"}], "s3", merge_protect=False)
+    history.save_session([{"role": "user", "content": "concurrent"}], "s3",
+                         expected_history_revision=snapshot.revision, expected_history_sha256=snapshot.sha256)
+
+    with pytest.raises(history.CanonicalHistoryConflict):
+        history.save_session([{"role": "user", "content": "original"},
+                              {"role": "user", "content": "late append"}], "s3")
 
     with pytest.raises(history.CanonicalHistoryConflict):
         history.save_session(
             [{"role": "user", "content": "stale compacted"}],
             "s3",
-            merge_protect=False,
             expected_history_revision=snapshot.revision,
             expected_history_sha256=snapshot.sha256,
         )
@@ -186,16 +189,19 @@ def test_legacy_session_gets_identity_on_first_safe_write(tmp_path, monkeypatch)
     messages = [{"role": "user", "content": "legacy"}]
     (sdir / "conversation.json").write_text(json.dumps(messages), encoding="utf-8")
     (sdir / "meta.json").write_text(json.dumps({"session_id": "legacy"}), encoding="utf-8")
+    originals = {path.name: path.read_bytes() for path in sdir.iterdir()}
 
     before = history.load_canonical_history("legacy")
     assert before.revision == 0
-    history.save_session(messages, "legacy", merge_protect=False)
+    history.save_session(messages, "legacy")
     after = history.load_canonical_history("legacy")
 
     assert after.revision == 1
-    meta = json.loads((sdir / "meta.json").read_text(encoding="utf-8"))
+    meta = history.read_session_metadata("legacy")
     assert meta["history_revision"] == after.revision
     assert meta["history_sha256"] == after.sha256
+    assert after.messages == before.messages
+    assert {name: (sdir / name).read_bytes() for name in originals} == originals
 
 
 def _multi_turn_messages() -> list[dict]:
@@ -231,19 +237,21 @@ def _loop(messages, client, *, session_id='unbound_compact_fixture'):
         client=client,
         _compact_state=CompactState(),
         _last_data_file="",
+        _interrupt_event=Event(),
         _build_session_meta=lambda: {},
         invalidate_prompt_cache=MagicMock(),
     )
     loop.context = AgentContext(session_id)
     loop.session_id = session_id
     loop.compact_context = MethodType(AgentLoop.compact_context, loop)
+    loop.compact_model_context = MethodType(AgentLoop.compact_model_context, loop)
     return loop
 
 
 def test_web_compact_reads_canonical_snapshot_not_stale_cache(tmp_path, monkeypatch):
     _use_session_root(monkeypatch, tmp_path)
     messages = _multi_turn_messages()
-    history.save_session(messages, "web")
+    history.save_session(messages, "web", extra_meta={"publication_schema": SCHEMA})
     client = MagicMock()
     client.chat.return_value = SimpleNamespace(text="earlier answers are complete")
     loop = _loop([{"role": "user", "content": "stale cache"}], client, session_id='web')
@@ -252,10 +260,16 @@ def test_web_compact_reads_canonical_snapshot_not_stale_cache(tmp_path, monkeypa
 
     assert response.status_code == 200
     written = history.load_canonical_history("web")
-    assert loop.messages == written.messages
+    assert written.messages == messages
+    assert loop.messages == [{"role": "user", "content": "stale cache"}]
     assert loop._compact_state.has_compacted is True
     assert "question 0" in client.chat.call_args.kwargs["messages"][0]["content"]
     assert response.get_json()["history_revision"] == written.revision
+    projection = model_context_messages(written.messages, history.load_model_context("web"))
+    with pytest.raises(ValueError, match="model summary cannot replace"):
+        history.save_session(projection, "web", expected_history_revision=written.revision,
+                             expected_history_sha256=written.sha256)
+    assert history.load_canonical_history("web") == written
 
 
 @pytest.mark.parametrize('message_count', [2, 16])
@@ -282,7 +296,7 @@ def test_cold_web_compact_restores_saved_session_and_preserves_sources(tmp_path,
         original._auto_save()
     directory = sessions / original.session_id
     source_bytes = {p.relative_to(directory): p.read_bytes() for p in (directory / 'data').rglob('*') if p.is_file()}
-    metadata = json.loads((directory / 'meta.json').read_bytes())
+    metadata = history.read_session_metadata(original.session_id)
     workspace_meta = (directory / 'workspace_meta.json').read_bytes()
     with use_agent_context(original.context):
         identity = original.context.workspace._publication_data_identity('orders')
@@ -305,12 +319,19 @@ def test_cold_web_compact_restores_saved_session_and_preserves_sources(tmp_path,
         assert written.messages == original.messages
         client.chat.assert_not_called()
     else:
-        assert len(written.messages) < message_count
+        assert written.messages == original.messages
+        summary = history.load_model_context(original.session_id)
+        projected = model_context_messages(written.messages, summary)
+        assert len(projected) < message_count
+        second_manager = AgentManager(client_factory=lambda **_: client)
+        cold_loop = second_manager.get_or_create(session_id=original.session_id)
+        assert cold_loop.messages == written.messages
+        assert cold_loop._provider_messages()[0]["content"] == projected[0]["content"]
         assert restored._compact_state.has_compacted
         assert client.chat.call_count == 1
     after = browser.get('/api/sessions/' + original.session_id)
     assert after.get_json()['messages'] == before.get_json()['messages']
-    saved_meta = json.loads((directory / 'meta.json').read_bytes())
+    saved_meta = history.read_session_metadata(original.session_id)
     assert saved_meta['data_file'] == metadata['data_file']
     assert saved_meta['datasets'] == metadata['datasets']
     assert (directory / 'workspace_meta.json').read_bytes() == workspace_meta
@@ -336,6 +357,9 @@ def test_cold_web_compact_does_not_create_an_unknown_session(tmp_path, monkeypat
 
     assert response.status_code == 404 and manager.get('missing') is None
     assert history.load_session('missing') is None
+    assert history.list_artifacts('missing') == []
+    assert history.session_charts_dir('missing') == sessions / 'missing' / 'charts'
+    assert not (sessions / 'missing').exists()
     client.chat.assert_not_called()
 
 
@@ -346,8 +370,9 @@ def test_cold_web_compact_preserves_read_only_history(tmp_path, monkeypatch):
 
     sessions = _use_session_root(monkeypatch, tmp_path)
     monkeypatch.setattr(get_config(), 'sessions_dir', sessions)
-    history.save_session(_multi_turn_messages(), 'read_only')
-    original = (sessions / 'read_only' / 'conversation.json').read_bytes()
+    original_path = history._session_dir('read_only') / 'conversation.json'
+    original = json.dumps(_multi_turn_messages(), ensure_ascii=False).encode('utf-8')
+    original_path.write_bytes(original)
     manager = AgentManager(client_factory=lambda **_: pytest.fail('Read-only history must not create an execution client'))
     app = create_app()
     app.config['agent_manager'] = manager
@@ -357,13 +382,13 @@ def test_cold_web_compact_preserves_read_only_history(tmp_path, monkeypatch):
     assert response.status_code == 409
     assert response.get_json()['error_type'] == 'legacy_session_readonly'
     assert manager.get('read_only') is None
-    assert (sessions / 'read_only' / 'conversation.json').read_bytes() == original
+    assert original_path.read_bytes() == original
 
 
 def test_web_compact_cas_conflict_preserves_new_message_and_cache_state(tmp_path, monkeypatch):
     _use_session_root(monkeypatch, tmp_path)
     messages = _multi_turn_messages()
-    history.save_session(messages, "conflict")
+    history.save_session(messages, "conflict", extra_meta={"publication_schema": SCHEMA})
     snapshot = history.load_canonical_history("conflict")
 
     client = MagicMock()
@@ -371,7 +396,6 @@ def test_web_compact_cas_conflict_preserves_new_message_and_cache_state(tmp_path
         history.save_session(
             snapshot.messages + [{"role": "user", "content": "arrived during summary"}],
             "conflict",
-            merge_protect=False,
         )
         return SimpleNamespace(text="summary")
     client.chat.side_effect = concurrent_append
@@ -383,6 +407,7 @@ def test_web_compact_cas_conflict_preserves_new_message_and_cache_state(tmp_path
     assert response.get_json()["error"] == "canonical_history_conflict"
     assert loop._compact_state.has_compacted is False
     assert loop.messages == snapshot.messages
+    assert not history.load_model_context("conflict")
     assert history.load_canonical_history("conflict").messages[-1]["content"] == "arrived during summary"
     loop.invalidate_prompt_cache.assert_not_called()
 
@@ -393,7 +418,7 @@ def test_all_compaction_entrypoints_keep_real_session_physical_owner(tmp_path, m
     from scripts.testing.run_p08_real_matrix import ProviderLedger
     _use_session_root(monkeypatch, tmp_path)
     messages = _multi_turn_messages()
-    history.save_session(messages, 'physical-owner')
+    history.save_session(messages, 'physical-owner', extra_meta={"publication_schema": SCHEMA})
     ledger = ProviderLedger(tmp_path / 'physical.jsonl', 20, scenario_caps={'M03': 20})
     ledger.begin_scenario('M03')
     seen = []
@@ -411,9 +436,10 @@ def test_all_compaction_entrypoints_keep_real_session_physical_owner(tmp_path, m
         response = _compact_app(loop).test_client().post('/api/compact', json={'session_id': loop.session_id})
         assert response.status_code == 200
     else:
-        compacted = loop.compact_context(messages, loop._compact_state,
+        _, compacted = loop.compact_model_context(history.load_canonical_history(loop.session_id),
             auxiliary=route == 'automatic', token_threshold=0)
         assert len(compacted) < len(messages)
+    assert history.load_canonical_history(loop.session_id).messages == messages
     assert seen == [loop.context] and ledger.count == 1 and not ledger._provider_fault
     assert get_current_context() is None
 
@@ -433,16 +459,12 @@ def test_long_complete_analysis_then_short_followup_is_actually_compacted(tmp_pa
     assert state.has_compacted and len(compacted) == 3
     assert compacted[1:] == messages[-2:]
     assert "read_data" in compacted[0]["content"]
-    archive = next((sessions / "two-turns" / "transcripts").glob("*.jsonl"))
-    assert [json.loads(line) for line in archive.read_text("utf-8").splitlines()] == messages
-    meta = json.loads(archive.with_suffix(".meta.json").read_text("utf-8"))
-    assert meta["split_index"] == 27 and meta["recent_message_count"] == 2
+    assert state.covered_count == 27 and state.covered_sha256 == history._history_sha256(messages[:27])
+    assert not (sessions / "two-turns").exists()
 
 
 @pytest.mark.parametrize('followup', ['好的，继续。', '请接着处理。'])
-def test_unanswered_followup_after_a_summary_still_enters_the_canonical_archive(tmp_path, monkeypatch, followup):
-    from data_agent.session.public_messages import _expanded_public_history
-
+def test_unanswered_followup_after_a_summary_remains_canonical(tmp_path, monkeypatch, followup):
     _use_session_root(monkeypatch, tmp_path)
     client = MagicMock()
     client.chat.return_value = SimpleNamespace(text='read_data 已执行，六个来源仍分别保留。' + ' 原范围仍有效。' * 12)
@@ -451,12 +473,14 @@ def test_unanswered_followup_after_a_summary_still_enters_the_canonical_archive(
     unanswered = {'role': 'user', 'content': followup, 'request_id': 'request_followup'}
     current = {'role': 'user', 'content': '将窗口改为四月。', 'request_id': 'request_current'}
     first = compact_history('followup', client, [*prior, unanswered], state)
-    assert first[0]['canonical_transcript'] and first[1:] == [unanswered]
+    assert first[1:] == [unanswered] and state.covered_count == len(prior)
     client.chat.return_value = SimpleNamespace(text='保留原分析，继续要求尚未回答。')
 
-    second = compact_history('followup', client, [*first, current], state)
-    assert second[1:] == [current]
-    assert _expanded_public_history(second, 'followup', strict=True) == [*prior, unanswered, current]
+    original = [*prior, unanswered, current]
+    second = compact_history('followup', client, original, state, focus=current["content"])
+    assert second[1:] == [unanswered, current]
+    assert json.loads(client.chat.call_args.kwargs["messages"][0]["content"])["messages"][0] == prior[0]
+    assert original == [*prior, unanswered, current]
 
 
 @pytest.mark.parametrize("changed_field", ["reply_id", "tool_preview"])
@@ -487,8 +511,8 @@ def test_repeated_compaction_preserves_each_original_turn_once(tmp_path, monkeyp
     for i in range(5):
         messages.extend(pair(f"second result {i}"))
     for generation in range(3):
-        messages = compact_history("repeated", client, messages, state, token_threshold=0)
-        for message in messages[2:]:
+        compact_history("repeated", client, messages, state, token_threshold=0)
+        for message in messages[state.covered_count + 1:]:
             if changed_field == "reply_id" and message.get("role") == "assistant":
                 message["reply_id"] = f"after_{generation}"
             elif changed_field == "tool_preview" and message.get("role") == "tool":
@@ -506,6 +530,17 @@ def test_repeated_compaction_preserves_each_original_turn_once(tmp_path, monkeyp
     assert len([m for m in public if m.get("role") == "tool"]) == 13
 
 
+def _historical_prefix(session_id, original, stop):
+    archive = archived_transcript(session_id, original)
+    raw = archive.read_bytes()
+    sha = lambda block: "sha256:" + hashlib.sha256(block).hexdigest()
+    reference = {"filename": archive.name, "sha256": sha(raw), "early_range": {
+        "schema": "canonical_prefix.v2", "stop": stop, "sha256": sha(b"".join(raw.splitlines(keepends=True)[:stop])),
+    }}
+    return [{"role": "assistant", "canonical_transcript": reference,
+             "content": "[Context compressed at turn boundary]\nsummary"}, *original[stop:]]
+
+
 @pytest.mark.parametrize("fault", [None, "legacy", "range", "prefix_sha", "unknown", "legacy_unknown", "cycle"])
 def test_archive_prefix_requires_verified_codec_and_complete_range(tmp_path, monkeypatch, fault):
     from copy import deepcopy
@@ -518,7 +553,7 @@ def test_archive_prefix_requires_verified_codec_and_complete_range(tmp_path, mon
     ]
     client = MagicMock()
     client.chat.return_value = SimpleNamespace(text="read_data executed")
-    compacted = compact_history("prefix", client, original, CompactState())
+    compacted = _historical_prefix("prefix", original, len(original) - 2)
     ref = compacted[0]["canonical_transcript"]
     archive = sessions / "prefix" / "transcripts" / ref["filename"]
     before = archive.read_bytes()
@@ -623,9 +658,10 @@ def test_web_branch_at_original_round_after_real_compaction(tmp_path, monkeypatc
     original = _multi_turn_messages()
     client = MagicMock()
     client.chat.return_value = SimpleNamespace(text="earlier answers are complete")
-    compressed = compact_history("parent", client, original, CompactState(), token_threshold=0)
-    assert compressed[0]["canonical_transcript"]
-    history.save_session(compressed, "parent", merge_protect=False)
+    history.save_session(original, "parent", extra_meta={"publication_schema": SCHEMA})
+    base = history.load_canonical_history("parent")
+    _, compressed = _loop(base.messages, client, session_id="parent").compact_model_context(base, token_threshold=0)
+    assert len(compressed) < len(original)
     folder = sessions / "parent"
     before = {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
     http = _sessions_app(None).test_client()
@@ -644,8 +680,8 @@ def test_damaged_compacted_history_cannot_offer_or_create_a_partial_branch(tmp_p
     sessions = _use_session_root(monkeypatch, tmp_path)
     client = MagicMock()
     client.chat.return_value = SimpleNamespace(text="summary")
-    compressed = compact_history("parent", client, _multi_turn_messages(), CompactState(), token_threshold=0)
-    history.save_session(compressed, "parent", merge_protect=False)
+    compressed = _historical_prefix("parent", _multi_turn_messages(), 12)
+    history.save_session(compressed, "parent")
     archive = sessions / "parent" / "transcripts" / compressed[0]["canonical_transcript"]["filename"]
     with archive.open("ab") as stream:
         stream.write(b"changed")

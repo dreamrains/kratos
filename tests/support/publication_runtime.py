@@ -67,7 +67,7 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     meta={"publication_schema":CURRENT_ANSWER_SCHEMA}
     if loop.context.project_name:
         meta["project_name"]=loop.context.project_name
-    save_session(loop.messages,loop.session_id,extra_meta=meta,merge_protect=False)
+    save_session(loop.messages,loop.session_id,extra_meta=meta)
     ensure_request_root(loop)
     loop._grant_session_sources()
     offered={t['name'] for t in loop._tools_for_current_round()}
@@ -981,7 +981,7 @@ def native_http_turn(model, session_id, content):
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.config import get_config
+    from data_agent.web.run_state import read_durable_run
     import json
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config['agent_manager']=manager
@@ -990,7 +990,7 @@ def native_http_turn(model, session_id, content):
         events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in raw.split('\n\n') if b.startswith('event:')]
         refreshed=http.get('/api/sessions/'+session_id).get_json()
     loop=manager.get(session_id)
-    durable=json.loads((get_config().sessions_resolved/session_id/'run_state.json').read_text('utf-8'))
+    durable=read_durable_run(session_id)
     ends=[d for kind,d in events if kind=='turn_end']
     assert len(ends)==1 and durable['turn_id']==ends[0]['turn_id'] and durable['status']==ends[0]['status']
     return {'app':app,'loop':loop,'events':events,'end':ends[0],'refreshed':refreshed,

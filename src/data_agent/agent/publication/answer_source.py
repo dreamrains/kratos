@@ -254,6 +254,11 @@ def source_page(context, path, *, expected_sha256, source_answer, scope, offset,
     if reads is None:
         reads = _answer_read_scope(context.session_id)
     answer = read_answer(context.session_id, refs[0], reads=reads)
+    from .accepted_answers import revoked_answer_products
+    from data_agent.session.source_revocation import revoked_versions
+    revoked = revoked_versions(context.session_id)
+    if revoked and revoked_answer_products(answer, revoked)[2]:
+        raise ContractError('answer_source_revoked', '原答包含已删除或撤销访问的数据，不能读取原视图。')
     _, _, text, view_sha, byte_count = _encoded_view(answer, scope, reads=reads)
     if type(offset) is not int or not 0 <= offset <= len(text):
         raise ValueError('offset exceeds source view')
@@ -287,24 +292,14 @@ def _request_id(loop):
     return current_request_message(loop.session_id, loop.messages).get('request_id', '')
 
 
-def source_delivery_checkpoint(loop, request_id=None):
-    """Index original closed requests in the existing meta checkpoint only."""
-    from data_agent.session.history import _read_meta_file, _session_dir
-    request_id = _request_id(loop) if request_id is None else request_id
-    cached = getattr(loop, '_source_delivery', None)
-    if not isinstance(cached, dict) or cached.get('request_id') != request_id:
-        value = _read_meta_file(_session_dir(loop.session_id)).get('source_delivery', {})
-        if (not isinstance(value, dict) or set(value) != {'schema', 'request_id', 'requests'}
-                or value.get('schema') != 'source_delivery_checkpoint.v1'
-                or value.get('request_id') != request_id or not isinstance(value.get('requests'), list)):
-            value = {'schema': 'source_delivery_checkpoint.v1', 'request_id': request_id, 'requests': []}
-        loop._source_delivery = deepcopy(value)
-    return deepcopy(loop._source_delivery)
-
-
 def _closed_requests(loop, request_id):
     from data_agent.config import get_config
-    state = source_delivery_checkpoint(loop, request_id)
+    from data_agent.session.history import read_session_metadata
+    state = read_session_metadata(loop.session_id).get('source_delivery', {})
+    if (not isinstance(state, dict) or set(state) != {'schema', 'request_id', 'requests'}
+            or state['schema'] != 'source_delivery_checkpoint.v1' or state['request_id'] != request_id
+            or not isinstance(state['requests'], list)):
+        return
     root = get_config().sessions_resolved / loop.session_id
     for reference in state['requests']:
         try:
@@ -346,13 +341,14 @@ def _provided_output_keys(request):
 def record_provided(loop, frame, request):
     """After full response/frame closure; never edit canonical messages."""
     from data_agent.config import get_config
-    from data_agent.session.history import _read_meta_file
+    from data_agent.session.history import CanonicalHistoryConflict, save_source_delivery
+    from sqlite3 import Error as SQLiteError
     from data_agent.utils.atomic_files import write_bytes_atomic
     cached = getattr(loop, '_provided_tool_outputs', {})
     if cached.get('request_id') != frame.request_id:
         cached = loop._provided_tool_outputs = {'request_id': frame.request_id, 'outputs': set()}
-    cached['outputs'].update(_provided_output_keys(request))
     if not any(m.get('role') == 'tool' and _page(m.get('content')) for m in request['messages']):
+        cached['outputs'].update(_provided_output_keys(request))
         return
     proof = {'schema': 'provided_source_request.v1', 'request_id': frame.request_id,
              'turn_id': frame.turn_id, 'history_digest': frame.history_digest,
@@ -361,20 +357,14 @@ def record_provided(loop, frame, request):
     sha = digest(raw.decode('utf-8'))
     relative = 'tool_outputs/provided_source_' + sha.removeprefix('sha256:') + '.json'
     root = get_config().sessions_resolved / loop.session_id
-    state = source_delivery_checkpoint(loop, frame.request_id)
     reference = {'path': relative, 'sha256': sha}
-    if reference not in state['requests']:
-        state['requests'].append(reference)
     try:
         with loop._tool_lock:
             (root / 'tool_outputs').mkdir(parents=True, exist_ok=True)
             write_bytes_atomic(root / relative, raw)
-            meta = _read_meta_file(root)
-            if not meta and (root / 'meta.json').exists():
-                raise ValueError('Existing session metadata is unavailable')
-            write_bytes_atomic(root / 'meta.json', encode(dict(meta, source_delivery=state)).encode('utf-8'))
-            loop._source_delivery = state
-    except (OSError, ValueError, TypeError) as exc:
+            save_source_delivery(loop.session_id, frame.request_id, frame.history_digest, reference)
+            cached['outputs'].update(_provided_output_keys(request))
+    except (OSError, SQLiteError, CanonicalHistoryConflict) as exc:
         raise ContractError('source_delivery_checkpoint', '闭合请求的读取证明未能可靠保存。') from exc
 
 
@@ -911,6 +901,8 @@ def source_lookups(loop, history, request_id, *, failure=None, messages=None):
         matching_roots = roots.keys() & set(issue['requirement_ids'])
         if gap and gap['request_id'] == request_id and matching_roots:
             datasets = gap['datasets']
+        elif call['name'] == 'start_analysis' and issue['code'] == 'business_source_missing' and matching_roots:
+            datasets = arguments['datasets']
         else:
             gap = None
             try:

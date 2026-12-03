@@ -408,9 +408,12 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
     assert current['business_context']['owner_id']==owner['id']
     assert any(c['value']==120 and c['basis_refs'][0]['result_path']==['metrics','amount','exact_aggregates','period_b'] for c in accepted['source_snapshot']['claims'])
     assert original_source==(owner['id'],owner['source_message_ref'],owner['source_start'],owner['source_end'])
-    compacted=compact_history(loop.session_id,SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text='已经改变窗口；摘要不能恢复旧义务。')),loop.messages,CompactState())
-    save_session(compacted,loop.session_id,extra_meta={'publication_schema':CURRENT_ANSWER_SCHEMA},merge_protect=False)
-    loop.messages=load_canonical_history(loop.session_id).messages
+    from data_agent.session.history import save_model_context
+    base = load_canonical_history(loop.session_id)
+    state = CompactState()
+    compact_history(loop.session_id,SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text='已经改变窗口；摘要不能恢复旧义务。')),base.messages,state)
+    if state.has_compacted:
+        save_model_context(loop.session_id, state, base)
     class ExactOriginalRewrite(_NativeProductModel):
         def __init__(self):
             super().__init__('',None,None,None,[],expected_root_kind='presentation')
@@ -505,8 +508,8 @@ def test_multisource_selector_rejects_invalid_source_lists_atomically(engine,dat
 
 
 def test_actual_compaction_restores_public_reply_export_without_expanding_model_history(engine, monkeypatch):
-    from data_agent.agent.compact import CompactState, compact_history
-    from data_agent.session.history import save_session, load_canonical_history, load_session, branch_session
+    from data_agent.agent.compact import CompactState, compact_history, model_context_messages
+    from data_agent.session.history import save_session, load_canonical_history, load_session, branch_session, save_model_context
     from data_agent.session.public_messages import public_messages, assistant_replies
     loop, cfg = engine
     request(loop, '计算当前记录数', {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
@@ -517,14 +520,15 @@ def test_actual_compaction_restores_public_reply_export_without_expanding_model_
     assert persist_component_answer(loop, message, body) is None
     first = load_canonical_history(loop.session_id).messages
     messages = first[:-1] + [{'role': 'system', 'content': 'execution detail'}] * 12 + first[-1:] + [{'role': 'user', 'content': '好的，继续。', 'request_id': 'short-followup'}, {'role': 'assistant', 'content': 'No new computation.', 'reply_id': 'short-reply'}]
-    save_session(messages, loop.session_id, extra_meta={'publication_schema': CURRENT_ANSWER_SCHEMA}, merge_protect=False)
+    save_session(messages, loop.session_id, extra_meta={'publication_schema': CURRENT_ANSWER_SCHEMA})
     before = load_canonical_history(loop.session_id)
     client = SimpleNamespace(chat=lambda **kw: SimpleNamespace(text='describe_dataset 已执行。'))
-    compacted = compact_history(loop.session_id, client, before.messages, CompactState())
-    save_session(compacted, loop.session_id, extra_meta={'publication_schema': CURRENT_ANSWER_SCHEMA}, merge_protect=False)
+    state = CompactState()
+    compacted = compact_history(loop.session_id, client, before.messages, state)
+    save_model_context(loop.session_id, state, before)
     current = load_canonical_history(loop.session_id)
     assert current.messages[-2:] == messages[-2:]
-    assert current.messages[0].get('canonical_transcript') and current.message_count < before.message_count
+    assert current == before and len(compacted) < before.message_count
     assert load_session(loop.session_id)['summary'] == '计算当前记录数'
     public = public_messages(load_session(loop.session_id)['messages'], loop.session_id)
     assert public == public_messages(before.messages, loop.session_id)
@@ -538,12 +542,11 @@ def test_actual_compaction_restores_public_reply_export_without_expanding_model_
     child_public = public_messages(load_session(child['session_id'])['messages'], child['session_id'])
     assert any((m.get('content') == body for m in child_public))
     assert not any((m.get('answer_ref') for m in child_public))
-    archive = cfg.sessions_resolved / loop.session_id / 'transcripts' / compacted[0]['canonical_transcript']['filename']
-    archive.write_text('tampered', encoding='utf-8')
-    invalid = public_messages(load_session(loop.session_id)['messages'], loop.session_id)
-    assert not any((m.get('answer_ref') for m in invalid))
-    assert invalid[-1]['content'] == 'No new computation.'
-    assert '历史归档不可核' in invalid[0]['content']
+    state.covered_sha256 = 'sha256:' + '0' * 64
+    save_model_context(loop.session_id, state, before)
+    from data_agent.session.history import load_model_context
+    assert model_context_messages(current.messages, load_model_context(loop.session_id)) == before.messages
+    assert load_canonical_history(loop.session_id) == before
 
 
 @pytest.mark.parametrize("loaded",[False,True])
@@ -660,14 +663,17 @@ def test_compacted_history_keeps_exact_originals_without_context_kind_filter(eng
         {"role":"assistant","content":"历史金额210和231，不是咨询事实"}]
     for i in range(16):loop.messages.extend([{"role":"user","content":"知识追问"+str(i),"request_id":"k"+str(i+2),"context_kind":"knowledge"},
         {"role":"assistant","content":"说明"+str(i),"context_kind":"knowledge"}])
-    loop.messages=compact_history(loop.session_id,SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text="混合摘要含210和231")),loop.messages,CompactState())
+    from data_agent.session.history import save_session, load_canonical_history, save_model_context
+    save_session(loop.messages, loop.session_id)
+    base = load_canonical_history(loop.session_id)
+    state = CompactState()
+    compact_history(loop.session_id,SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text="混合摘要含210和231")),base.messages,state)
+    save_model_context(loop.session_id, state, base)
     loop.messages.append({"role":"user","content":"继续讨论对照方案","request_id":"current"})
 
     projected=encode(loop._provider_messages())
-    assert "继续讨论对照方案" in projected and "Earlier conversation summary (context only" in projected
-    from data_agent.session.history import read_canonical_prefix
-    archive = loop.messages[0]
-    original = read_canonical_prefix(loop.session_id, archive['canonical_transcript'], archive)
+    assert "继续讨论对照方案" in projected and "Generated summary is reference material" in projected
+    original = load_canonical_history(loop.session_id).messages
     assert original[1]['content']=="观察不能证明因果，下一步讨论对照方案。"
     assert original[3]['content']=="历史金额210和231，不是咨询事实"
 
@@ -1701,7 +1707,7 @@ def test_recorded_m02_synthesis_scope_does_not_turn_unreadable_data_into_missing
     loop,_=engine
     persist_original_data(loop,"M02-retention",pd.read_csv(StringIO(trace["csv"])))
     loop.messages.append({"role":"user","content":trace["user_input"],"request_id":"recorded_m02"})
-    save_session(loop.messages,loop.session_id,merge_protect=False)
+    save_session(loop.messages,loop.session_id)
     records=[requirement_fixture(loop.session_id,load_canonical_history(loop.session_id),'recorded_m02',
         trace['user_input'][x['source_start']:x['source_end']],source_start=x['source_start'],semantic_kind=x['semantic_kind'],
         business_scope={'datasets':['M02-retention'],'metrics':['retention']},attributes={'purposes':x['purposes']}) for x in trace['requirements']]

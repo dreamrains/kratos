@@ -234,18 +234,22 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(detached_engine, mo
 
         def caption_visible(markdown):
             parsed = CaptionHTML()
+            parsed.feed(markdown)
             return ''.join(parsed.parts)
         span, = [t for t in answer['render_trace'] if t['kind'] == 'artifact' and t['ref'] == published['id'] and (t['disposition'] == 'accepted')]
         caption_block, separator, _ = span_text(answer, span).partition('\n\n')
-        assert separator and caption_visible(caption_block).strip() == caption and (span_text(answer, span).count('/api/files/sessions/' + sid + '/' + published['path']) == 1)
+        assert separator and caption_visible(caption_block).strip() == caption and '/api/files/' not in span_text(answer, span)
         assert answer['body'][span['start']:span['end']] == span_text(answer, span)
         assert caption_visible(answer['body']).count(caption) == 1 and ''.join((v['text'] for k, v in events if k == 'text_delta')) == answer['body']
         assert any((m.get('content') == answer['body'] and m.get('answer_ref') == msg['answer_ref'] for m in refresh['messages']))
         assert caption in caption_visible(answer['body'])
         selected_public = [{key: published[key] for key in ('id', 'type', 'description', 'sha256')} | {'path': 'sessions/' + sid + '/' + published['path']}]
         assert ends[0]['reply_artifacts'] == selected_public
+        placement = {'artifact_id': published['id'], 'start': span['start'], 'end': span['end']}
+        assert ends[0]['reply_placements'] == [placement]
         refreshed_owner, = [m for m in refresh['messages'] if m.get('answer_ref') == msg['answer_ref']]
         assert refreshed_owner['accepted_artifacts'] == selected_public and refreshed_owner['content'] == answer['body']
+        assert refreshed_owner['reply_placements'] == [placement]
     elif case == 'inline_only':
         assert len(html) == 1 and metadata[0]['data_identity'] == {} and (metadata[0]['source_kind'] == 'inline_json')
         assert answer['requirement_outcomes'][0]['status'] != 'answered' and (not answer['artifact_refs'])
@@ -442,12 +446,12 @@ def test_chart_source_caption_is_literal_and_unknown_metadata_grants_no_caption(
    if tag=='a':self.hrefs.append(dict(attrs).get('href'))
   def handle_data(self,text):self.text.append(text)
  parsed=Elements();parsed.feed(rendered)
- assert parsed.hrefs==['/api/files/sessions/caption-owned/charts/c.html']
+ assert not parsed.hrefs
  assert not any(tag in {'img','iframe'} for tag in parsed.tags)
  assert '<img src=x onerror=alert(1)>' in ''.join(parsed.text)
  assert '[unexpected](https://example.invalid)' in ''.join(parsed.text)
  assert version in ''.join(parsed.text)
- baseline='[Chart](/api/files/sessions/caption-owned/charts/c.html)'
+ baseline='Chart'
  unknowns=[{}, {'tool':'create_chart','dataset':'source','data_identities':{}},
   {'tool':'create_chart','dataset':'source','data_identities':{'source':{'version_id':'v1'},'other':{'version_id':'v2'}}},
   {'tool':'create_chart','dataset':'source','data_identities':{'source':{'version_id':''}}},

@@ -4,6 +4,7 @@ Only the actual supplied public document is quoted. No files, model private
 queues, hidden expected answers or legacy correction protocol are consulted.
 """
 import json
+from time import time_ns
 from data_agent.agent.compact import COMPACTION_INSTRUCTIONS
 
 
@@ -25,14 +26,26 @@ def extract_fixed_compaction(messages, *, system='', tools=None):
         document=strict_loads(messages[0]['content'],max_bytes=len(messages[0]['content'].encode('utf-8')))
     except ValueError as exc:
         raise FixedCompactionFixtureError('summary_public_input') from exc
-    if (not isinstance(document,dict) or set(document)!={'focus','archive','messages'}
-            or not isinstance(document['archive'],dict)
+    if (not isinstance(document,dict) or set(document)!={'focus','canonical_range','messages'}
+            or not isinstance(document['canonical_range'],dict)
             or document['focus'] is not None and not isinstance(document['focus'],str)
             or not isinstance(document['messages'],list)
             or any(not isinstance(row,dict) or row.get('role') not in {'user','assistant','system','tool'}
                    for row in document['messages'])):
         raise FixedCompactionFixtureError('summary_public_input')
     return _structured_public_summary(document['messages'])
+
+
+def archived_transcript(session_id, messages):
+    """Build historical bytes for legacy integrity and write-protection witnesses."""
+    from data_agent.config import get_config
+
+    folder = get_config().sessions_resolved / session_id / "transcripts"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"transcript_{time_ns()}.jsonl"
+    path.write_bytes(b"".join(json.dumps(row, ensure_ascii=False, default=str).encode("utf-8") + b"\n"
+                              for row in messages))
+    return path
 
 
 def _paragraphs(text):

@@ -8,13 +8,14 @@ import hashlib
 import logging
 import uuid
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
 from typing import Any, Optional
 
 from data_agent.config import get_config
+from data_agent.session import history_store
 
 logger = logging.getLogger(__name__)
 _artifact_manifest_lock = threading.RLock()
@@ -31,12 +32,13 @@ def _history_synchronized(func):
 
 @dataclass(frozen=True)
 class CanonicalHistorySnapshot:
-    """One deterministic view of the persisted JSON + JSONL conversation."""
+    """One deterministic view of the canonical messages at a committed revision."""
 
     messages: list[dict]
     revision: int
     sha256: str
     message_count: int
+    metadata: dict = field(default_factory=dict, compare=False)
 
 
 class CanonicalHistoryConflict(RuntimeError):
@@ -52,9 +54,13 @@ def _now_str() -> str:
 
 
 def _session_location(session_id: str) -> Path:
+    return _session_path(_sessions_dir(), session_id)
+
+
+def _session_path(root: Path, session_id: str) -> Path:
     if not session_id or session_id in {".", ".."} or any(c in session_id for c in "/\\:"):
         raise ValueError("Invalid session id")
-    return _sessions_dir() / session_id
+    return root / session_id
 
 
 def _session_dir(session_id: str) -> Path:
@@ -99,6 +105,13 @@ def _history_sha256(messages: list[dict]) -> str:
 
 
 def _read_meta_file(sdir: Path) -> dict:
+    canonical = history_store.read_metadata(sdir.parent, sdir.name)
+    if canonical is not None:
+        return {} if canonical.get("deleted") else canonical
+    return _read_archived_metadata(sdir)
+
+
+def _read_archived_metadata(sdir: Path) -> dict:
     path = sdir / "meta.json"
     if not path.exists():
         return {}
@@ -110,6 +123,15 @@ def _read_meta_file(sdir: Path) -> dict:
 
 
 def _read_canonical_snapshot(sdir: Path) -> CanonicalHistorySnapshot:
+    stored = history_store.read_history(sdir.parent, sdir.name)
+    if stored is not None:
+        meta, messages = stored
+        if meta.get("deleted"):
+            return CanonicalHistorySnapshot([], 0, _history_sha256([]), 0, meta)
+        for message in messages:
+            if message.get("answer_ref") or message.get("inherited_answer_ref"):
+                message["content"] = _referenced_body(sdir, message)
+        return CanonicalHistorySnapshot(messages, meta["history_revision"], _history_sha256(messages), len(messages), meta)
     messages: list[dict] = []
     conv_path = sdir / "conversation.json"
     if conv_path.exists():
@@ -120,7 +142,7 @@ def _read_canonical_snapshot(sdir: Path) -> CanonicalHistorySnapshot:
         except (json.JSONDecodeError, OSError):
             pass
     messages.extend(_read_jsonl(sdir / "conversation.jsonl"))
-    meta = _read_meta_file(sdir)
+    meta = _read_archived_metadata(sdir)
     try:
         revision = max(0, int(meta.get("history_revision", 0)))
     except (TypeError, ValueError):
@@ -130,13 +152,62 @@ def _read_canonical_snapshot(sdir: Path) -> CanonicalHistorySnapshot:
         revision=revision,
         sha256=_history_sha256(messages),
         message_count=len(messages),
+        metadata=meta,
     )
 
 
+def _referenced_body(sdir: Path, message: dict) -> str:
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.session.public_messages import reply_original
+
+    owner, reference = reply_original(message, sdir.name)
+    _session_path(sdir.parent, owner)
+    return read_answer(owner, reference, sessions_root=sdir.parent)["body"]
+
+
 @_history_synchronized
-def load_canonical_history(session_id: str) -> CanonicalHistorySnapshot:
+def load_canonical_history(session_id: str, *, sessions_root: Path | None = None) -> CanonicalHistorySnapshot:
     """Read the exact persisted history identity used by compaction and CAS."""
-    return _read_canonical_snapshot(_session_location(session_id))
+    root = _sessions_dir() if sessions_root is None else sessions_root.resolve()
+    return _read_canonical_snapshot(_session_path(root, session_id))
+
+
+def load_model_context(session_id: str, *, sessions_root: Path | None = None) -> dict:
+    location = _session_location(session_id) if sessions_root is None else _session_path(sessions_root, session_id)
+    return history_store.read_model_context(location.parent, session_id) or {}
+
+
+@_history_synchronized
+def save_model_context(session_id: str, state, base: CanonicalHistorySnapshot) -> None:
+    """Change the model's view at this revision while retaining the canonical rows."""
+    location = _session_location(session_id)
+    if history_store.read_metadata(location.parent, session_id) is None:
+        save_session(base.messages, session_id, extra_meta=base.metadata,
+                     expected_history_revision=base.revision, expected_history_sha256=base.sha256)
+        base = load_canonical_history(session_id)
+    summary = {"text": state.last_summary, "stop": state.covered_count, "sha256": state.covered_sha256}
+    try:
+        history_store.save_model_context(location.parent, session_id, summary, (base.revision, base.sha256))
+    except history_store.StaleHistoryWrite as exc:
+        raise CanonicalHistoryConflict(str(exc)) from exc
+
+
+def read_session_metadata(session_id: str, *, sessions_root: Path | None = None) -> dict:
+    root = _sessions_dir() if sessions_root is None else sessions_root.resolve()
+    return _read_meta_file(_session_path(root, session_id))
+
+
+def save_source_delivery(session_id: str, request_id: str, history_sha256: str, reference: dict) -> None:
+    location = _session_location(session_id)
+    try:
+        history_store.append_source_delivery(location.parent, session_id, request_id, history_sha256, reference)
+    except history_store.StaleHistoryWrite as exc:
+        raise CanonicalHistoryConflict(str(exc)) from exc
+
+
+def session_is_deleted(session_id: str, *, sessions_root: Path | None = None) -> bool:
+    location = _session_location(session_id) if sessions_root is None else _session_path(sessions_root.resolve(), session_id)
+    return bool((history_store.read_metadata(location.parent, session_id) or {}).get("deleted"))
 
 
 def _write_json_atomic(path: Path, value: Any) -> None:
@@ -158,17 +229,18 @@ def ensure_native_session_identity(session_id: str, *, project_name: str | None)
     from data_agent.agent.publication.runtime import (
         SCHEMA, ReadOnlySessionError, is_read_only_session,
     )
-    path = _session_location(session_id) / "meta.json"
-    meta = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    sdir = _session_location(session_id)
+    meta = _read_meta_file(sdir)
     if not isinstance(meta, dict):
         raise ValueError("Native session protocol metadata is not an object")
     if meta.get("publication_schema") == SCHEMA:
         return
     if is_read_only_session(load_session(session_id)):
         raise ReadOnlySessionError("旧会话仅供查阅，请新建会话开始分析。")
-    _session_dir(session_id)
-    _write_json_atomic(path, {**meta, "publication_schema": SCHEMA,
-        "project_name": meta.get("project_name", project_name)})
+    origin = load_canonical_history(session_id)
+    save_session(origin.messages, session_id, extra_meta={
+        **meta, "publication_schema": SCHEMA, "project_name": meta.get("project_name", project_name),
+    }, expected_history_revision=origin.revision, expected_history_sha256=origin.sha256)
 
 
 # ── 会话保存与恢复 ────────────────────────────────────────
@@ -177,21 +249,24 @@ def ensure_native_session_identity(session_id: str, *, project_name: str | None)
 def save_session(
     messages: list[dict],
     session_id: str,
-    tag: str = "",
-    data_file: str = "",
+    tag: str | None = None,
+    data_file: str | None = None,
     extra_meta: Optional[dict] = None,
-    merge_protect: bool = True,
     expected_history_revision: int | None = None,
     expected_history_sha256: str | None = None,
+    *,
+    completed_run: dict | None = None,
 ) -> str:
-    """保存会话到 sessions/<session_id>/。写入 conversation.json 并清空 JSONL。
-
-    包含合并保护：如果磁盘上的 conversation.json 比内存中的消息更多，
-    说明会话历史可能在内存中丢失（如 AgentLoop 重建），此时合并而非覆盖。
-    """
-    sdir = _session_dir(session_id)
+    """Commit changed message rows and their revision, preserving legacy originals."""
+    if any(message.get("context_kind") == "compaction_summary" and not message.get("canonical_transcript")
+           for message in messages):
+        raise ValueError("A model summary cannot replace canonical messages.")
+    sdir = _session_location(session_id)
     current = _read_canonical_snapshot(sdir)
-    previous_meta = _read_meta_file(sdir)
+    previous_meta = current.metadata
+    if previous_meta.get("deleted"):
+        raise CanonicalHistoryConflict("The session has been deleted.")
+    _session_dir(session_id)
     extra = dict(extra_meta or {})
     if "object_name" in extra:
         raise ValueError("Session metadata accepts project_name only")
@@ -215,28 +290,29 @@ def save_session(
                 f"actual revision={current.revision}, sha256={current.sha256}"
             )
 
-    # Merge protection: prevent data loss if in-memory messages are incomplete.
-    # Rewind is an intentional truncation and must bypass this guard.
-    if merge_protect:
-        messages = _merge_protect_messages(sdir, messages)
-
     from data_agent.session.public_messages import assign_reply_ids, public_messages
     assign_reply_ids(messages)
     conv = _serialize_messages(messages)
+    change_at = next((index for index, (old, new) in enumerate(zip(current.messages, conv)) if old != new),
+                     min(len(conv), current.message_count))
+    if expected_history_revision is None and expected_history_sha256 is None:
+        if change_at < min(len(conv), current.message_count):
+            raise CanonicalHistoryConflict("Changing committed history requires its original revision.")
+        if len(conv) < current.message_count:
+            raise CanonicalHistoryConflict("The save is based on an older canonical history.")
     next_sha256 = _history_sha256(conv)
-    recorded_sha256 = str(_read_meta_file(sdir).get("history_sha256") or "")
+    recorded_sha256 = str(previous_meta.get("history_sha256") or "")
     next_revision = current.revision + (1 if next_sha256 != recorded_sha256 else 0)
 
     # 提取会话摘要：第一条非命令用户消息的前 100 字符
-    summary = _extract_summary(public_messages(messages, session_id))
+    summary = _extract_summary(public_messages(conv, session_id))
 
-    # meta.json
     meta = {
         "session_id": session_id,
         "saved_at": _now_str(),
-        "tag": tag,
-        "data_file": data_file,
-        "message_count": len(messages),
+        "tag": previous_meta.get("tag", "") if tag is None else tag,
+        "data_file": previous_meta.get("data_file", "") if data_file is None else data_file,
+        "message_count": len(conv),
         "history_revision": next_revision,
         "history_sha256": next_sha256,
         "summary": summary,
@@ -244,7 +320,7 @@ def save_session(
     }
     # History edits must retain the protocol identity established by the owner.
     # Otherwise rewind silently turns a current session into a legacy read-only one.
-    for key in ("forked_from", "branch_name", "publication_schema"):
+    for key in ("forked_from", "branch_name", "publication_schema", "source_delivery"):
         if key in previous_meta:
             meta[key] = previous_meta[key]
     meta.update(extra)
@@ -252,39 +328,35 @@ def save_session(
     meta["history_revision"] = next_revision
     meta["history_sha256"] = next_sha256
     meta["message_count"] = len(conv)
-    # Write the canonical body first. If the metadata write is interrupted,
-    # the content hash still detects the change on the next read/CAS attempt.
-    _write_json_atomic(sdir / "conversation.json", conv)
-    # JSONL 已合并到 JSON，先删除再发布对应 metadata，避免写入中断后
-    # 同一消息同时存在于 JSON 和 JSONL。
-    from data_agent.utils.atomic_files import unlink_with_rollback
-    unlink_with_rollback(sdir / "conversation.jsonl")
-    _write_json_atomic(sdir / "meta.json", meta)
-
-
+    # AcceptedAnswer owns the body. Only its validated reference belongs in the
+    # message row. Normal readers recover the exact original when needed.
+    canonical = []
+    for index, message in enumerate(conv):
+        item = dict(message)
+        if item.get("answer_ref") or item.get("inherited_answer_ref"):
+            body = item.pop("content")
+            if (index >= change_at or not previous_meta.get("history_sha256")) and _referenced_body(sdir, item) != body:
+                raise ValueError("Accepted answer body does not match its immutable reference")
+        canonical.append(item)
+    try:
+        history_store.replace_history(sdir.parent, session_id, meta, canonical,
+            (current.revision, current.sha256), replace_from=change_at, completed_run=completed_run)
+    except history_store.StaleHistoryWrite as exc:
+        raise CanonicalHistoryConflict(str(exc)) from exc
     return session_id
 
 
 @_history_synchronized
 def load_session(session_id: str) -> Optional[dict]:
-    """加载指定会话。自动检测 JSON/JSONL 格式并合并。自动清洗连续同 role 消息。"""
+    """Load one committed metadata and message snapshot."""
     sdir = _session_location(session_id)
-    meta_path = sdir / "meta.json"
-    conv_path = sdir / "conversation.json"
-    jsonl_path = sdir / "conversation.jsonl"
-
-    # 至少要有一个持久化历史或元数据文件才能加载。
-    if not meta_path.exists() and not conv_path.exists() and not jsonl_path.exists():
+    snapshot = _read_canonical_snapshot(sdir)
+    meta = snapshot.metadata
+    if meta.get("deleted"):
+        return None
+    if not meta and not any((sdir / name).exists() for name in ("conversation.json", "conversation.jsonl")):
         return None
 
-    meta = {}
-    if meta_path.exists():
-        try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            pass
-
-    snapshot = load_canonical_history(session_id)
     from data_agent.agent.publication.contracts import SCHEMA
     messages = list(snapshot.messages) if meta.get("publication_schema") == SCHEMA else _sanitize_messages(list(snapshot.messages))
     result = {
@@ -323,11 +395,10 @@ def list_sessions(project_name: str = "") -> list[dict]:
     for d in root.iterdir():
         if not d.is_dir():
             continue
-        meta_path = d / "meta.json"
-        if not meta_path.exists():
-            continue
         try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta = _read_meta_file(d)
+            if not meta:
+                continue
             proj_name = meta.get("project_name")
             # 按项目过滤
             if filter_project:
@@ -440,6 +511,7 @@ def branch_rounds(messages, session_id):
 
 
 @_history_synchronized
+@_history_synchronized
 def branch_session(parent_id: str, branch_name: str = "", *, through_round: int | None = None) -> dict:
     """Inherit chat only; analysis authority belongs to the new session.
 
@@ -451,10 +523,15 @@ def branch_session(parent_id: str, branch_name: str = "", *, through_round: int 
     its complete history and answers either way.
     """
     from copy import deepcopy
-    parent_data = load_session(parent_id)
+    from data_agent.agent.publication.contracts import SCHEMA
+    try:
+        parent_data = load_session(parent_id)
+        current = parent_data is not None and parent_data.get("publication_schema") == SCHEMA
+        conv = deepcopy(parent_data["messages"] if current else load_canonical_history(parent_id).messages)
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        return {"success": False, "error_type": "branch_source_unavailable", "message": str(exc)}
     if parent_data is None:
         return {"success": False, "message": f"Session {parent_id} not found"}
-    conv = deepcopy(load_canonical_history(parent_id).messages)
     boundary_question = ""
     if through_round is not None:
         if type(through_round) is not int or through_round < 0:
@@ -476,8 +553,6 @@ def branch_session(parent_id: str, branch_name: str = "", *, through_round: int 
                     boundary_question = message["content"]
                     break
         conv = [message for rnd in rounds[:through_round] for message in rnd]
-    from data_agent.agent.publication.contracts import SCHEMA
-    current = parent_data.get("publication_schema") == SCHEMA
     archives = {}
     try:
         if current:
@@ -507,7 +582,7 @@ def branch_session(parent_id: str, branch_name: str = "", *, through_round: int 
     if current:
         extra["publication_schema"] = SCHEMA
     save_session(conv, new_id, tag=branch_name or f"branch-{new_id[:6]}",
-                 data_file="", extra_meta=extra, merge_protect=False)
+                 data_file="", extra_meta=extra)
     if parent_data.get("project_name"):
         try:
             from data_agent.project_manager import get_project_manager
@@ -528,11 +603,8 @@ def list_branches(session_id: str) -> list[dict]:
     for d in _sessions_dir().iterdir():
         if not d.is_dir():
             continue
-        meta_path = d / "meta.json"
-        if not meta_path.exists():
-            continue
         try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta = _read_meta_file(d)
             if meta.get("forked_from") == session_id:
                 results.append({
                     "session_id": meta["session_id"],
@@ -613,7 +685,7 @@ def _register_artifact_locked(session_id: str, path: str, artifact_type: str, de
 
 def list_artifacts(session_id: str) -> list[dict]:
     """列出会话的所有注册输出物。"""
-    manifest_path = _session_dir(session_id) / "artifacts.json"
+    manifest_path = _session_location(session_id) / "artifacts.json"
     if not manifest_path.exists():
         return []
     return json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -624,7 +696,7 @@ def delete_artifact(session_id: str, artifact_id: str) -> bool:
     from data_agent.session.artifact_paths import resolve_reference
     from data_agent.utils.atomic_files import rollback_atomic_writes,unlink_with_rollback,write_text_atomic
     if not isinstance(artifact_id,str) or not artifact_id:return False
-    sdir=_session_dir(session_id).resolve()
+    sdir=_session_location(session_id).resolve()
     manifest_path=sdir/'artifacts.json'
     with _artifact_manifest_lock:
         if not manifest_path.exists():return False
@@ -659,125 +731,67 @@ def delete_artifact(session_id: str, artifact_id: str) -> bool:
     return True
 
 
+@_history_synchronized
 def delete_session(session_id: str) -> bool:
     import shutil
-    sdir = _sessions_dir() / session_id
-    if sdir.exists():
+    sdir = _session_location(session_id)
+    resolved = sdir.resolve()
+    if resolved.parent != sdir.parent.resolve() or resolved.name != session_id:
+        raise ValueError("Invalid session directory")
+    if not sdir.is_dir() or session_is_deleted(session_id):
+        return False
+    if not history_store.mark_deleted(sdir.parent, session_id, _read_meta_file(sdir)):
+        return False
+    # A deleted branch can itself be an ancestor of a live branch. Follow
+    # lineage through tombstones when deciding whether its owner files remain.
+    root = sdir.parent
+    parents = {}
+    live = set()
+    for entry in root.iterdir():
+        if entry.is_dir():
+            meta = history_store.read_metadata(root, entry.name)
+            if meta is None:
+                meta = _read_meta_file(entry)
+            if meta.get("forked_from"):
+                parents[entry.name] = meta["forked_from"]
+            if meta and not meta.get("deleted") and entry.name != session_id:
+                live.add(entry.name)
+    pending = list(live)
+    while pending:
+        parent = parents.get(pending.pop())
+        if parent and parent not in live:
+            live.add(parent)
+            pending.append(parent)
+    if session_id not in live:
         shutil.rmtree(sdir)
-        return True
-    return False
+    return True
 
 
 # ── 会话子目录路径 ─────────────────────────────────────────
 
 def session_charts_dir(session_id: str) -> Path:
-    d = _session_dir(session_id) / "charts"
-    d.mkdir(exist_ok=True)
-    return d
+    return _session_location(session_id) / "charts"
 
 
 
 
 # ── 分析记录归档 ──────────────────────────────────────────
 
-def archive_analysis(
-    session_id: str,
-    data_file: str,
-    summary: str,
-    insights: list[dict],
-    tools_used: list[str],
-) -> str:
-    """将分析结果归档到会话的 analyses/ 目录。"""
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    archive_id = f"ana_{ts}_{uuid.uuid4().hex[:4]}"
-    data = {
-        "archive_id": archive_id,
-        "timestamp": _now_str(),
-        "session_id": session_id,
-        "data_file": data_file,
-        "summary": summary,
-        "insights": insights,
-        "tools_used": tools_used,
-    }
-    sdir = _session_dir(session_id)
-    (sdir / "analyses").mkdir(exist_ok=True)
-    path = sdir / "analyses" / f"{archive_id}.json"
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    return archive_id
-
-
 def list_analyses(session_id: str = "") -> list[dict]:
-    """列出分析记录。"""
+    """Read saved replies through the same public view used by session refresh."""
+    from data_agent.session.public_messages import public_messages
+
     results = []
-    sessions = [_sessions_dir() / session_id] if session_id else list(_sessions_dir().iterdir())
-
-    for sdir in sessions:
-        if not sdir.is_dir():
+    session_ids = [session_id] if session_id else [row["session_id"] for row in list_sessions()]
+    for sid in session_ids:
+        saved = load_session(sid)
+        if not saved:
             continue
-        analyses_dir = sdir / "analyses"
-        if not analyses_dir.exists():
-            continue
-        for f in sorted(analyses_dir.glob("*.json"), reverse=True):
-            try:
-                data = json.loads(f.read_text(encoding="utf-8"))
-                results.append({
-                    "archive_id": data.get("archive_id", ""),
-                    "timestamp": data.get("timestamp", ""),
-                    "session_id": data.get("session_id", ""),
-                    "data_file": data.get("data_file", ""),
-                    "summary": (data.get("summary", "") or "")[:100],
-                    "tools_used": data.get("tools_used", []),
-                })
-            except (json.JSONDecodeError, OSError):
-                continue
-
-    results.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
+        for message in reversed(public_messages(saved["messages"], sid)):
+            if message.get("role") == "assistant" and (message.get("answer_ref") or message.get("inherited_answer_ref")):
+                results.append({"reply_id": message["reply_id"], "session_id": sid, "body": message["content"]})
     return results
 
-
-# ── 合并保护 ─────────────────────────────────────────────
-
-def _merge_protect_messages(sdir: Path, messages: list[dict]) -> list[dict]:
-    """Keep persisted history authoritative without a message-count heuristic."""
-    existing = _read_canonical_snapshot(sdir).messages
-    if not existing or not messages:
-        return messages
-
-    if _history_sha256(existing) == _history_sha256(messages):
-        return messages
-
-    shared = min(len(existing), len(messages))
-    disk_prefix = _history_sha256(existing[:shared])
-    memory_prefix = _history_sha256(messages[:shared])
-    if disk_prefix == memory_prefix:
-        # An exact prefix relationship is closed-class: retain the longer tail.
-        return existing if len(existing) > len(messages) else messages
-
-    detail = {
-        "disk_count": len(existing),
-        "memory_count": len(messages),
-        "disk_sha256": _history_sha256(existing),
-        "memory_sha256": _history_sha256(messages),
-    }
-    if len(existing) > len(messages):
-        # A shorter divergent cache cannot prove an authorized truncation.
-        logger.warning(
-            "Merge protection kept longer divergent canonical history",
-            extra={"extra_data": detail},
-        )
-        return existing
-
-    # Equal/longer complete replacements remain a supported save_session
-    # contract (for example memory-candidate reindexing). The content hashes
-    # make the change explicit; concurrent sensitive paths must provide CAS.
-    logger.info(
-        "Canonical history accepted divergent complete replacement",
-        extra={"extra_data": detail},
-    )
-    return messages
-
-
-# ── 摘要提取 ─────────────────────────────────────────────
 
 def _extract_summary(messages: list[dict]) -> str:
     """提取第一条非命令用户消息的前 100 字符作为会话摘要。"""
@@ -847,8 +861,8 @@ def _sanitize_messages(messages: list[dict]) -> list[dict]:
 
 
 @_history_synchronized
-def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, expected_history, metadata, *, interrupt_event):
-    """CAS commit through the existing history/state files, with rollback."""
+def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, expected_history, metadata, *, interrupt_event, completed_run=None):
+    """Persist original answer objects, then atomically publish the reference."""
     with _artifact_manifest_lock:
         import copy
         from data_agent.agent.publication.contracts import digest, encode, SCHEMA, ContractError
@@ -857,8 +871,6 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
             raise ContractError("cancelled", "本轮已停止。")
         sdir=_session_dir(session_id)
         current=_read_canonical_snapshot(sdir)
-        if (current.revision,current.sha256)!=(expected_history.revision,expected_history.sha256):
-            raise CanonicalHistoryConflict("History changed before accepted answer commit")
         if answer["schema"]!=SCHEMA or answer["session_id"]!=session_id or digest(answer["body"])!=answer["content_sha256"]:
             raise ValueError("Invalid accepted answer identity")
         old_refs, old_updated = state.accepted_answers, state.updated_at
@@ -871,7 +883,8 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
             if len(existing) != 1 or existing[0].get("content") != answer["body"]:
                 raise ValueError("Conflicting accepted answer replay")
             return copy.deepcopy(current.messages)
-        host = answer['source_snapshot']
+        if (current.revision,current.sha256)!=(expected_history.revision,expected_history.sha256):
+            raise CanonicalHistoryConflict("History changed before accepted answer commit")
         path_from_session = path.relative_to(sdir).as_posix()
         try:
             with rollback_atomic_writes():
@@ -892,17 +905,11 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
                 committed = copy.deepcopy(messages + [message])
                 register_artifact(session_id, f"sessions/{session_id}/{path_from_session}",
                                   "accepted_answer", "当前接受答案与事实引用")
-                save_session(committed,session_id,extra_meta=metadata,merge_protect=False,
-                    expected_history_revision=current.revision,expected_history_sha256=current.sha256)
-                saved = _read_canonical_snapshot(sdir)
-                saved_meta = _read_meta_file(sdir)
-                if (encode(saved.messages) != encode(committed)
-                        or saved.revision != current.revision + 1
-                        or saved_meta.get('history_sha256') != saved.sha256
-                        or saved_meta.get('message_count') != len(committed)):
-                    raise OSError('Accepted answer history could not be read back')
                 if interrupt_event.is_set():
                     raise ContractError("cancelled", "本轮已停止。")
+                save_session(committed,session_id,extra_meta=metadata,
+                    expected_history_revision=current.revision,expected_history_sha256=current.sha256,
+                    completed_run=completed_run)
         except BaseException:
             state.accepted_answers, state.updated_at = old_refs, old_updated
             raise

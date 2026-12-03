@@ -275,9 +275,9 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
         before = load_canonical_history(sid)
         response = http.post('/api/compact', json=dict(session_id=sid, focus='原需求、原确认及原答案身份'))
         captures['compact'] = response.get_json()
-        assert response.status_code == 200 and captures['compact']['history_revision'] > before.revision and manager.get(sid)._compact_state.has_compacted, captures
+        assert response.status_code == 200 and captures['compact']['history_revision'] == before.revision and manager.get(sid)._compact_state.has_compacted, captures
         compacted = load_canonical_history(sid)
-        assert compacted.message_count < before.message_count
+        assert compacted == before and captures['compact']['saved'] > 0
     manager = factory()
     app.config['agent_manager'] = manager
     with app.test_client() as http:
@@ -602,7 +602,7 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_eviden
     with app.test_client() as http:
         original,owner=turn(http,first_question)
         model.original_id=original['answer_id'];model.followup=True;turn(http,'好的，继续。');before=load_canonical_history(sid)
-        response=http.post('/api/compact',json=dict(session_id=sid,focus='六来源及第四来源完整原值'));compaction=response.get_json();assert response.status_code==200 and manager.get(sid)._compact_state.has_compacted and load_canonical_history(sid).message_count<before.message_count,compaction
+        response=http.post('/api/compact',json=dict(session_id=sid,focus='六来源及第四来源完整原值'));compaction=response.get_json();assert response.status_code==200 and manager.get(sid)._compact_state.has_compacted and compaction['saved']>0 and load_canonical_history(sid)==before,compaction
     model.followup=True;manager=factory();app.config['agent_manager']=manager
     with app.test_client() as http:
         cold=http.get('/api/sessions/'+sid).get_json();last,message=turn(http,last_question);refresh=http.get('/api/sessions/'+sid).get_json()

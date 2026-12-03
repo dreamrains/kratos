@@ -134,7 +134,7 @@ def test_cli_rewind_keeps_confirmation_controls_with_their_original_question(eng
     from data_agent.agent.compact import compact_history, CompactState
     from data_agent.session.history import branch_rounds
     import data_agent.agent.repl as repl
-    from data_agent.session.history import save_session,load_canonical_history,conversation_rounds
+    from data_agent.session.history import save_session,load_canonical_history,conversation_rounds,save_model_context
     loop,_=engine
     messages=[{'role':'user','request_id':'original_a','content':'原问题A'},
         {'role':'user','confirmation_request_id':'original_a','confirmation_display':{'question':'口径','answer':'全表'},'content':'内部控制回复'},
@@ -146,9 +146,13 @@ def test_cli_rewind_keeps_confirmation_controls_with_their_original_question(eng
             original.extend([{'role':'user','request_id': f'original_{index}', 'content':f'后续问题{index}'}, {'role':'assistant','content':f'后续答复{index}'}])
         client = MagicMock()
         client.chat.return_value = SimpleNamespace(text='前轮摘要')
-        messages = compact_history(loop.session_id, client, original, CompactState(), token_threshold=0)
-        assert messages[0]['canonical_transcript']
-    save_session(messages,loop.session_id,merge_protect=False)
+    save_session(original,loop.session_id)
+    if compressed:
+        base = load_canonical_history(loop.session_id)
+        state = CompactState()
+        model = compact_history(loop.session_id, client, base.messages, state, token_threshold=0)
+        assert len(model) < len(base.messages)
+        save_model_context(loop.session_id, state, base)
     loop.messages=load_canonical_history(loop.session_id).messages
     rounds=branch_rounds(loop.messages, loop.session_id)
     assert len(rounds)==len(conversation_rounds(original)) and '原问题A' in repl._format_round_for_rewind(1,rounds[0])
@@ -182,7 +186,7 @@ def test_cli_rewind_does_not_change_a_durable_inflight_owner(engine,monkeypatch,
     from data_agent.web.run_state import RunStates
     from data_agent.session.history import save_session
     loop,cfg=engine
-    save_session([{'role':'user','request_id':'a','content':'保留A'}],loop.session_id,merge_protect=False)
+    save_session([{'role':'user','request_id':'a','content':'保留A'}],loop.session_id)
     run=RunStates();run._write(loop.session_id,{'turn_id':'actual_owner','status':status})
     own=cfg.sessions_resolved/loop.session_id
     before={p:p.read_bytes() for p in own.rglob('*') if p.is_file()}

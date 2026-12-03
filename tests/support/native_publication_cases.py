@@ -28,7 +28,6 @@ def _s1_register(loop, content, specs):
     declarations=declare_goal_deliveries(loop,[(ids[0],spec['kind'],spec.get('scope',{})) for spec in specs
         if spec['kind'] not in {'knowledge','interpretation','limitation','conditional_action'}])
     loop.context.turn_requirement_ids=ids
-    loop._auto_save()
     return {'requirement_ids':ids,'deliveries':declarations,'original_text':content}
 
 

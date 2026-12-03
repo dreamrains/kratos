@@ -146,9 +146,11 @@ def test_interleaved_host_context_cannot_duplicate_a_real_tool_result(engine):
         {'role':'user','content':'next request'},
         {'role':'assistant','tool_calls':[{'id':'second'}]}]
     loop.messages = deepcopy(messages)
-    loop._repair_broken_tool_sequence()
-    assert loop.messages[:4] == messages[:4]
-    assert [m['tool_call_id'] for m in loop.messages if m['role']=='tool'] == ['first','second']
+    projected = deepcopy(messages)
+    loop._repair_broken_tool_sequence(projected)
+    assert loop.messages == messages
+    assert projected[:4] == messages[:4]
+    assert [m['tool_call_id'] for m in projected if m['role']=='tool'] == ['first','second']
 
 
 def test_required_statistics_keep_their_meaning_without_model_restatement(engine):

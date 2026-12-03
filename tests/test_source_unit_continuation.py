@@ -80,7 +80,8 @@ def test_ac25_current_unit_delivery_and_original_bytes_survive_normal_reuse(engi
         assert all(o['status']=='answered' for o in current['requirement_outcomes'])
         from data_agent.session.history import load_session
         terminal=next(m for m in load_session(loop.session_id)['messages'] if m.get('answer_ref')==reference)
-        assert '/?session_id='+loop.session_id+'&reply_id='+terminal['reply_id'] in current['body']
+        assert any(row['kind'] == 'continuation' and row.get('reply_id') == terminal['reply_id']
+                   and row.get('answer_ref') == reference for row in current['render_trace'])
         assert '30.0 CNY' in old['body']
         assert any(c['value']==30 and c['unit']=='CNY' for c in current['source_snapshot']['claims'])
 
@@ -126,7 +127,8 @@ def test_ac25_normal_reuse_continues_original_unit_without_recomputation(engine,
     assert answer['requirement_outcomes'][0]['status'] == 'answered'
     first_message = next((m for m in saved['messages'] if m.get('answer_ref', {}).get('answer_id') == first['answer_id']))
     assert '30.0 CNY' in first['body'] and read_answer(loop.session_id, first_message['answer_ref']) == first
-    assert '/?session_id=' + loop.session_id + '&reply_id=' + first_message['reply_id'] in answer['body']
+    assert any(row['kind'] == 'continuation' and row.get('reply_id') == first_message['reply_id']
+               and row.get('answer_ref') == first_message['answer_ref'] for row in answer['render_trace'])
     assert any((m.get('answer_ref') == first_message['answer_ref'] and m['content'] == first['body'] for m in cold['messages']))
 
 
@@ -294,7 +296,8 @@ def test_ac25_normal_append_and_multisource_original_unit_continuity(engine, tmp
         assert any((c['value'] == 15 and c['unit'] == 'CNY' and (c['target'].get('statistic') == 'mean') for c in mean_claims))
     else:
         assert model.calls == ['continue_analysis'] and '混合源单位' in answer['body'] and (answer['requirement_outcomes'][0]['status'] != 'answered')
-        assert '/?session_id=' + loop.session_id + '&reply_id=' + first_message['reply_id'] in answer['body']
+        assert any(row['kind'] == 'continuation' and row.get('reply_id') == first_message['reply_id']
+               and row.get('answer_ref') == first_message['answer_ref'] for row in answer['render_trace'])
         assert all((not (c['scope']['dataset'] == 'sales_b' and c.get('target', {}).get('statistic') == 'sum' and (c['value'] is not None)) for c in old_claims))
 
 
@@ -395,7 +398,8 @@ def test_ac25_normal_compare_multisource_window_proofs_survive_original_replan(e
     _ac25_assert_window_proofs(first, receipts, True)
     first_message = next((m for m in cold['messages'] if m.get('answer_ref', {}).get('answer_id') == first['answer_id']))
     assert first_message['content'] == first['body']
-    assert '/?session_id=' + loop.session_id + '&reply_id=' + first_message['reply_id'] in answer['body']
+    assert any(row['kind'] == 'continuation' and row.get('reply_id') == first_message['reply_id']
+               and row.get('answer_ref') == first_message['answer_ref'] for row in answer['render_trace'])
     from data_agent.agent.publication.native import resolve_native_products
     with use_agent_context(loop.context):
         assert read_answer(loop.session_id, first_message['answer_ref']) == first

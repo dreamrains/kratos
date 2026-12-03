@@ -705,6 +705,35 @@ function acceptedHostChartLinksRenderAtTheirExactBodyPosition() {
   assert(!app._replaceChartReferences(body, { content: body, artifacts: [] }).includes('<iframe'));
   // A document artifact is still a link, even when its path ends with html.
   assert(!app._replaceChartReferences(body, { content: body, artifacts: [{...own, type:'report'}] }).includes('<iframe'));
+
+  const prefix = '数据趋势 📊\n\n';
+  const chartText = '来源：原表\n\n原图';
+  const anchorText = '查看已交付的结果与口径';
+  const separator = '\n\n';
+  const csvText = '每周数据';
+  const official = [prefix + chartText, anchorText, csvText].join(separator);
+  const chartStart = Array.from(prefix).length;
+  const chartEnd = chartStart + Array.from(chartText).length;
+  const anchorStart = chartEnd + separator.length;
+  const anchorEnd = anchorStart + Array.from(anchorText).length;
+  const csvStart = anchorEnd + separator.length;
+  const data = {id:'csv',type:'download',path:'sessions/session-a/output/weekly.csv'};
+  const accepted = {
+    answerId:'official', content:official,
+    acceptedChartArtifacts:[{...own,id:'chart'},data],
+    replyPlacements:[
+      {start:chartStart,end:chartEnd,artifact_id:'chart'},
+      {start:anchorStart,end:anchorEnd,reply_id:'original reply'},
+      {start:csvStart,end:Array.from(official).length,artifact_id:'csv'},
+    ],
+  };
+  const positioned = app._placeAcceptedReferences(official, accepted);
+  assert(positioned.includes(prefix) && positioned.includes('来源：原表'));
+  assert(positioned.indexOf('<iframe') < positioned.indexOf(anchorText));
+  assert(positioned.includes('/?session_id=session-a&amp;reply_id=original+reply'));
+  assert(positioned.includes('/api/files/sessions/session-a/output/weekly.csv'));
+  assert(positioned.indexOf(anchorText) < positioned.indexOf('下载文件'));
+  assert(!app._placeAcceptedReferences(official, {...accepted,acceptedChartArtifacts:[]}).includes('<iframe'));
 }
 
 

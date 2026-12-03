@@ -36,7 +36,7 @@ def test_run_python_blocks_pandas_and_numpy_io_and_emits_replay_receipt(engine):
 
 def test_compaction_deterministically_carries_identity_and_user_obligations(tmp_path,monkeypatch):
     from data_agent.config import get_config
-    from data_agent.session.history import read_canonical_prefix
+    from data_agent.session.history import _history_sha256
     monkeypatch.setattr(get_config(),'sessions_dir',tmp_path/'sessions')
     messages=[{'role':'user','content':'dataset=orders; version_id=v17; fingerprint=abc123'},
         {'role':'assistant','content':'ack'},
@@ -53,12 +53,12 @@ def test_compaction_deterministically_carries_identity_and_user_obligations(tmp_
     client=Client();state=CompactState()
     result=compact_history('slice5',client,messages,state,token_threshold=100)
     assert state.has_compacted and len(result)<len(messages) and len(client.requests)==1
-    marker=result[0];reference=marker['canonical_transcript'];stop=reference['early_range']['stop']
-    original=read_canonical_prefix('slice5',reference,marker)
-    assert original==messages[:stop] and original+result[1:]==messages
+    stop = state.covered_count
+    original = messages[:stop]
+    assert state.covered_sha256 == _history_sha256(original) and original+result[1:]==messages
     original_text='\n'.join(m['content'] for m in original)
     assert 'version_id=v17' in original_text and '不得把旧数据当作当前证据。' in original_text
     offered=json.loads(client.requests[0]['messages'][-1]['content'])['messages']
     assert offered==messages[:stop]
-    # This is exact archive/summarizer supply evidence, not proof that a main
+    # This is exact canonical/summarizer supply evidence, not proof that a main
     # SDK later selected these members or delivered an AcceptedAnswer.

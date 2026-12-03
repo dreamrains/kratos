@@ -163,6 +163,15 @@ def _start_analysis_parameters():
             'items':{'type':'string','minLength':1}}}}
 
 
+def _start_source_identities(workspace, datasets):
+    from data_agent.agent.publication.contracts import ContractError
+
+    identities = {name: workspace._publication_data_identity(name) for name in datasets}
+    if not identities or not all(identities.values()):
+        raise ContractError('business_source_missing', '新业务须绑定明确、真实加载的当前来源。',
+                            fault_scope='call', recoverability='correct_proposal')
+    return identities
+
 
 @registry.register(name='start_analysis',description='可选：明确本原问的业务来源。普通明确计算直接调用工具，无须start：首个数据工具调用自动把本请求绑定为自身业务并记录实际来源身份。登记不授执行权，也不登记结果义务；完整原问由一次审核对照。',
     declare=lambda context,args:operation_deliveries(context,args,'start_analysis'),
@@ -180,9 +189,7 @@ def start_analysis(datasets: list[str]) -> str:
             or any(r.get('tool_name')=='start_analysis' and r.get('request_requirement_id')==root['id']
                    for r in loop.context.analysis_state.tool_receipts)):
         raise ContractError('business_already_bound','本原请求已登记业务关系，不能再次新建。')
-    identities={n:loop.context.workspace._publication_data_identity(n) for n in datasets}
-    if not datasets or any(not v for v in identities.values()):
-        raise ContractError('business_source_missing','新业务须绑定明确、真实加载的当前来源。')
+    identities = _start_source_identities(loop.context.workspace, datasets)
     if any(identities.get(name)!=identity for name,identity in root.get('source_data_identities',{}).items()):
         raise ContractError('business_source_binding','明确业务范围不能丢弃或改写本原问已经使用的来源版本。')
     def mutate(current):

@@ -38,15 +38,10 @@ def original_completion_slot(view):
 class ContentOnlyContinuation(_NativeProductModel):
     def __init__(self, content, *, missing_result=False, reject_text=False, deliver_median=False,
                  pending_original=False):
-        continuation = ({'obligations':[{'kind':'measurement','source_ref':'$original_message',
-            'scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'50%'}}]}
-            if deliver_median else {})
-        super().__init__('', None, None, None, [], [('continue_analysis', continuation)],
+        super().__init__('', None, None, None, [], [('continue_analysis', {})],
             terminal_content=[{'purpose':'interpretation', 'text':content}], product_filters=[],
             expected_root_kind='result' if missing_result else 'explanation',
-            expected_result_available=False if missing_result else None,
-            
-            review_proposals=continuation.get('obligations',()))
+            expected_result_available=False if missing_result else None)
         self.submissions = []
         self.main_views = []
         self.main_messages = []
@@ -72,6 +67,26 @@ class ContentOnlyContinuation(_NativeProductModel):
             assert any(c['target'].get('statistic')=='sum' and c['target'].get('metric')=='amount' and c['value']==180
                        for c in original['claims'])
             self.read_original=original
+            if self.deliver_median:
+                from data_agent.llm.client import Response, ToolCall
+
+                if not hasattr(self, 'statistics_source'):
+                    details, = view['product_details']
+                    self.statistics_source = details['result_ref'], details['file_sha256']
+                path, sha = self.statistics_source
+                for message in messages[view['request_source']['text_in_history']:]:
+                    if message.get('tool_call_id') != 'read_original_statistics':
+                        continue
+                    page = json.JSONDecoder().raw_decode(message['content'])[0]
+                    assert page['schema_version'] == 'file_page.v1'
+                    assert (page['path'], page['sha256'], page['offset'], page['next_offset']) == (path, sha, 0, None)
+                    self.original_statistics = json.loads(page['content'])
+                    break
+                else:
+                    assert any(row['result_ref'] == path for row in view['deferred_details'])
+                    self.calls.append('read_file')
+                    return Response(tool_calls=[ToolCall('read_original_statistics', 'read_file',
+                        {'path': path, 'expected_sha256': sha})])
         response = super().chat(*args, **kwargs)
         if '</accepted_answer_contract>\n' in system and not response.tool_calls and response.text:
             from tests.support.markdown_emitter import markdown_from_typed
@@ -90,15 +105,16 @@ class ContentOnlyContinuation(_NativeProductModel):
                 before,after=prose.split('180')
                 runs=[{'text':before},{'ref':ref},{'text':after}]
                 if self.deliver_median:
-                    # The new obligation may offer the actual existing
-                    # median; the old published sum opens no private field.
+                    # A complete read of the receipt opens its current eligible fields.
                     median_ids={row['ref'] for row in model_product_slots(view).values()
                         if row['kind']=='claim' and row.get('target',{}).get('statistic')=='50%'
                         and row['target'].get('metric')=='amount'}
                     median_ref,=[key for key,row in _current_answer_references(view).items() if row.get('claim_id') in median_ids and row.get('path')==[]]
-                    assert _current_answer_references(view)[median_ref]['value']==15
-                    prefix,suffix=after.split('15')
-                    runs=[{'text':before},{'ref':ref},{'text':prefix},{'ref':median_ref,'display':{'style':'raw','decimals':0}},{'text':suffix}]
+                    stats, = (row['stats'] for row in self.original_statistics['field_statistics']
+                              if row['name'] == 'amount')
+                    assert _current_answer_references(view)[median_ref]['value'] == stats['50%'] == 15
+                    prefix,suffix=after.split('15.0')
+                    runs=[{'text':before},{'ref':ref},{'text':prefix},{'ref':median_ref},{'text':suffix}]
                 content=[{'purpose':'interpretation','runs':runs}, *extra]
             if self.reject_text:
                 content.append({"purpose": "interpretation", "text": UNSUPPORTED_METHOD})
@@ -125,7 +141,7 @@ class ContentOnlyContinuation(_NativeProductModel):
             if part['kind']=='text' and part['text']==MISSING_MEDIAN:
                 # Independent original oracle: source_page exposes only the
                 # published sum. The positive follow-up below separately proves
-                # that a new median obligation offers and reviews the real 15.
+                # that opening the receipt offers and reviews the real 15.
                 assert self.withheld_median['target']['statistic']=='50%'
                 assert self.withheld_median['target']['metric']=='amount' and self.withheld_median['value']==15
                 doc['decisions'][slot]={'disposition':'gap','reason':'原回执已有中位数，尚未交付不能说成尚未计算。'}
@@ -149,7 +165,7 @@ class ContentOnlyContinuation(_NativeProductModel):
 
 def latest_prose(submission,view):
     return ''.join(part['text'] if 'text' in part else ''.join(
-        run['text'] if 'text' in run else str(int(_current_answer_references(view)[run['ref']]['value']))
+        run['text'] if 'text' in run else str(_current_answer_references(view)[run['ref']]['value'])
         for run in part['runs']) for part in submission['content'])
 
 
@@ -308,23 +324,27 @@ def test_completed_continuation_does_not_reuse_changed_source(engine, monkeypatc
     backup, = backups
     original_sha = sha256(backup.read_bytes()).hexdigest()
     identity = loop.context.workspace._publication_data_identity('orders')
-    # Synthesis task phases have exited. A content-only continuation still
-    # grants no model input/write action; exercise that real dispatch boundary
-    # rather than treating the host's storage facade as a model tool.
+    # The real continuation performs no write. Independent probes exercise
+    # exact input grants and a foreign output owner at the physical boundary.
     from tests.support.publication_runtime import native_tool_receipt
     unapproved=cfg.workspace_resolved/'unapproved-replacement.csv'
     unapproved.parent.mkdir(parents=True,exist_ok=True)
     pd.DataFrame({'amount':[900]}).to_csv(unapproved,index=False)
     receipts_before=deepcopy(loop.context.analysis_state.tool_receipts)
-    for tool,args in [
-        ('load_data',{'source':str(unapproved),'name':'orders'}),
-        ('reload_data',{'source':str(unapproved),'name':'orders'}),
-        ('export_data',{'name':'orders','path':str(cfg.workspace_resolved/'unapproved-output.csv'),'fmt':'csv'}),
+    assert 'export_data' not in model.calls
+    for tool,args,reason in [
+        ('load_data',{'source':str(unapproved),'name':'orders'},'file_not_granted'),
+        ('reload_data',{'source':str(unapproved),'name':'orders'},'file_not_granted'),
     ]:
         receipt,result=native_tool_receipt(loop,'registry',tool,args)
-        assert not receipt and result['error_type']=='execution_not_authorized',result
+        assert not receipt and result['error_type']==reason,result
+    foreign = cfg.sessions_resolved / 'independent' / 'output' / 'unapproved-output.csv'
+    receipt, result = native_tool_receipt(loop, 'registry', 'export_data', {
+        'name': 'orders', 'path': 'sessions/independent/output/unapproved-output.csv', 'fmt': 'csv',
+    })
+    assert not receipt and '导出目标越界' in result.get('error', ''), result
     assert loop.context.analysis_state.tool_receipts==receipts_before
-    assert not (cfg.workspace_resolved/'unapproved-output.csv').exists()
+    assert not foreign.exists()
     assert loop.context.workspace._publication_data_identity('orders') == identity
     assert sha256(backup.read_bytes()).hexdigest()==original_sha
     assert persisted_receipt_identity_matches(loop.session_id, 'orders', identity)
@@ -448,6 +468,9 @@ def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor
     from tests.test_n2_multiturn_context import fixed_client
     sdk_requests = []
     _, owner, reference, old, old_bytes = completed_original(loop, cfg, sdk_requests=sdk_requests)
+    original_reply_id, = (message['reply_id'] for message in load_canonical_history(loop.session_id).messages
+                          if message.get('answer_ref') == reference)
+    assert original_reply_id.startswith('reply_180')
     anchors = []
     prompts = ("好的，继续。", "继续查看原结果。")
     for prompt in prompts:
@@ -458,7 +481,8 @@ def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor
         result = observed_turn(loop,prompt)
         assert len(loop.context.analysis_state.accepted_answers) == prior_count + 1, result
         answer = read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
-        assert '?session_id=' in answer['body'] and 'reply_id=reply_180' in answer['body']
+        assert any(row['kind'] == 'continuation' and row.get('reply_id') == original_reply_id
+                   and row.get('answer_ref') == reference for row in answer['render_trace'])
         row = next(r for r in answer['source_snapshot']['requirements'] if r['id']==owner)
         carried = row.get('prior_deliveries') or []
         assert carried, row
@@ -492,7 +516,8 @@ def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor
     query = CanonicalAnswerOrigins(loop.context.analysis_state,
         lambda ref: read_answer(loop.session_id, ref), sessions_root=cfg.sessions_resolved)
     original_reply = next(i for i, m in enumerate(messages) if m.get('answer_ref') == reference)
-    assert '/?session_id='+loop.session_id+'&reply_id='+messages[original_reply]['reply_id'] in rewritten['body']
+    assert any(row['kind'] == 'continuation' and row.get('reply_id') == messages[original_reply]['reply_id']
+               and row.get('answer_ref') == reference for row in rewritten['render_trace'])
     later_reply = next(i for i, m in enumerate(messages)
                        if m.get('answer_id') == answer['answer_id'] and m.get('answer_ref'))
     assert any(origin.message == messages[later_reply] for origin in query.scan(messages))
@@ -539,19 +564,22 @@ def completed_confirmed_original(engine, monkeypatch):
     from data_agent.agent import loop as loop_module
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.test_native_business_contracts import PublicModel
     loop, cfg = engine
     seed(loop)
     monkeypatch.setattr(loop_module, '_interaction_mode', 'web')
     original = '报告 orders 全表 amount 合计；先确认此必要口径，再执行。'
-    scope = {'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
-    model = PublicModel([('start_analysis',{'datasets':['orders']}),
-        ('ask_user_question',{'question':'确认原 amount 合计口径后执行。'}),
-        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})])
-    model.content = original
-    model.necessary_scope_proposal = {'results':[{'source_ref':'$original_message',
-        'meaning':'orders 全表 amount 合计','scope':deepcopy(scope)}],
-        'explicit_limit_refs':['$original_message']}
+    model = _NativeProductModel('', 'orders', None, None, [], [
+        ('start_analysis', {'datasets': ['orders']}),
+        ('ask_user_question', {
+            'question': '确认原 amount 合计口径后执行。',
+            'confirmation_type': 'metric_scope',
+            'blocking_reason': '用户指定先确认全表 amount 合计的口径，再执行。',
+            'options': [{'label': '确认全表原值合计', 'value': 'confirm_scope'},
+                        {'label': '暂不计算，修改口径', 'value': 'revise_scope'}],
+        }),
+        ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}),
+    ], batch_actions=False, review_original=original,
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum','metric':'amount'}])
     loop.client = loop.auxiliary_llm_client = model
     suspended = observed_turn(loop,original)
     assert isinstance(suspended, SuspendedForConfirmation), suspended
@@ -563,14 +591,13 @@ def completed_confirmed_original(engine, monkeypatch):
     reference = deepcopy(state.accepted_answers[-1])
     answer = read_answer(loop.session_id, reference)
     owner = state.active_business_requirement_id
-    requirement = next(r for r in answer['source_snapshot']['requirements'] if r['id']==owner)
     assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered', result
-    assert requirement['required_delivery_contracts'] == [{'id':requirement['necessary_scope']['results'][0]['need_id'],
-        'requirement_id':owner,'kind':'measurement','label':'orders 全表 amount 合计','scope':scope}]
-    assert requirement['claim_ids']
+    assert any(ref['confirmation_id'] == record.confirmation_id for ref in answer['source_snapshot']['confirmation_refs'])
+    selected = {row['ref'] for row in answer['render_trace']
+                if row['kind'] == 'claim' and row['disposition'] == 'accepted'}
     actual={c['id']:c for c in answer['source_snapshot']['claims']}
-    assert all(actual[cid]['target']['statistic']=='sum' and actual[cid]['value']==180
-        for cid in requirement['claim_ids'])
+    assert len(selected) == 1 and all(actual[cid]['target']['statistic']=='sum' and actual[cid]['value']==180
+        for cid in selected)
     # The confirmed sum is a closed actual delivery. The approved whole-request
     # policy still reviews the original wording once; it does not re-author a
     # business-obligation proposal or let a scope card waive unmentioned work.
@@ -584,12 +611,21 @@ def completed_confirmed_original(engine, monkeypatch):
 
 class ContentOnlyContinuationWithProducer(ContentOnlyContinuation):
     def __init__(self):
-        super().__init__('本轮另一次同口径读取不改变原已完成交付。', missing_result=True)
+        super().__init__('本轮另一次同口径读取不改变原已完成交付。')
         self.batch_actions = True
+        self.review_originals.add('报告 orders 全表 amount 合计；先确认此必要口径，再执行。')
+        self.product_filters = [{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'rows'}]
         self.actions.extend([
             ('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']}),
             ('describe_dataset', {'name':'orders','record_count':True,'sum_columns':[]}),
         ])
+
+    def chat(self, *args, **kwargs):
+        response = _NativeProductModel.chat(self, *args, **kwargs)
+        if '</accepted_answer_contract>\n' in kwargs.get('system', args[1] if len(args) > 1 else ''):
+            if response.text and not response.tool_calls:
+                self.submissions.append(response.text)
+        return response
 
 
 def test_completed_original_survives_another_real_same_scope_producer(engine, monkeypatch):
@@ -614,17 +650,17 @@ def test_completed_original_survives_another_real_same_scope_producer(engine, mo
     produced = receipts[0]
     assert produced['arguments']['record_count'] is True and not produced['arguments']['sum_columns']
     assert len(model.audit_requests)==1 and len(model.submissions)==1
-    assert current['claim_ids'] == prior['claim_ids']
     old_products = {c['id']:c for c in old['source_snapshot']['claims']}
     current_products = {c['id']:c for c in latest['source_snapshot']['claims']}
-    original_sum, = [old_products[c] for c in prior['claim_ids'] if old_products[c]['target']['statistic']=='sum']
+    accepted_old = {row['ref'] for row in old['render_trace']
+                    if row['kind'] == 'claim' and row['disposition'] == 'accepted'}
+    original_sum, = [old_products[c] for c in accepted_old if old_products[c]['target']['statistic']=='sum']
     assert original_sum['value'] == 180
     assert current_products[original_sum['id']] == original_sum
     added_count, = [c for c in current_products.values() if c['target'].get('statistic')=='rows']
     assert added_count['value'] == 12
     assert added_count['basis_refs'][0]['data_identities'] == original_sum['basis_refs'][0]['data_identities']
     assert added_count['basis_refs'][0]['receipt_id'] == produced['id']
-    assert current['required_delivery_contracts']==prior['required_delivery_contracts']
     assert continuation_requirement_identity(current)==continuation_requirement_identity(prior)
     carried_current, = current['prior_deliveries']
     assert carried_current['answer_ref']==reference
@@ -632,8 +668,9 @@ def test_completed_original_survives_another_real_same_scope_producer(engine, mo
                 if o['requirement_id']==owner)==next(o for o in old['requirement_outcomes']
                                                     if o['requirement_id']==owner)
     assert next(o for o in latest['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered'
-    assert all(owner not in p['requirement_ids'] for p in model.host_review_requests[0]['parts'] if p['kind']=='request')
-    assert not any(t['kind'] in {'claim','artifact','effect'} and t['disposition']=='accepted' for t in latest['render_trace'])
+    current_products = {t['ref'] for t in latest['render_trace']
+                        if t['kind'] in {'claim','artifact','effect'} and t['disposition']=='accepted'}
+    assert current_products == {added_count['id']}
     assert read_answer(loop.session_id,reference)==old
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original_bytes
 
@@ -671,7 +708,7 @@ def test_original_median_followup_explicitly_delivers_existing_field_without_rec
     loop,cfg=engine
     original,owner,reference,old,old_bytes=completed_original(loop,cfg)
     request='继续，并报告尚未计算的 amount 中位数。'
-    prose='原合计为180；原回执也已计算amount中位数为15，本轮复述该原值，不新增计算。'
+    prose='原合计为180；原回执也已计算amount中位数为15.0，本轮复述该原值，不新增计算。'
     measured,=[c for c in old['source_snapshot']['claims'] if c['target'].get('statistic')=='50%' and c['target'].get('metric')=='amount']
     assert measured['value']==median([10]*6+[20]*6)==15
     computations=[r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset']
@@ -681,16 +718,21 @@ def test_original_median_followup_explicitly_delivers_existing_field_without_rec
     result=observed_turn(loop,request)
     state=loop.context.analysis_state;answer=read_answer(loop.session_id,state.accepted_answers[-1])
     (tmp_path/'original-median-positive.json').write_text(json.dumps({'original':old,'request':request,'main_views':model.main_views,
-        'host_reviews':model.host_review_requests,'wire_reviews':model.audit_requests,'answer':answer},ensure_ascii=False,indent=2),encoding='utf-8')
+        'wire_reviews':model.audit_requests,'answer':answer},ensure_ascii=False,indent=2),encoding='utf-8')
     assert [r['id'] for r in state.tool_receipts if r['tool_name']=='describe_dataset']==computations
     assert [call for call in model.calls if call not in {'read_file','tool_search'}]==['continue_analysis']
     assert len(model.submissions)==len(model.audit_requests)==1
+    assert answer['answer_id'] != old['answer_id']
     assert latest_prose(model.submissions[0],model.main_views[-1])==prose
     assert prose in answer['body']==result.content and '尚未计算' not in answer['body']
     assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
     accepted={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
     sum_ids={c['id'] for c in old['source_snapshot']['claims'] if c['target'].get('statistic')=='sum' and c['target'].get('metric')=='amount'}
     assert accepted==sum_ids|{measured['id']} and len(accepted)==2
+    published_median, = (c for c in answer['source_snapshot']['claims'] if c['id'] == measured['id'])
+    assert published_median == measured
+    assert measured['basis_refs'][0]['receipt_id'] == computations[0]
+    assert measured['basis_refs'][0]['result_path'] == ['field_statistics', 0, 'stats', '50%']
     assert len(old['source_snapshot']['claims'])>len(accepted)
     assert read_answer(loop.session_id,reference)==old and (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==old_bytes
     saved=next(m for m in reversed(load_session(loop.session_id)['messages']) if m.get('answer_id')==answer['answer_id'])

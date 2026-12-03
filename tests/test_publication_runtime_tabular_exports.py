@@ -594,7 +594,7 @@ def test_export_working_destination_cannot_replace_originals_and_later_legal_exp
     import json
     import pandas as pd
     from data_agent.llm.client import ToolCall
-    from data_agent.agent.compact import write_transcript
+    from tests.support.fixed_compaction import archived_transcript
     from data_agent.session.history import list_artifacts,register_artifact
     from data_agent.web.app import create_app
     from tests.test_completed_business_continuation import completed_original
@@ -616,7 +616,7 @@ def test_export_working_destination_cannot_replace_originals_and_later_legal_exp
     assert pd.read_csv(published)['amount'].tolist()==[10,20]
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
     if target=='proof':path=own/receipt['detail_ref']['path']
-    elif target=='transcript':path=write_transcript(loop.session_id,loop.messages)
+    elif target=='transcript':path=archived_transcript(loop.session_id,loop.messages)
     elif target=='answer':path=own/original_answer[0]['path']
     elif target=='registered_copy':
         path=own/'output'/'working.csv'

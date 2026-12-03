@@ -145,7 +145,7 @@ def test_old_session_is_readonly_at_api_manager_and_direct_loop(engine):
     from data_agent.session.history import save_session,load_canonical_history
     from data_agent.agent.publication.runtime import ReadOnlySessionError
     loop,_=engine
-    save_session([{"role":"user","content":"原问题"},{"role":"assistant","content":"原回答"}],loop.session_id,merge_protect=False)
+    save_session([{"role":"user","content":"原问题"},{"role":"assistant","content":"原回答"}],loop.session_id)
     before=load_canonical_history(loop.session_id)
     manager=AgentManager(client_factory=lambda **kw: (_ for _ in ()).throw(AssertionError("No client created for old session")))
     with pytest.raises(ReadOnlySessionError): manager.get_or_create(loop.session_id)
@@ -453,7 +453,7 @@ def test_curve_scale_original_confirmation_survives_compaction(engine):
     from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.agent.compact import compact_history,CompactState
-    from data_agent.session.history import load_canonical_history,save_session
+    from data_agent.session.history import load_canonical_history,save_session,save_model_context
     from data_agent.agent.publication.native import resolve_native_products
     import pandas as pd
     loop,cfg=engine
@@ -462,9 +462,11 @@ def test_curve_scale_original_confirmation_survives_compaction(engine):
     service,candidate=_current_curve_mapping(loop)
     service.respond(loop.session_id,candidate.confirmation_id,"fraction",service.checkpoint(loop.session_id).version,"scale_answer")
     for i in range(12): loop.messages.extend([{"role":"assistant","content":"已说明方法及其适用限制。"*80},{"role":"user","content":"后续咨询"+str(i),"request_id":"later_"+str(i)}])
-    compacted=compact_history(loop.session_id,SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text="只保留方法摘要。")),loop.messages,CompactState())
-    save_session(compacted,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
-    loop.messages = load_canonical_history(loop.session_id).messages
+    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA})
+    base = load_canonical_history(loop.session_id)
+    compact_state = CompactState()
+    compact_history(loop.session_id,SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text="只保留方法摘要。")),base.messages,compact_state)
+    save_model_context(loop.session_id, compact_state, base)
     from data_agent.agent.request_context import bind_confirmation_request
     # Resume the original card's request, as the actual typed control response
     # does. The later independent consultation is not that card's owner.
@@ -481,10 +483,11 @@ def test_curve_scale_original_confirmation_survives_compaction(engine):
         point=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c["basis_refs"][0]["result_path"]==["points",6,"y"])
         assert point["unit"] is None and point["value"]==.1
     with bind_confirmation_request(loop.session_id,root['source_message_ref']):
-        archive=cfg.sessions_resolved/loop.session_id/"transcripts"/compacted[0]["canonical_transcript"]["filename"]
-        archive.write_text("tampered",encoding="utf-8")
+        current = load_canonical_history(loop.session_id)
+        compact_state.covered_sha256 = "sha256:" + "0" * 64
+        save_model_context(loop.session_id, compact_state, current)
         point=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c["basis_refs"][0]["result_path"]==["points",6,"y"])
-        assert point["unit"] is None and point["value"]==.1
+        assert point["unit"]=="proportion" and point["value"]==.1
 
 
 @pytest.mark.parametrize("fault",[None,"save_failure"])

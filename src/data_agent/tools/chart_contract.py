@@ -77,7 +77,7 @@ CHART_TEXT_DEFAULTS = {
     'unknown_groups_label': '未知组',
     'known_group_counts_note': '已知组有效观测数见悬浮信息。',
     'exploratory_note': '探索图：未绑定正式证据',
-    'result_bound_note': '计算绑定图：结论验证状态见工作台',
+    'result_bound_note': '图中数值来自本次计算，结论及适用范围见正式答复',
     'value_axis_label': 'Value',
     'normalized_axis_label': 'Normalized value',
     'index100_axis_label': 'Index',
