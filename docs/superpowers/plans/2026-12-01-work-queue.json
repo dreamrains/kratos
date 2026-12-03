@@ -5,6 +5,13 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
+      "id": "Q17-A",
+      "serves": "阶段 A、D12、发布 PRD §7",
+      "action": "按重新实施设计替换止损交付与状态呈现，重写阶段测试",
+      "entry": "[阶段 A 重新实施设计](../specs/2026-12-04-stage-A-stop-loss-execution-design.md)、[阶段范围](#q17-stage-a)",
+      "criterion": "设计经确认；止损按已有产物交付且不新增派发；已审组成不丢失；停止原因可见；发布失败留真实原因；新测试套件与原件回放通过"
+    },
+    {
       "id": "Q17-PERSIST",
       "serves": "会话持久化、原附录 B.2、M03—M06",
       "action": "细化并确认持久化包执行规格，再迁移会话持久化及其正常和回退消费者",
@@ -48,11 +55,6 @@
     }
   ],
   "closed": [
-    {
-      "id": "Q17-A",
-      "what": "T1—T11 同候选本地出口通过。D12 保仍获授权的结果、必要口径和同次已审且仍适用的具名缺项。Flash 正例按正式身份读回七项数值及阶段降幅、趋势、渠道判断和区分性下一步的缺项。审核诊断与一般开放正文留内部。截止后的模型调用、工具派发和重算增量为零。T8 直接核原问状态及正式图文件读回。真实 Provider 自然验收依后续出口。",
-      "evidence": "`test_q17_stage_a_stop_loss` 及 [执行归档](../../audit/2026-12-01-plan-section7-execution-history.md)中的 T10 已审缺项复审、独立 SDK／HTTP／Edge 证据"
-    },
     {
       "id": "P1-07 来源直授",
       "what": "有效票据可加载，跨会话、坏字节及四类未获准入口有零候选字节读取的局部证据。带可核摘要的同路径漂移已有拒绝见证。无摘要记录并存、静态目录及当前热读的版本身份待核。",
