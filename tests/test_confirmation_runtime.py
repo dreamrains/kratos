@@ -1131,7 +1131,6 @@ def _question_occurrence(loop, content, *, requirement_ids=(), delivery=None):
     loop._auto_save()
     loop._reset_turn_tracking()
     reopened=AgentLoop(client=object(),session_id=loop.session_id)
-    reopened.messages=deepcopy(loop.messages);reopened._last_jsonl_idx=len(reopened.messages)
     with use_agent_context(reopened.context):
         reopened._restore_workspace()
         root=unit_request(reopened,content,delivery)

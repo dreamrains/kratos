@@ -220,7 +220,6 @@ def test_unbound_session_state_and_artifacts_use_global_sessions_dir(tmp_path):
     try:
         sid = save_session([{"role": "user", "content": "hello"}], "unbound_session")
         loaded = load_session(sid)
-        loop.messages=loaded['messages'];loop._last_jsonl_idx=len(loop.messages)
         assert loaded["project_name"] is None
         assert "object_name" not in loaded
 

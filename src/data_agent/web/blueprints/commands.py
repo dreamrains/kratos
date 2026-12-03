@@ -127,7 +127,6 @@ def compact_context():
 
     written = load_canonical_history(session_id)
     agent_loop.messages[:] = written.messages
-    agent_loop._last_jsonl_idx = len(agent_loop.messages)
     agent_loop._compact_state = candidate_state
     agent_loop.invalidate_prompt_cache()
 

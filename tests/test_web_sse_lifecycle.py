@@ -104,6 +104,51 @@ const completeSSE = [
   'event: turn_end\ndata: {"session_id":"session-a","status":"completed"}\n\n',
 ];
 
+async function queuedAttachmentKeepsItsOwnerAfterPendingMigration() {
+  const app = makeApp();
+  let allowFirstResponse, finishQueued, queuedResponse;
+  const firstResponse = new Promise(resolve => { allowFirstResponse = resolve; });
+  const queuedTerminal = new Promise(resolve => { finishQueued = resolve; });
+  const queuedStarted = new Promise(resolve => { queuedResponse = resolve; });
+  const posts = [];
+  fetchImpl = async (url, request) => {
+    if (url !== '/api/chat') return jsonResponse({messages:[],run_state:{status:'idle'}});
+    posts.push(JSON.parse(request.body));
+    if (posts.length === 1) {
+      await firstResponse;
+      return streamResponse([
+        'event: turn_start\ndata: {"session_id":"session-a","turn_id":"first"}\n\n',
+        'event: turn_end\ndata: {"session_id":"session-a","turn_id":"first","status":"completed"}\n\n',
+      ]);
+    }
+    queuedResponse();
+    await queuedTerminal;
+    return streamResponse(completeSSE, 'session-a');
+  };
+  app.inputText = 'first question';
+  const initial = app.sendMessage();
+  assert.strictEqual(app.currentSessionId, '_pending_');
+  app.uploadedFiles = [{upload_id:'ticket-a',filename:'source-a.csv'}];
+  app.showToast = () => {};
+  await app.sendMessage();
+  assert.strictEqual(app.uploadedFiles.length, 0);
+  assert.strictEqual(app.inputText, '');
+  assert.strictEqual(posts.length, 1);
+  app.currentSessionId = 'session-b';
+  app.inputText = 'unsubmitted input from B';
+  app.uploadedFiles = [{upload_id:'ticket-b',filename:'source-b.csv'}];
+  allowFirstResponse();
+  await queuedStarted;
+  assert.strictEqual(app.currentSessionId, 'session-b');
+  assert.strictEqual(posts[1].session_id, 'session-a');
+  assert.strictEqual(posts[1].message, '分析文件: source-a.csv');
+  assert.deepStrictEqual(posts[1].uploads,[{upload_id:'ticket-a',filename:'source-a.csv'}]);
+  assert.strictEqual(app.inputText, 'unsubmitted input from B');
+  assert.strictEqual(app.uploadedFiles[0].upload_id, 'ticket-b');
+  finishQueued();
+  await initial;
+}
+
 async function normalChatUsesOneCompletionRefresh() {
   const app = makeApp();
   const analysisCalls = [];
@@ -1173,6 +1218,7 @@ const scenarios = {
   accepted_reply_evidence: evidenceDetailsKeepTheExactAcceptedBodyAndRejectForeignOrLateViews,
   execution_notice: executionNoticesSurviveReplayWithoutDuplication,
   normal_chat: normalChatUsesOneCompletionRefresh,
+  queued_attachment_owner: queuedAttachmentKeepsItsOwnerAfterPendingMigration,
   upload_file_refs: uploadedFileReferencesAreAddedExactlyOnce,
   confirmation_resume: confirmationResumeUsesCompletionRefresh,
   chunked_sse: chunkedSSEPreservesEventStateAndFlushesEOF,
@@ -1211,6 +1257,7 @@ const scenarios = {
         "observer_confirmation_terminal",
         "resolved_confirmation_history",
         "normal_chat",
+        "queued_attachment_owner",
         "upload_file_refs",
         "terminal_before_eof",
         "silent_sse_recovery",

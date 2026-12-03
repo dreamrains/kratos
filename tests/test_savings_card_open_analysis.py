@@ -103,11 +103,31 @@ def test_original_savings_card_question_preserves_values_and_keeps_candidate_pri
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.context import use_agent_context
+    from data_agent.session import history
 
     def html_only(*args, **kwargs):
         raise OSError('Use the real HTML file in this witness')
 
     monkeypatch.setattr(Figure, 'to_image', html_only)
+    writes = []
+    open_original = Path.open
+
+    def observe_history_write(path, mode='r', *args, **kwargs):
+        if any(flag in mode for flag in ('w', 'a', 'x')) and path.parent.name == 'open_savings_card':
+            if path.name == 'conversation.jsonl' or path.name.startswith('conversation.json.'):
+                writes.append({'file': path.name, 'mode': mode})
+        return open_original(path, mode, *args, **kwargs)
+
+    write_snapshot = history._write_json_atomic
+    history_bytes = []
+
+    def observe_snapshot(path, value):
+        write_snapshot(path, value)
+        if path.parent.name == 'open_savings_card' and path.name == 'conversation.json':
+            history_bytes.append(path.stat().st_size)
+
+    monkeypatch.setattr(Path, 'open', observe_history_write)
+    monkeypatch.setattr(history, '_write_json_atomic', observe_snapshot)
     raw = (Path('reference/test_doc') / FILE).read_bytes()
     assert sha256(raw).hexdigest() == SOURCE_HASH
     frame = pd.read_excel(io.BytesIO(raw), dtype={'user_id': str})
@@ -137,12 +157,14 @@ def test_original_savings_card_question_preserves_values_and_keeps_candidate_pri
         assert ticket['sha256'] == 'sha256:' + SOURCE_HASH
         author.tickets = {'orders': ticket}
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': ORIGINAL, 'uploads': [ticket]}))
-        evidence = {'events': events, 'review': reviewer.audit_requests, 'calls': author.calls}
+        evidence = {'events': events, 'review': reviewer.audit_requests, 'calls': author.calls,
+                    'history_snapshot_bytes': history_bytes, 'history_opened_for_write': writes}
         (tmp_path / 'open-savings-card.json').write_text(json.dumps(evidence, ensure_ascii=False), encoding='utf-8')
         names = [event for event, _ in events]
         assert names.index('llm_call_start') < names.index('tool_call') < names.index('tool_result')
         assert 'suspended' not in names and 'draft_delta' not in names
         assert not any(word in json.dumps(events) for word in (PRIVATE, 'PRIVATE_DECLARATION', '[[value:private]]'))
+        assert history_bytes and all(item['file'] != 'conversation.jsonl' for item in writes)
         end, = [row for event, row in events if event == 'turn_end']
         if fault == 'save':
             assert len(attempted_save) == 1 and len(reviewer.audit_requests) == 1
@@ -192,19 +214,16 @@ def test_original_savings_card_question_preserves_values_and_keeps_candidate_pri
         assert any(m['progress_status'] == 'done' for m in process)
 
 
-@pytest.mark.parametrize('choice', ['listed_price', 'cash_receipt'])
-def test_savings_card_income_scope_uses_original_file_and_actual_confirmation(engine, choice):
-    from data_agent.agent.confirmation import runtime as confirmation_runtime
-    from data_agent.session.history import load_session
-    from data_agent.agent.publication.accepted_answers import read_answer
+INCOME_ORIGINAL = '按这份省钱卡订单计算收入。'
+INCOME_QUESTION = '本次的“收入”是售价列合计，还是扣除退款后的实际到账？'
 
-    original = '按这份省钱卡订单计算收入。'
-    question = '本次的“收入”是售价列合计，还是扣除退款后的实际到账？'
+
+def savings_card_income_clients(choice):
     allowed = choice == 'listed_price'
     explanation = ('按本次确认，仅汇总原售价列，合计 2502，单位未声明。'
                    if allowed else '本表没有实际到账或退款金额，无法计算实收。需要交易入账和退款明细。')
     actions = [('ask_user_question', {
-        'question': question, 'confirmation_type': 'metric_scope',
+        'question': INCOME_QUESTION, 'confirmation_type': 'metric_scope',
         'blocking_reason': '售价列与实际到账的口径不同，会改变收入结果。',
         'options': [{'label': '仅按售价列合计', 'value': 'listed_price'},
                     {'label': '按实际到账核实', 'value': 'cash_receipt'}],
@@ -213,9 +232,20 @@ def test_savings_card_income_scope_uses_original_file_and_actual_confirmation(en
         actions.append(('describe_dataset', {'name': 'orders', 'sum_columns': ['售价']}))
     author = _NativeProductModel(explanation, None, None, None, [], actions, batch_actions=False,
                                  terminal_content=[{'text': explanation}], product_filters=[])
-    reviewer = _NativeProductModel('', None, None, None, [], review_original=original,
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=INCOME_ORIGINAL,
                                    expected_result_available=allowed)
     reviewer.review_texts.add(explanation)
+    return author, reviewer, explanation
+
+
+@pytest.mark.parametrize('choice', ['listed_price', 'cash_receipt'])
+def test_savings_card_income_scope_uses_original_file_and_actual_confirmation(engine, choice):
+    from data_agent.agent.confirmation import runtime as confirmation_runtime
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+
+    allowed = choice == 'listed_price'
+    author, reviewer, explanation = savings_card_income_clients(choice)
     app, manager = _app(author, reviewer)
     sid = 'savings_card_income_' + choice
     raw = (Path('reference/test_doc') / FILE).read_bytes()
@@ -224,9 +254,9 @@ def test_savings_card_income_scope_uses_original_file_and_actual_confirmation(en
         ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), FILE)}).get_json()
         assert ticket['sha256'] == 'sha256:' + SOURCE_HASH
         author.tickets = {'orders': ticket}
-        initial = _events(http.post('/api/chat', json={'session_id': sid, 'message': original, 'uploads': [ticket]}))
+        initial = _events(http.post('/api/chat', json={'session_id': sid, 'message': INCOME_ORIGINAL, 'uploads': [ticket]}))
         card, = [row for event, row in initial if event == 'suspended']
-        assert card['question'] == question and {row['value'] for row in card['options']} == {'listed_price', 'cash_receipt'}
+        assert card['question'] == INCOME_QUESTION and {row['value'] for row in card['options']} == {'listed_price', 'cash_receipt'}
         loop = manager.get(sid)
         service = confirmation_runtime.confirmation_service(loop)
         before = service.checkpoint(sid)

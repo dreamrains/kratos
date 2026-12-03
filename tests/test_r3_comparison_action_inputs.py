@@ -211,8 +211,9 @@ def test_partial_user_span_never_turns_verified_numbers_into_action_coverage(eng
     assert partial not in answer["body"] and has_number(answer["body"], "net_contribution：后期", 595)
     assert answer["requirement_outcomes"][0]["status"]=="answered"
     assert answer["requirement_outcomes"][1]["status"]=="partial"
-    from data_agent.session.history import load_canonical_history,push_messages
-    push_messages(loop.session_id,[{"role":"user","content":"修改后的用户条件","request_id":"changed_rule"}])
+    from data_agent.session.history import load_canonical_history
+    from tests.support.publication_inputs import append_canonical_inputs
+    append_canonical_inputs(loop.session_id,[{"role":"user","content":"修改后的用户条件","request_id":"changed_rule"}])
     assert load_canonical_history(loop.session_id).revision!=snapshot.as_dict()["history_revision"]
     # Reusing the old closed-input draft against the new snapshot cannot grant coverage.
     changed=component_snapshot(loop)

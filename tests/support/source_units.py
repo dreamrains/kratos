@@ -64,7 +64,6 @@ def changed_original_data(loop,name,frame):
     reopened=AgentLoop(client=loop.client,session_id=loop.session_id,
         auxiliary_llm_client=loop.auxiliary_llm_client)
     reopened.messages=deepcopy(loop.messages)
-    reopened._last_jsonl_idx=len(reopened.messages)
     reopened._restore_workspace()
     with use_agent_context(reopened.context):
         yield reopened

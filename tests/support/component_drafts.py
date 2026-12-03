@@ -252,5 +252,4 @@ def persist_component_answer(loop, assistant_message, body):
         loop.context.analysis_state,answer,loop._component_history,loop._build_session_meta(),
         interrupt_event=loop._interrupt_event)
     loop.messages[:]=messages
-    loop._last_jsonl_idx=len(messages)
     loop._component_history=load_canonical_history(loop.session_id)

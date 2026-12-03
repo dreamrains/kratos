@@ -117,7 +117,6 @@ def test_normal_and_restored_managers_never_install_the_retired_upload_action(tm
                for name in ("conversation.json","analysis_state.json")}
     restored=manager.get_or_create(session_id=restored_sid)
     assert restored.messages==original_messages==history.messages
-    assert restored._last_jsonl_idx==len(original_messages)==1
     assert restored.context.analysis_state.goal=="original persisted recovery goal"
     assert restored.context.analysis_state.session_id==restored_sid
     after=load_canonical_history(restored_sid)

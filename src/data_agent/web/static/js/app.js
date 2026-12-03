@@ -765,42 +765,44 @@ function chatApp() {
         // --- Chat ---
 
         queuedInput: [],
-        _nextQueuedInput(sessionId) {
-            // A queued item belongs to the session it was written in and to the
-            // attachments staged at that moment. An item from another session
-            // stays queued; it is never sent into the wrong conversation.
-            this.queuedInput = this.queuedInput || [];
+        _drainQueuedInput(sessionId, state) {
+            if (state.isLoading || state._localStreamActive || state.readOnly
+                || !['completed', 'failed', 'cancelled', 'idle'].includes(state.runStatus)) return;
             const index = this.queuedInput.findIndex(item => item.sessionId === sessionId);
-            if (index < 0) return null;
-            return this.queuedInput.splice(index, 1)[0];
+            if (index < 0) return;
+            const [item] = this.queuedInput.splice(index, 1);
+            void this._sendSessionMessage(sessionId, item.text, item.uploads, item);
         },
 
         async sendMessage() {
-            let text = this.inputText.trim();
+            const text = this.inputText.trim();
             if (this.sessionReadOnly || this.isUploading || (!text && !this.uploadedFiles.length)) return;
-            // A message written while a turn runs is queued, not refused and not
-            // executed mid-turn. It starts as its own turn at the safe boundary.
+            const uploads = this.uploadedFiles.map(({upload_id, filename}) => ({upload_id, filename}));
+            this.inputText = '';
             if (this.isLoading) {
-                // Queue the text and the attachments staged right now, together
-                // with the session it belongs to. A later queue entry from a
-                // different session can never consume this one's ticket.
-                const staged = this.uploadedFiles.map(file => ({
-                    upload_id: file.upload_id,
-                    filename: file.filename,
-                }));
-                this.queuedInput = [...(this.queuedInput || []), {
-                    sessionId: this.currentSessionId,
-                    text,
-                    uploads: staged,
-                }];
-                this.inputText = '';
+                this.queuedInput.push({sessionId: this.currentSessionId, text, uploads});
+                this.uploadedFiles = [];
                 this.showToast('已排队，本轮结束后自动发送');
                 return;
             }
-            const attachedUploads = this.uploadedFiles.map(file => ({
-                upload_id: file.upload_id,
-                filename: file.filename,
-            }));
+            if (!this.currentSessionId) this.currentSessionId = '_pending_';
+            this._saveCurrentState();
+            return this._sendSessionMessage(this.currentSessionId, text, uploads);
+        },
+
+        _migratePendingSession(sessionId, state) {
+            delete this._sessionStates['_pending_'];
+            this._sessionStates[sessionId] = state;
+            for (const item of this.queuedInput) {
+                if (item.sessionId === '_pending_') item.sessionId = sessionId;
+            }
+            if (this.currentSessionId === '_pending_') {
+                this.currentSessionId = sessionId;
+                this._syncSessionUrl(sessionId);
+            }
+        },
+
+        async _sendSessionMessage(sseSessionId, text, attachedUploads, queued = null) {
             // Auto-attach file references if files were uploaded
             if (attachedUploads.length) {
                 const existingLines = new Set(text.split(/\r?\n/).map(line => line.trim()));
@@ -816,17 +818,7 @@ function chatApp() {
                     text = text ? `${text}\n${fileRefs}` : fileRefs;
                 }
             }
-            this.inputText = '';
-            this.connectionError = '';
-
-            // Ensure we have a session
-            if (!this.currentSessionId) {
-                this.currentSessionId = '_pending_';
-            }
-
-            // Save state before modifying (in case we switch away during SSE)
-            this._saveCurrentState();
-            const state = this._getSessionState(this.currentSessionId);
+            const state = this._getSessionState(sseSessionId);
             state._interrupted = false;
             state.runStatus = 'running';
             state.runId = null;
@@ -836,9 +828,6 @@ function chatApp() {
             state._historyRunKey = null;
             state.isLoading = true;
             const runGeneration = state.runGeneration;
-            this._analysisRequestGeneration += 1;
-            this.analysisState = null;
-
             state.turns.push({ role: 'user', content: text, roundIndex: this._countUserTurns(state.turns) + 1 });
             state.turns.push({
                 role: 'assistant', content: '', toolCalls: [], artifacts: [],
@@ -846,13 +835,14 @@ function chatApp() {
             });
             const turn = state.turns[state.turns.length - 1];
 
-            // Sync to reactive properties
-            this.turns = [...state.turns];
-            this.isLoading = true;
-            this._scrollToBottom();
-
-            // Capture session ID for this SSE connection
-            const sseSessionId = this.currentSessionId;
+            if (this.currentSessionId === sseSessionId) {
+                this.connectionError = '';
+                this._analysisRequestGeneration += 1;
+                this.analysisState = null;
+                this.turns = [...state.turns];
+                this.isLoading = true;
+                this._scrollToBottom();
+            }
             let completedSessionId = sseSessionId;
 
             try {
@@ -873,22 +863,20 @@ function chatApp() {
                 const responseSessionId = response.headers.get('X-Data-Agent-Session-Id');
                 let effectiveSessionId = sseSessionId;
                 if (sseSessionId === '_pending_' && responseSessionId) {
-                    const pendingState = this._sessionStates['_pending_'] || state;
-                    delete this._sessionStates['_pending_'];
-                    this._sessionStates[responseSessionId] = pendingState;
-                    if (this.currentSessionId === '_pending_') {
-                        this.currentSessionId = responseSessionId;
-                        this._syncSessionUrl(responseSessionId);
-                    }
+                    this._migratePendingSession(responseSessionId, state);
                     effectiveSessionId = responseSessionId;
                 }
                 if (!response.ok) {
                     const errData = await response.json().catch(() => ({ error: response.statusText }));
                     state.runStatus = response.status === 409 ? 'running' : 'failed';
-                    if (response.status === 409) this._watchRunState(effectiveSessionId, state);
+                    completedSessionId = effectiveSessionId;
+                    if (response.status === 409) {
+                        if (queued) this.queuedInput.unshift(queued);
+                        this._watchRunState(effectiveSessionId, state);
+                    }
                     throw new Error(errData.error || `HTTP ${response.status}`);
                 }
-                if (attachedUploads.length) {
+                if (!queued && attachedUploads.length) {
                     const acceptedIds = new Set(attachedUploads.map(file => file.upload_id));
                     this.uploadedFiles = this.uploadedFiles.filter(file => !acceptedIds.has(file.upload_id));
                 }
@@ -897,7 +885,7 @@ function chatApp() {
                 turn.isThinking = false;
                 if (!['running', 'cancelling'].includes(state.runStatus)) turn.isResponding = false;
                 turn.content += `\n\n**Connection error:** ${e.message}`; // i18n: Connection error
-                this.connectionError = e.message;
+                if (this.currentSessionId === completedSessionId) this.connectionError = e.message;
             } finally {
                 if (state.runGeneration !== runGeneration) return;
                 const needsCompletionRefresh = state._localStreamActive;
@@ -916,22 +904,7 @@ function chatApp() {
                 if (completedSessionId === this.currentSessionId) {
                     this._watchRunState(completedSessionId, state, state.isLoading);
                 }
-                // A message queued during the run starts now, at the boundary
-                // where the previous turn has actually finished.
-                if (completedSessionId === this.currentSessionId) {
-                    const queued = this._nextQueuedInput(completedSessionId);
-                    if (queued) {
-                        // Restore the staged attachments with the text they were
-                        // queued with; only the text alone would drop the ticket.
-                        this.uploadedFiles = (queued.uploads || []).map(file => ({
-                            upload_id: file.upload_id,
-                            filename: file.filename,
-                            status: 'done',
-                        }));
-                        this.inputText = queued.text || '';
-                        this.sendMessage();
-                    }
-                }
+                this._drainQueuedInput(completedSessionId, state);
                 requestAnimationFrame(() => {
                     const el = document.getElementById('messages-container');
                     if (el) this._renderMermaidInElement(el);
@@ -1129,6 +1102,7 @@ function chatApp() {
                 if (completedSessionId === this.currentSessionId) {
                     this._watchRunState(completedSessionId, state, state.isLoading);
                 }
+                this._drainQueuedInput(completedSessionId, state);
                 if (this.currentSessionId === sseSessionId) {
                     requestAnimationFrame(() => {
                         const el = document.getElementById('messages-container');
@@ -1363,6 +1337,9 @@ function chatApp() {
             const applied = await this._loadObservedSession(sid, state, run);
             if (applied && this._observationIsCurrent(sid, state, generation, viewGeneration)) {
                 await this._refreshCompletedSession(sid);
+                if (this._observationIsCurrent(sid, state, generation, viewGeneration)) {
+                    this._drainQueuedInput(sid, state);
+                }
             }
             return applied;
         },
@@ -2139,13 +2116,7 @@ function chatApp() {
                     state.runId = state._localRunId;
                     if (data.session_id && sessionId === '_pending_') {
                         // Migrate _pending_ state to real session ID
-                        const oldState = this._sessionStates['_pending_'];
-                        delete this._sessionStates['_pending_'];
-                        this._sessionStates[data.session_id] = oldState || state;
-                        if (this.currentSessionId === '_pending_') {
-                            this.currentSessionId = data.session_id;
-                            this._syncSessionUrl(data.session_id);
-                        }
+                        this._migratePendingSession(data.session_id, state);
                         sessionId = data.session_id;
                         migratedSid = sessionId;
                         state = this._sessionStates[sessionId];

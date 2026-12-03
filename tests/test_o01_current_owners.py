@@ -101,7 +101,6 @@ def test_cold_confirmed_scope_preserves_original_permission_and_review_boundary(
     original_owner = root['source_message_ref']
     manager = AgentManager(client_factory=lambda **kw: author, auxiliary_client_factory=lambda: author)
     cold = manager.get_or_create(loop.session_id)
-    assert cold._last_jsonl_idx == len(cold.messages)
     assert len([m for m in cold.messages if m.get('request_id') == original_owner]) == 1
     if streaming:
         events = list(cold.resume_turn_streaming(record.confirmation_id, 'rows',

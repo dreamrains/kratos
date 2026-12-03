@@ -94,3 +94,16 @@ def test_a_busy_session_still_refuses_a_direct_second_request(engine):
     response = app.test_client().post("/api/chat", json={
         "session_id": loop.session_id, "message": "第二个问题"})
     assert response.status_code == 409, response.get_json()
+
+
+def test_missing_history_and_run_state_reads_have_no_filesystem_side_effect(engine):
+    from data_agent.session.history import load_canonical_history, load_session
+    from data_agent.web.run_state import RunStates
+
+    _, cfg = engine
+    path = cfg.sessions_resolved / "unstarted"
+    assert not path.exists()
+    assert not load_canonical_history("unstarted").messages
+    assert load_session("unstarted") is None
+    assert RunStates().snapshot("unstarted") == {}
+    assert not path.exists()

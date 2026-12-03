@@ -68,7 +68,6 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     if loop.context.project_name:
         meta["project_name"]=loop.context.project_name
     save_session(loop.messages,loop.session_id,extra_meta=meta,merge_protect=False)
-    loop._last_jsonl_idx=len(loop.messages)
     ensure_request_root(loop)
     loop._grant_session_sources()
     offered={t['name'] for t in loop._tools_for_current_round()}

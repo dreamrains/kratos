@@ -80,7 +80,8 @@ def test_target_persistence_exact_rollback_s3_answer_targets(http_engine,tmp_pat
             fired.append(mode)
             def append():
                 attempted.set()
-                history.push_messages(sid,[next_message])
+                from tests.support.publication_inputs import append_canonical_inputs
+                append_canonical_inputs(sid, [next_message])
                 appended.set()
             worker=Thread(target=append,daemon=True)
             pending_append.append(worker)

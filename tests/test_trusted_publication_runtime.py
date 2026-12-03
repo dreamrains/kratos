@@ -46,7 +46,7 @@ def test_registered_tool_through_snapshot_publish_cas_and_reload(engine):
 def test_commit_failure_exposes_no_success_and_preserves_prior_history(engine,monkeypatch,fault):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.support.review_observation import observed_turn,observe_commit
-    from data_agent.session.history import push_messages
+    from tests.support.publication_inputs import append_canonical_inputs
     from tests.test_native_business_contracts import seed
     loop,cfg=engine
     seed(loop)
@@ -56,7 +56,7 @@ def test_commit_failure_exposes_no_success_and_preserves_prior_history(engine,mo
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
     def change_before_commit(loop,message,body):
         assert '12' in body and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
-        if fault=='history_revision':push_messages(loop.session_id,[{'role':'user','content':'新需求','request_id':'new'}])
+        if fault=='history_revision':append_canonical_inputs(loop.session_id,[{'role':'user','content':'新需求','request_id':'new'}])
         elif fault=='requirement_revision':loop.context.analysis_state.requirement_revision+=1
         elif fault=='dispatch_identity':
             receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset')
@@ -464,7 +464,7 @@ def test_curve_scale_original_confirmation_survives_compaction(engine):
     for i in range(12): loop.messages.extend([{"role":"assistant","content":"已说明方法及其适用限制。"*80},{"role":"user","content":"后续咨询"+str(i),"request_id":"later_"+str(i)}])
     compacted=compact_history(loop.session_id,SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text="只保留方法摘要。")),loop.messages,CompactState())
     save_session(compacted,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
-    loop.messages[:]=compacted;loop._last_jsonl_idx=len(compacted)
+    loop.messages = load_canonical_history(loop.session_id).messages
     from data_agent.agent.request_context import bind_confirmation_request
     # Resume the original card's request, as the actual typed control response
     # does. The later independent consultation is not that card's owner.

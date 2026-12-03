@@ -840,7 +840,6 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     assert loop._compact_state.has_compacted and len(compacted) < before
     save_session(compacted, loop.session_id, merge_protect=False, expected_history_revision=saved_history.revision, expected_history_sha256=saved_history.sha256)
     loop.messages[:] = load_canonical_history(loop.session_id).messages
-    loop._last_jsonl_idx = len(loop.messages)
     from data_agent.session.public_messages import public_messages
     saved = load_session(loop.session_id)
     message = next((m for m in public_messages(saved['messages'], loop.session_id) if m.get('answer_ref') == reference))

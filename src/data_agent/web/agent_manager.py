@@ -104,7 +104,6 @@ class AgentManager:
             if sdata is not None:
                 loop.messages = sdata["messages"]
                 loop._last_data_file = sdata.get("data_file") or ""
-                loop._last_jsonl_idx = len(loop.messages)
                 if restore_workspace:
                     loop.restore_project_context()
                     loop._restore_workspace()

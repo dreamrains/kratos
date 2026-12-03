@@ -1702,7 +1702,6 @@ def test_recorded_m02_synthesis_scope_does_not_turn_unreadable_data_into_missing
     persist_original_data(loop,"M02-retention",pd.read_csv(StringIO(trace["csv"])))
     loop.messages.append({"role":"user","content":trace["user_input"],"request_id":"recorded_m02"})
     save_session(loop.messages,loop.session_id,merge_protect=False)
-    loop._last_jsonl_idx=len(loop.messages)
     records=[requirement_fixture(loop.session_id,load_canonical_history(loop.session_id),'recorded_m02',
         trace['user_input'][x['source_start']:x['source_end']],source_start=x['source_start'],semantic_kind=x['semantic_kind'],
         business_scope={'datasets':['M02-retention'],'metrics':['retention']},attributes={'purposes':x['purposes']}) for x in trace['requirements']]

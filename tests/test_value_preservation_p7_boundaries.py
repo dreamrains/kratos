@@ -40,7 +40,6 @@ def _p7_actual(loop,include_b):
     content='；'.join(clauses);request_id='msg_p7_original_channels'
     loop.messages.append({'role':'user','content':content,'request_id':request_id})
     save_session(loop.messages,loop.session_id,extra_meta={'publication_schema':CURRENT_ANSWER_SCHEMA},merge_protect=False)
-    loop._last_jsonl_idx=len(loop.messages)
     ids=declare_component_requirements(loop,[component_record(loop,request_id,source_start=content.index(text),source_end=content.index(text) + len(text),semantic_kind='result',business_scope=spec['scope'],attributes={'purposes': ['interpretation']}) for text, spec in zip(clauses, specs)])
     declare_goal_deliveries(loop,[(rid,spec['kind'],spec['scope']) for rid,spec in zip(ids,specs)])
     loop._publication_turn_id='runtime_turn'

@@ -32,7 +32,6 @@ def _original_loop(cfg):
     loop._reset_turn_tracking()
     loop._publication_turn_id=json.loads((dest/'run_state.json').read_text('utf-8'))['turn_id']
     loop.messages = deepcopy(load_canonical_history(sid).messages)
-    loop._last_jsonl_idx = len(loop.messages)
     loop.context.turn_requirement_ids = [r['id'] for r in loop.context.analysis_state.answer_requirements]
     loop.context.turn_receipt_ids = [r['id'] for r in loop.context.analysis_state.tool_receipts]
 

@@ -138,20 +138,22 @@ def test_canonical_hash_detects_same_length_content_change(tmp_path, monkeypatch
     assert before.sha256 != after.sha256
 
 
-def test_jsonl_append_changes_hash_and_next_save_advances_revision(tmp_path, monkeypatch):
+def test_canonical_append_changes_hash_and_repeated_save_keeps_revision(tmp_path, monkeypatch):
     _use_session_root(monkeypatch, tmp_path)
     original = [{"role": "user", "content": "one"}]
     history.save_session(original, "s-append")
     before = history.load_canonical_history("s-append")
     tail = {"role": "assistant", "content": "two"}
-    history.push_message("s-append", tail)
+    from tests.support.publication_inputs import append_canonical_inputs
+    append_canonical_inputs("s-append", [tail])
     appended = history.load_canonical_history("s-append")
 
     assert appended.revision == before.revision + 1
     assert appended.sha256 != before.sha256
     history.save_session(original + [tail], "s-append")
     saved = history.load_canonical_history("s-append")
-    assert saved.revision >= appended.revision
+    assert saved.revision == appended.revision
+    assert not (history._sessions_dir() / "s-append" / "conversation.jsonl").exists()
     assert saved.message_count == appended.message_count == 2
     assert saved.messages[1]["content"] == "two"
 
@@ -229,7 +231,6 @@ def _loop(messages, client, *, session_id='unbound_compact_fixture'):
         client=client,
         _compact_state=CompactState(),
         _last_data_file="",
-        _last_jsonl_idx=len(messages),
         _build_session_meta=lambda: {},
         invalidate_prompt_cache=MagicMock(),
     )

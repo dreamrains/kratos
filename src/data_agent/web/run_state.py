@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import json
 import threading
 
-from data_agent.session.history import _session_dir
+from data_agent.session.history import _session_dir, _session_location
 from data_agent.utils.atomic_files import write_text_atomic
 
 
@@ -26,7 +26,7 @@ class RunStates:
         self._active = {}
 
     def _read(self, sid):
-        path = _session_dir(sid) / "run_state.json"
+        path = _session_location(sid) / "run_state.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
     def _write(self, sid, state):

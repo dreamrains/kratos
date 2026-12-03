@@ -874,7 +874,6 @@ def _commit(loop,assistant_msg,final_text):
         committed=commit_accepted_answer(loop.session_id,loop.messages,assistant_msg,loop.context.analysis_state,answer,current,metadata,
             interrupt_event=loop._interrupt_event)
         loop.messages[:]=committed
-        loop._last_jsonl_idx=len(loop.messages)
         return None
     except Exception as exc:
         if 'read' in locals():

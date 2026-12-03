@@ -1,7 +1,7 @@
 """Independent canonical user obligations for component and native tests."""
 from copy import deepcopy
 from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
-from data_agent.session.history import push_message, load_canonical_history
+from data_agent.session.history import load_canonical_history
 
 
 def component_record(loop, source_ref, *, source_start, source_end, semantic_kind,

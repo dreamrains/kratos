@@ -51,10 +51,14 @@ def _now_str() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _session_dir(session_id: str) -> Path:
+def _session_location(session_id: str) -> Path:
     if not session_id or session_id in {".", ".."} or any(c in session_id for c in "/\\:"):
         raise ValueError("Invalid session id")
-    d = _sessions_dir() / session_id
+    return _sessions_dir() / session_id
+
+
+def _session_dir(session_id: str) -> Path:
+    d = _session_location(session_id)
     d.mkdir(parents=True, exist_ok=True)
     for sub in ("analyses", "charts"):
         (d / sub).mkdir(exist_ok=True)
@@ -65,13 +69,10 @@ def _session_dir(session_id: str) -> Path:
 
 
 
-# ── JSONL 追加式持久化 ──────────────────────────────────────
-
-_JSONL_ROTATE_BYTES = 256 * 1024  # 256 KiB
-
+# ── 封存历史读取 ─────────────────────────────────────────
 
 def _read_jsonl(path: Path) -> list[dict]:
-    """读取 JSONL 文件为消息列表。跳过损坏行。"""
+    """Read the original JSONL tail for a session saved by the previous writer."""
     messages = []
     if not path.exists():
         return messages
@@ -135,7 +136,7 @@ def _read_canonical_snapshot(sdir: Path) -> CanonicalHistorySnapshot:
 @_history_synchronized
 def load_canonical_history(session_id: str) -> CanonicalHistorySnapshot:
     """Read the exact persisted history identity used by compaction and CAS."""
-    return _read_canonical_snapshot(_session_dir(session_id))
+    return _read_canonical_snapshot(_session_location(session_id))
 
 
 def _write_json_atomic(path: Path, value: Any) -> None:
@@ -147,84 +148,9 @@ def _write_json_atomic(path: Path, value: Any) -> None:
     write_text_atomic(path, json.dumps(value, ensure_ascii=False, indent=2))
 
 
-def _refresh_history_identity(sdir: Path, session_id: str) -> CanonicalHistorySnapshot:
-    snapshot = _read_canonical_snapshot(sdir)
-    meta = _read_meta_file(sdir)
-    recorded_sha256 = str(meta.get("history_sha256") or "")
-    try:
-        recorded_revision = max(0, int(meta.get("history_revision", 0)))
-    except (TypeError, ValueError):
-        recorded_revision = 0
-    revision = recorded_revision + (1 if snapshot.sha256 != recorded_sha256 else 0)
-    meta.update({
-        "session_id": meta.get("session_id") or session_id,
-        "saved_at": meta.get("saved_at") or _now_str(),
-        "message_count": snapshot.message_count,
-        "history_revision": revision,
-        "history_sha256": snapshot.sha256,
-    })
-    _write_json_atomic(sdir / "meta.json", meta)
-    return CanonicalHistorySnapshot(
-        messages=snapshot.messages,
-        revision=revision,
-        sha256=snapshot.sha256,
-        message_count=snapshot.message_count,
-    )
-
-
-@_history_synchronized
-def _rotate_jsonl(session_id: str) -> None:
-    """JSONL 超过阈值时合并到 conversation.json 并清空 JSONL。"""
-    sdir = _session_dir(session_id)
-    jsonl_path = sdir / "conversation.jsonl"
-    conv_path = sdir / "conversation.json"
-
-    jsonl_messages = _read_jsonl(jsonl_path)
-    if not jsonl_messages:
-        jsonl_path.unlink(missing_ok=True)
-        return
-
-    # 合并：JSON 中的旧消息 + JSONL 中的新消息
-    json_messages = []
-    if conv_path.exists():
-        try:
-            json_messages = json.loads(conv_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            pass
-
-    all_messages = json_messages + jsonl_messages
-    conv = _serialize_messages(all_messages)
-    conv_path.write_text(
-        json.dumps(conv, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    jsonl_path.unlink(missing_ok=True)
-    _refresh_history_identity(sdir, session_id)
-
-
-@_history_synchronized
-def push_message(session_id: str, message: dict) -> None:
-    """追加一条消息到 JSONL。快速的 per-turn 持久化。"""
-    sdir = _session_dir(session_id)
-    jsonl_path = sdir / "conversation.jsonl"
-    line = json.dumps(message, default=str, ensure_ascii=False)
-    try:
-        with jsonl_path.open("a", encoding="utf-8") as f:
-            f.write(line + "\n")
-    except OSError:
-        return  # 写入失败不影响内存状态
-
-    # 超过阈值时轮转
-    try:
-        if jsonl_path.stat().st_size > _JSONL_ROTATE_BYTES:
-            _rotate_jsonl(session_id)
-    except OSError:
-        pass
-    _refresh_history_identity(sdir, session_id)
-
-
 @_history_synchronized
 def ensure_native_session_identity(session_id: str, *, project_name: str | None) -> None:
-    """Bind native protocol and initial project before the first durable append.
+    """Bind native protocol and initial project before the first durable save.
 
     Only the existing native execution owner calls this. Historical sessions
     are never upgraded, and an incomplete protocol write cannot admit a turn.
@@ -232,43 +158,17 @@ def ensure_native_session_identity(session_id: str, *, project_name: str | None)
     from data_agent.agent.publication.runtime import (
         SCHEMA, ReadOnlySessionError, is_read_only_session,
     )
-    stored = load_session(session_id)
-    if is_read_only_session(stored):
-        raise ReadOnlySessionError("旧会话仅供查阅，请新建会话开始分析。")
-    sdir = _session_dir(session_id)
-    path = sdir / "meta.json"
+    path = _session_location(session_id) / "meta.json"
     meta = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     if not isinstance(meta, dict):
         raise ValueError("Native session protocol metadata is not an object")
     if meta.get("publication_schema") == SCHEMA:
         return
-    # Explicit incompatible protocols and unmarked historical messages were
-    # rejected above. Preserve every existing metadata field of a fresh host.
+    if is_read_only_session(load_session(session_id)):
+        raise ReadOnlySessionError("旧会话仅供查阅，请新建会话开始分析。")
+    _session_dir(session_id)
     _write_json_atomic(path, {**meta, "publication_schema": SCHEMA,
         "project_name": meta.get("project_name", project_name)})
-
-
-@_history_synchronized
-def push_messages(session_id: str, messages: list[dict]) -> None:
-    """批量追加多条消息到 JSONL。"""
-    sdir = _session_dir(session_id)
-    jsonl_path = sdir / "conversation.jsonl"
-    lines = []
-    for msg in messages:
-        lines.append(json.dumps(msg, default=str, ensure_ascii=False))
-    try:
-        with jsonl_path.open("a", encoding="utf-8") as f:
-            for line in lines:
-                f.write(line + "\n")
-    except OSError:
-        return
-
-    try:
-        if jsonl_path.stat().st_size > _JSONL_ROTATE_BYTES:
-            _rotate_jsonl(session_id)
-    except OSError:
-        pass
-    _refresh_history_identity(sdir, session_id)
 
 
 # ── 会话保存与恢复 ────────────────────────────────────────
@@ -368,7 +268,7 @@ def save_session(
 @_history_synchronized
 def load_session(session_id: str) -> Optional[dict]:
     """加载指定会话。自动检测 JSON/JSONL 格式并合并。自动清洗连续同 role 消息。"""
-    sdir = _session_dir(session_id)
+    sdir = _session_location(session_id)
     meta_path = sdir / "meta.json"
     conv_path = sdir / "conversation.json"
     jsonl_path = sdir / "conversation.jsonl"
@@ -415,9 +315,12 @@ def load_session(session_id: str) -> Optional[dict]:
 
 def list_sessions(project_name: str = "") -> list[dict]:
     """列出所有会话摘要，支持按当前项目名过滤。"""
+    root = _sessions_dir()
+    if not root.is_dir():
+        return []
     results = []
     filter_project = project_name
-    for d in _sessions_dir().iterdir():
+    for d in root.iterdir():
         if not d.is_dir():
             continue
         meta_path = d / "meta.json"

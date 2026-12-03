@@ -464,7 +464,6 @@ class AgentLoop:
         self._interrupt_event = threading.Event()
         self._tool_lock = threading.RLock()
         self._compact_state = CompactState()
-        self._last_jsonl_idx: int = 0  # 上次 JSONL 推送的消息索引
         # Host ingestion can capture an input before the first request starts.
         # Absence of a turn must carry no request or action authority.
         self._active_request_frame = None
@@ -1412,16 +1411,8 @@ class AgentLoop:
             from data_agent.session.workspace import workspace
             if self.context.analysis_state is not None:
                 self.context.analysis_state.save()
-            from data_agent.session.history import save_session, push_messages, ensure_native_session_identity
-            # Protocol identity precedes the first durable JSONL message. The
-            # existing append and full save keep their original persistence.
-            if self._last_jsonl_idx == 0:
-                ensure_native_session_identity(self.session_id, project_name=self.context.project_name)
-            # 增量推送上次保存后新增的消息
-            new_msgs = self.messages[self._last_jsonl_idx:]
-            if new_msgs:
-                push_messages(self.session_id, new_msgs)
-                self._last_jsonl_idx = len(self.messages)
+            from data_agent.session.history import save_session, ensure_native_session_identity
+            ensure_native_session_identity(self.session_id, project_name=self.context.project_name)
             meta = self._build_session_meta()
             scope = self.context.workspace_scope
             if (scope is not None and scope.phase == "execution" and not meta["datasets"]
@@ -1434,7 +1425,6 @@ class AgentLoop:
                     pass
                 else:
                     workspace.save_meta(self.session_id)
-            # 全量保存（会合并 JSONL 并清空）
             save_session(
                 self.messages,
                 self.session_id,
@@ -1735,7 +1725,6 @@ class AgentLoop:
                              expected_history_revision=original.revision, expected_history_sha256=original.sha256)
                 self.messages[:] = compacted
                 self._compact_state = compact_state
-                self._last_jsonl_idx = len(compacted)
                 self._prompt_cache_dirty = True
             assembled = assemble()
             if assembled is None:

@@ -194,3 +194,13 @@ def input_original_result(loop,tool,arguments, before_execute=None):
     route='automatic' if registry.get(tool).argument_errors(arguments) else 'registry'
     _,result=native_tool_receipt(loop,route,tool,arguments,result_kind='tool',before_execute=before_execute)
     return result if isinstance(result,ToolResult) else ToolResult(summary=json.dumps(result,ensure_ascii=False),data=result)
+
+
+
+def append_canonical_inputs(session_id, messages):
+    """An independent writer uses the same revision/hash CAS as normal history."""
+    from data_agent.session.history import load_canonical_history, save_session
+
+    original = load_canonical_history(session_id)
+    save_session([*original.messages, *messages], session_id, merge_protect=False,
+                 expected_history_revision=original.revision, expected_history_sha256=original.sha256)

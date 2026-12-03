@@ -417,7 +417,6 @@ def run_repl() -> None:
                 if data:
                     loop = AgentLoop(session_id=session_id)
                     loop.messages = data["messages"]
-                    loop._last_jsonl_idx = len(data["messages"])
                     loop._last_data_file = data.get("data_file", "")
                     loop.restore_project_context()
                     loop._restore_workspace()
@@ -597,7 +596,6 @@ def run_repl() -> None:
                 return None
             new_loop = AgentLoop(session_id=data["session_id"])
             new_loop.messages = data["messages"]
-            new_loop._last_jsonl_idx = len(data["messages"])
             new_loop._last_data_file = data.get("data_file", "")
             new_loop.restore_project_context()
             new_loop._restore_workspace()
@@ -620,7 +618,6 @@ def run_repl() -> None:
                 return None
             loop = AgentLoop(client=loop.client,auxiliary_llm_client=loop.auxiliary_llm_client,session_id=data["session_id"])
             loop.messages = data["messages"]
-            loop._last_jsonl_idx = len(data["messages"])
             loop._last_data_file = data.get("data_file", "")
             loop.restore_project_context()
             loop._restore_workspace()
@@ -675,7 +672,6 @@ def run_repl() -> None:
 
         loop = AgentLoop(client=loop.client,auxiliary_llm_client=loop.auxiliary_llm_client,session_id=data["session_id"])
         loop.messages = data["messages"]
-        loop._last_jsonl_idx = len(data["messages"])
         loop._last_data_file = data.get("data_file", "")
         loop.restore_project_context()
         loop._restore_workspace()

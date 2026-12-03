@@ -1,4 +1,5 @@
 from tests.support.rendered_text import span_text
+from data_agent.agent.publication.renderer import accepted_render_rows
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
@@ -177,13 +178,26 @@ class _ContextAuthor(ReceiptAuthor):
 def _check_context_view(follow, old):
     assert not follow.errors and follow.read and follow.pages and follow.pages[-1]['next_offset'] is None
     views = follow.source_views + follow.views
-    assert all(not view.get('model_view_issue') and not model_product_slots(view) for view in views)
+    assert all(not view.get('model_view_issue') for view in views)
+    assert not model_product_slots(views[0])
+    for view in views:
+        assert all(slot.get('read_source') is True and slot['accepted_answer_ids'] == [old['answer_id']]
+                   for slot in model_product_slots(view).values())
     last = follow.views[-1]
     source, = last['read_answer_sources']
     assert source['answer_id'] == old['answer_id']
     published = {row['ref'] for row in old['render_trace'] if row['kind'] == 'claim' and row['disposition'] == 'accepted'}
     assert len(published) == 6 and {row[0] for row in last['claims']} == published
     assert {r['claim_id'] for r in _current_answer_references(last).values() if r.get('claim_id')} == published
+
+
+def _exact_readback(reference, answer, sdk):
+    members = {part['ref'] for part in accepted_render_rows(answer, {'claim', 'artifact'}, visible=True)}
+    author = ReceiptAuthor([('continue_analysis', {'readback': {
+        'answer_ref': reference['answer_id'], 'product_refs': sorted(members)}})],
+        lambda row: row['ref'] in members)
+    from tests.test_n2_multiturn_context import fixed_client
+    return fixed_client(author, sdk), members
 
 
 @pytest.mark.parametrize('history_part',['s18p0','s19p0'])
@@ -235,18 +249,19 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
         original_path = cfg.sessions_resolved / sid / ref['path']
         before = original_path.read_bytes()
         if readback:
-            loop.client = fixed_client(ReceiptAuthor([('continue_analysis', {})], lambda p: False), sdk)
+            loop.client, members = _exact_readback(ref, old, sdk)
             review.review_originals.add('好的，继续。')
             review.review_texts.update([prose[history_part]])
             ev = _events(http.post('/api/chat', json={'session_id': sid, 'message': '好的，继续。'}))
             _, _, inherited = _answer(http, manager, sid, ev)
             assert all(o['status']=='answered' for o in inherited['requirement_outcomes'])
+            assert {part['ref'] for part in accepted_render_rows(inherited, {'claim'}, visible=True)} == members
             assert sum(r['tool_name'] == 'continue_analysis' for r in loop.context.analysis_state.tool_receipts) == 1
             assert len(review.wire) == 2
             old_delivery, = review.wire[-1]['historical_delivery']
             assert old_delivery['answer_id'] == ref['answer_id'] and len(old_delivery['products']) == 6
         receipts = deepcopy(loop.context.analysis_state.tool_receipts)
-        follow = _ContextAuthor(old, prose[history_part], continued=True)
+        follow = _ContextAuthor(old, prose[history_part], continued=False)
         review.follow = True
         # This new explanation may read the exact published subject. It has
         # no permission to turn that context into a continued business action.
@@ -259,11 +274,9 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
         _, message, answer = _answer(http, manager, sid, events)
     _check_context_view(follow, old)
     new_receipts=loop.context.analysis_state.tool_receipts[len(receipts):]
-    assert new_receipts and all(r['tool_name'] == 'read_file' for r in new_receipts)
-    assert follow.calls.count('continue_analysis') == 1
-    refusal, = [m for m in loop.messages if m.get('role') == 'tool' and m.get('name') == 'continue_analysis'
-                and m.get('tool_issue', {}).get('code') == 'execution_not_authorized']
-    assert 'execution_not_authorized' in refusal['content']
+    assert any(r['tool_name'] == 'read_file' for r in new_receipts)
+    assert all(r['tool_name'] in {'tool_search', 'read_file'} for r in new_receipts)
+    assert 'continue_analysis' not in follow.calls
     assert len(review.wire) == 2 + int(readback)
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])==(history_part=='s18p0')
     assert (prose[history_part] in answer['body'])==(history_part=='s18p0')
@@ -307,11 +320,17 @@ def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_
         assert len(old['artifact_refs']) == 6
         aa = cfg.sessions_resolved / sid / ref['path']
         before = aa.read_bytes()
-        loop.client = fixed_client(ReceiptAuthor([('continue_analysis', {})], lambda row: False), sdk)
+        loop.client, original_members = _exact_readback(ref, old, sdk)
+        assert len(original_members) == 12
+        original_computations = [r['id'] for r in loop.context.analysis_state.tool_receipts
+                                 if r['tool_name'] in {'compare_periods', 'create_chart'}]
         review.review_originals.add(original_prompts[1])
         ev = _events(http.post('/api/chat', json={'session_id': sid, 'message': original_prompts[1]}))
         _, _, inherited = _answer(http, manager, sid, ev)
         assert all(row['status'] == 'answered' for row in inherited['requirement_outcomes'])
+        assert {part['ref'] for part in accepted_render_rows(inherited, {'claim', 'artifact'}, visible=True)} == original_members
+        assert [r['id'] for r in loop.context.analysis_state.tool_receipts
+                if r['tool_name'] in {'compare_periods', 'create_chart'}] == original_computations
 
         receipts = deepcopy(loop.context.analysis_state.tool_receipts)
         reason = '相对增幅相同，绝对增量等于各自基数乘以该增幅，因此基数越高绝对增量越大。'
@@ -322,11 +341,12 @@ def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_
         review.review_texts.update([reason])
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': question}))
         _, _, answer = _answer(http, manager, sid, events)
+    (tmp_path/'actual-browser-frame-after.json').write_text(
+        json.dumps({'views': follow.source_views + follow.views, 'answer': answer, 'events': events}, ensure_ascii=False), encoding='utf8')
     _check_context_view(follow, old)
     assert reason in answer['body'] and all(row['status'] == 'answered' for row in answer['requirement_outcomes'])
+    assert not list(accepted_render_rows(answer, {'claim', 'artifact'}, visible=True))
     new_receipts = loop.context.analysis_state.tool_receipts[len(receipts):]
     assert any(row['tool_name'] == 'read_file' for row in new_receipts)
     assert all(row['tool_name'] in {'tool_search', 'read_file'} for row in new_receipts)
     assert aa.read_bytes() == before and frame.read_bytes() == raw
-    (tmp_path/'actual-browser-frame-after.json').write_text(
-        json.dumps({'view': follow.views[-1], 'answer': answer, 'events': events}, ensure_ascii=False), encoding='utf8')
