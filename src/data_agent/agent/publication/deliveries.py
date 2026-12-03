@@ -146,12 +146,16 @@ def explicitly_requests_chart(text):
     """Read direct chart instructions for the stopped-turn notice only."""
     english_action = r'(?:give|show|include|add|make|create|draw|generate|produce|provide|display)'
     chinese_action = r'(?:生成|绘制|制作|画|做|给我|提供|附上|加上|输出)'
+    chinese_type = r'(?:趋势|柱状|折线|散点|饼|对比|可视化)'
+    chinese_subject = r'(?:(?!(?:并|只要|不要|不用|别|取消))[\u3400-\u9fff]){0,18}?'
     directive = re.compile(
-        rf"\b(?:(?P<en_cancel>do not|don't|skip|omit|cancel|no|without)\s+(?:{english_action}\s+)?"
-        rf"|{english_action}\s+)(?:(?:me|us)\s+)?(?:(?:a|an|the|any|one)\s+)?"
+        rf"\b(?:(?P<en_cancel>do not|don't|skip|omit|cancel|no|without)\s+(?:{english_action}\s+(?:(?:me|us)\s+)?)?"
+        rf"|{english_action}\s+(?:(?:me|us)\s+)?(?:[\w \t-]+?\band\s+(?=(?:a|an|the|one)\s+))?)"
+        r"(?:(?:a|an|the|any|one)\s+)?"
         r"(?:(?:bar|line|pie|scatter|trend|comparison)\s+)?(?:charts?|plots?|graphs?|visualizations?)\b"
-        rf"|(?:(?P<zh_cancel>不用|不要|无须|无需|不必|取消|别)\s*(?:{chinese_action})?|{chinese_action})"
-        r"\s*(?:一[张幅个份])?\s*(?:(?:趋势|柱状|折线|散点|饼|对比|可视化)?图(?:表)?|可视化)",
+        rf"|(?:(?P<zh_cancel>不用|不要|无须|无需|不必|取消|别)\s*(?:再\s*)?(?:{chinese_action})?|{chinese_action})"
+        rf"\s*(?:一[张幅个份]\s*{chinese_subject}|{chinese_subject}(?={chinese_type}))?"
+        rf"(?:{chinese_type}?图(?:表)?|可视化)",
         re.IGNORECASE,
     )
     requested = False

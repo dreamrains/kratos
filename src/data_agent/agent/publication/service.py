@@ -5,6 +5,7 @@ application owns receipt resolution, the one turn instance and durable commit.
 """
 from copy import deepcopy
 import re
+from unicodedata import category
 from data_agent.agent.publication.audit import review_parts, source_gap_products
 from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
 from .contracts import (AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, digest, encode,
@@ -32,14 +33,26 @@ def _assembly_origin(node):
 def _public_missing_reason(reason, withheld_text):
     if re.search(r'\[\[|\{\{|【未解析引用】|https?://|[/\\]sessions[/\\]', reason):
         return ''
-    withheld = {phrase.strip().casefold() for text in withheld_text
-                for phrase in re.split(r'[，,。！？!?\n；;：:]|(?<!\d)\.|\.(?!\d)', text)
-                if len(phrase.strip()) >= 4}
-    sentences = re.split(r'(?<=[。！？!?])|(?<=\.)\s+|\n+', reason.strip())
-    return ' '.join(sentence.strip() for sentence in sentences if sentence.strip()
-                    and not any(phrase in sentence.casefold()
-                                or len(phrase) > 16 and sentence.strip().casefold().startswith(phrase[:16])
-                                for phrase in withheld))
+
+    def comparison_text(value):
+        # Review can quote the same claim with different punctuation. Compare
+        # its text without changing the separately safe sentences we publish.
+        return ''.join(char for char in value.casefold()
+                       if not char.isspace() and not category(char).startswith('P'))
+
+    sentence_boundary = re.compile(r'(?<=[。！？!?])|(?<=\.)\s+|\n+')
+    clause_boundary = re.compile(r'[，,；;：:]|(?<!\d)\.|\.(?!\d)')
+    withheld = {comparison_text(phrase) for text in withheld_text for sentence in sentence_boundary.split(text)
+                for phrase in (sentence, *clause_boundary.split(sentence))}
+    withheld = {phrase for phrase in withheld if len(phrase) >= 4}
+    safe = []
+    for sentence in sentence_boundary.split(reason.strip()):
+        comparable = comparison_text(sentence)
+        if sentence.strip() and not any(phrase in comparable
+                                       or len(phrase) > 16 and comparable.startswith(phrase[:16])
+                                       for phrase in withheld):
+            safe.append(sentence.strip())
+    return ' '.join(safe)
 
 
 class PublicationService:

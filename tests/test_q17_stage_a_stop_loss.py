@@ -219,7 +219,8 @@ def test_stage_a_first_review_cannot_dispatch_after_deadline(engine, monkeypatch
     assert private not in json.dumps([events, restored], ensure_ascii=False)
 
 
-def test_stage_a_short_rejected_claim_cannot_return_in_public_gap(engine, two_amounts):
+@pytest.mark.parametrize('echo', ['渠道导致下降', '渠道，导致下降'], ids=['verbatim', 'punctuation'])
+def test_stage_a_short_rejected_claim_cannot_return_in_public_gap(engine, two_amounts, echo):
     withheld = '渠道导致下降'
     missing = '渠道归因仍缺可对照的分渠道数据。'
     independent = '还需要额外记录才能完成比较。'
@@ -235,7 +236,7 @@ def test_stage_a_short_rejected_claim_cannot_return_in_public_gap(engine, two_am
 
         def assess(part):
             if part['kind'] == 'request':
-                return {'disposition': 'gap', 'reason': missing + withheld + '。'}
+                return {'disposition': 'gap', 'reason': missing + echo + '。'}
             if part is rejected:
                 return {'disposition': 'gap', 'reason': '缺少因果证据。'}
             return {'disposition': 'accept'}
@@ -245,9 +246,10 @@ def test_stage_a_short_rejected_claim_cannot_return_in_public_gap(engine, two_am
     events, end, restored = _turn(replay, 'stage_a_public_gap', '下降是由什么造成的？', two_amounts)
     assert len(reviews) == 1 and end['status'] == 'completed' and end['answer_id']
     saved, = [row for row in restored['messages'] if row.get('answer_id') == end['answer_id']]
-    assert saved['content'] == end['reply_content']
+    assert saved['content'] == end['reply_content'] and saved['reply_id'] == end['reply_id']
     assert missing.rstrip('。') in saved['content'] and independent in saved['content']
-    assert withheld not in json.dumps([events, restored], ensure_ascii=False)
+    visible = json.dumps([events, restored], ensure_ascii=False)
+    assert withheld not in visible and echo not in visible
 
 
 @pytest.mark.parametrize('question,expects_chart', [
@@ -255,7 +257,11 @@ def test_stage_a_short_rejected_claim_cannot_return_in_public_gap(engine, two_am
     ('给我金额合计，并绘制一张对比图。', True),
     ('Give me the total amount and create a chart. Actually, do not create a chart.', False),
     ('合计并画图。更正，不用画图。', False),
-], ids=['explicit-en', 'explicit-zh', 'withdrawn-en', 'withdrawn-zh'])
+    ('请算出金额合计，并画一张各笔金额柱状图', True),
+    ('Give me the total amount and a bar chart of the amounts.', True),
+    ('合计并画图。更正，别再画图了，只要金额合计。', False),
+], ids=['explicit-en', 'explicit-zh', 'withdrawn-en', 'withdrawn-zh',
+        'named-chart-zh', 'shared-verb-en', 'revised-no-chart-zh'])
 def test_stage_a_stop_before_chart_preserves_total_and_named_gap(engine, monkeypatch, two_amounts, question, expects_chart):
     from data_agent.agent.context import get_current_context
     from data_agent.session.history import load_canonical_history
@@ -756,7 +762,7 @@ def test_savings_card_original_prefix_and_independent_limit(engine, echo_rejecte
 
 
 @pytest.mark.parametrize('fault', ['complete', 'notification_lost', 'cancel_before_commit',
-                                   'unknown_chart_effect', 'revoked_chart'])
+                                   'unknown_chart_effect', 'revoked_chart', 'missing_request_reason'])
 def test_stage_a_chart_and_formal_readback(engine, monkeypatch, tmp_path, fault):
     import plotly.graph_objects as go
     from data_agent.session import history
@@ -771,7 +777,9 @@ def test_stage_a_chart_and_formal_readback(engine, monkeypatch, tmp_path, fault)
     if fault == 'revoked_chart':
         second.write_text('日期,订单\n2025-01-01,901\n2025-01-02,902\n', encoding='utf-8')
     calls, reviews, dropped, failed_writes = [], [], [], []
+    request_votes = []
     explanation = '日表显示订单在第二天达到观测期峰值。'
+    completed_request_reason = '真实每日订单趋势图及第二日峰值说明均已交付。'
     gap = ('附表订单图未生成，附表当前无读取权限。' if fault == 'revoked_chart' else
            '本轮未取得渠道数据，渠道归因尚未完成。')
     def no_png(*args, **kw):
@@ -808,9 +816,18 @@ def test_stage_a_chart_and_formal_readback(engine, monkeypatch, tmp_path, fault)
         if request.get('response_format'):
             view = json.loads(request['messages'][-1]['content'])
             reviews.append(view)
-            return _wire(False, body=_decision(view, lambda part: (
-                {'disposition': 'gap', 'reason': gap} if part['kind'] == 'request' and fault != 'complete' else
-                {'disposition': 'accept'})))
+
+            def assess(part):
+                if part['kind'] != 'request' or fault == 'missing_request_reason':
+                    return {'disposition': 'accept'}
+                if fault == 'complete':
+                    return {'disposition': 'accept', 'reason': completed_request_reason}
+                return {'disposition': 'gap', 'reason': gap}
+
+            payload = _decision(view, assess)
+            request_slot, = [slot for slot, part in view['parts'].items() if part['kind'] == 'request']
+            request_votes.append(json.loads(payload)['decisions'][request_slot])
+            return _wire(False, body=payload)
         tools = {tool['function']['name'] for tool in request.get('tools', ())}
         context = json.loads(request['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
         slots = model_product_slots(context)
@@ -859,7 +876,7 @@ def test_stage_a_chart_and_formal_readback(engine, monkeypatch, tmp_path, fault)
         return _wire(request['stream'], calls=[dispatch])
 
     question = ('汇总主表的订单，再按原日期展示附表的订单趋势图。' if fault == 'revoked_chart' else
-                '按原日期展示每日订单趋势图，并指出峰值。' if fault == 'complete' else
+                '按原日期展示每日订单趋势图，并指出峰值。' if fault in {'complete', 'missing_request_reason'} else
                 '按原日期展示每日订单趋势图，并核渠道能否解释变化。')
     files = [file, second] if fault == 'revoked_chart' else file
     events, end, cold = _turn(replay, sid, question, files,
@@ -901,8 +918,32 @@ def test_stage_a_chart_and_formal_readback(engine, monkeypatch, tmp_path, fault)
     answer, = saved
     assert len(reviews) == 1 and original['status'] == 'completed'
     assert answer['answer_id'] == original['answer_id'] and answer['content'] == original['reply_content']
+    assert answer['reply_id'] == original['reply_id']
+    assert answer['accepted_artifacts'] == original['reply_artifacts']
     assert explanation in answer['content']
-    assert (gap in answer['content'] and '部分完成' in answer['content']) is (fault != 'complete')
+    assert ('部分完成' in answer['content']) is (fault != 'complete')
+    if fault == 'notification_lost':
+        assert gap in answer['content']
+
+    from data_agent.session.public_messages import read_accepted_reply
+
+    persisted_path, = (cfg.sessions_resolved / sid / 'analyses').glob('answer_*.json')
+    persisted = json.loads(persisted_path.read_bytes())
+    cold_answer = read_accepted_reply(answer, sid)
+    assert cold_answer == persisted
+    outcome, = persisted['requirement_outcomes']
+    decision, = [row for row in persisted['render_trace'] if row['kind'] == 'request']
+    assert decision['requirement_ids'] == [outcome['requirement_id']]
+    if fault == 'complete':
+        assert decision['disposition'] == 'accepted' and decision['semantic_reviewed']
+        vote, = request_votes
+        assert vote['reason'] and decision['reason'] == vote['reason']
+        assert outcome['status'] == 'answered'
+    elif fault == 'missing_request_reason':
+        assert decision['disposition'] == 'unassessed' and not decision['semantic_reviewed']
+        assert outcome['status'] == 'partial'
+        issue, = [row for row in persisted['issues'] if row['part_id'] == decision['part_id']]
+        assert issue['code'] == 'invalid_fields' and issue['submitted_decision'] == {'disposition': 'accept'}
     chart_path, = (cfg.sessions_resolved / sid / 'charts').glob('*.html')
     metadata = json.loads(chart_path.with_suffix('.json').read_bytes())
     trace, = metadata['figure']['data']
@@ -911,6 +952,8 @@ def test_stage_a_chart_and_formal_readback(engine, monkeypatch, tmp_path, fault)
     with create_app().test_client() as http:
         artifact = http.get('/api/files/sessions/' + sid + '/charts/' + chart_path.name)
         assert artifact.status_code == 200 and artifact.data == chart_path.read_bytes()
+        chart_entry, = [row for row in cold_answer['source_snapshot']['artifacts'] if row['type'] == 'chart']
+        assert chart_entry['sha256'] == 'sha256:' + sha256(artifact.data).hexdigest()
         chart_text = artifact.get_data(as_text=True)
         assert '每日订单趋势' in chart_text and '实际数值范围' in chart_text
         assert '源记录数=3' in chart_text
