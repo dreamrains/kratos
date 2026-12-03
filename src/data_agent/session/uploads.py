@@ -623,7 +623,7 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
                 raise ValueError('upload lineage has no unique physical upload origin')
             matches = [name for name, info in metadata.items()
                        if info.get('data_identity') == identity and info.get('upload_binding', {}).get('_upload_id')]
-            found = []
+            found = {}
             for name in matches:
                 info = metadata[name]
                 uid = info['upload_binding']['_upload_id']
@@ -639,10 +639,10 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
                         and info['upload_binding'].get('_original_filename') == ticket['filename']
                         and origins == [{'kind': 'uploaded_file', 'file_sha256': ticket['sha256'],
                                         'source_id': ticket['source_id'], 'session_id': context.session_id}]):
-                    found.append(ticket)
+                    found[uid] = ticket
             if len(found) != 1:
                 raise ValueError('upload lineage physical source is not unique')
-            return found[0]
+            return next(iter(found.values()))
 
         # Repeated complete states are legal (V1 -> V2 -> V1). The actual
         # input/canonical events must be distinct; a physical identity need not
@@ -1095,6 +1095,14 @@ def guard_upload_object_replacement(context, *, tool_name, arguments, input_file
         return matches[0]
     offered = json.loads(frame.view_json).get("current_uploads", {})
     current = [u for u in offered.get("uploads", []) if _object_ticket(context, u["upload_id"])["source_id"] == input_file.get("source_id")]
+    named_ticket = _named_historical_upload(context, root["original_text"]) if is_upload else None
+    if named_ticket:
+        filenames = [named_ticket[1], *(row["filename"] for row in offered.get("uploads", []))]
+        eligible = [n for n, allowed in context.workspace._bound_upload_inventory().items() if allowed]
+        if _object_literal_targets(context, root["original_text"], eligible, filenames) != [target]:
+            named_ticket = None
+        elif Path(path).resolve().parent.name != named_ticket[0]:
+            raise _object_contract("upload_object_ticket", "本次具名附件与换版操作所用的票据不同。")
     if not current:
         if records:
             raise _object_contract("upload_object_ticket", "不能用另一票据替代本次要求换版的附件。")
@@ -1113,14 +1121,7 @@ def guard_upload_object_replacement(context, *, tool_name, arguments, input_file
         same_source = any(o.get("source_id") == historical["source_id"]
                           and o.get("file_sha256") == historical["sha256"]
                           for o in identity.get("source_origins", []))
-        eligible = [n for n, allowed in context.workspace._bound_upload_inventory().items() if allowed]
-        current_tickets = offered.get("uploads", [])
-        filenames = [historical["filename"], *(row["filename"] for row in current_tickets)]
-        named = _object_literal_targets(context, root["original_text"], eligible, filenames)
-        named_ticket = _named_historical_upload(context, root["original_text"]) if named == [target] else None
         explicit = named_ticket == (historical["upload_id"], historical["filename"])
-        if any(named_ticket == (row["upload_id"], row["filename"]) for row in current_tickets):
-            raise _object_contract("upload_object_ticket", "本次具名附件与换版操作所用的旧票据不同。")
         if same_source or explicit:
             if any(r.get('tool_name') == 'reload_data' and r.get('request_requirement_id') == root['id']
                    and r.get('arguments', {}).get('name') == target for r in context.analysis_state.tool_receipts):
@@ -1141,16 +1142,18 @@ def guard_upload_object_replacement(context, *, tool_name, arguments, input_file
     raise _object_contract("upload_object_selection", "本轮附件有多个旧对象候选，须先由真实对象卡选择。")
 
 
-def _object_actual_input(context, replacement, request_id, root_id):
+def _object_actual_input(context, replacement, root_id):
     """Identify only this request's actual uploaded input effect, including a new alias."""
     from data_agent.agent.publication.facts import resolve_source_operation
     from data_agent.tools.data_io import _resolve_source
     from data_agent.agent.publication.contracts import digest
     own = (get_config().sessions_resolved / context.session_id / "uploads").resolve()
     found = []
+    identity = context.workspace._publication_data_identity(replacement)
     for receipt in context.analysis_state.tool_receipts:
         if (receipt.get("tool_name") not in {"load_data", "reload_data"}
                 or receipt.get('operation_binding', {}).get('operation', {}).get('arguments', {}).get('name') != replacement
+                or receipt.get("data_identities", {}).get(replacement) != identity
                 or receipt.get("request_requirement_id") != root_id
                 or root_id not in receipt.get("requirement_ids", [])):
             continue
@@ -1168,7 +1171,7 @@ def _object_actual_input(context, replacement, request_id, root_id):
             raise _object_contract("upload_object_ticket", "实际加载回执与该上传原件不一致。")
         effect = resolve_source_operation(session_id=context.session_id, receipt_id=receipt["id"])
         if (effect and effect["action"] == receipt["tool_name"] and effect["object"]["name"] == replacement
-                and effect["object"]["identity"] == context.workspace._publication_data_identity(replacement)):
+                and effect["object"]["identity"] == identity):
             found.append((ticket, receipt, effect))
     if len(found) > 1:
         raise _object_contract("upload_object_input", "换源没有唯一当前原请求的实际上传输入效果。")
@@ -1201,11 +1204,14 @@ def guard_upload_object_business_replacement(context, *, data, replacement, owne
     if request_id != root["source_message_ref"]:
         raise _object_contract("upload_object_origin", "业务换源不属于当前原请求。")
     records = _object_records(context)
-    actual = _object_actual_input(context, replacement, request_id, root["id"])
+    actual = _object_actual_input(context, replacement, root["id"])
     from data_agent.agent.publication.turns import current_turn_owner
     loop, frame = current_turn_owner()
     if not records and actual is None:
-        return None  # No new uploaded input relationship; preserve ordinary replacement.
+        offered = json.loads(frame.view_json).get("current_uploads", {})
+        if any(row.get("dataset") == replacement for row in offered.get("uploads", [])):
+            raise _object_contract("upload_object_input", "本轮附件别名缺少相同票据的当前输入效果。")
+        return None
     if loop.context is not context or frame.request_id != request_id:
         raise _object_contract("upload_object_origin", "业务换源缺少本次真实调用归属。")
     frame.validate_admission(loop)

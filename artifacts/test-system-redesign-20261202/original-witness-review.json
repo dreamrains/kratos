@@ -233,8 +233,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 4,
-          "passed": 4
+          "passed": 4,
+          "failed": 4
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -316,8 +316,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 15,
-          "failed": 3
+          "failed": 3,
+          "passed": 15
         },
         "收集而未到达": 0,
         "缺原函数数": 2
@@ -358,8 +358,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 4,
-          "passed": 4
+          "passed": 4,
+          "failed": 4
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -434,8 +434,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 12,
-          "failed": 24
+          "failed": 24,
+          "passed": 12
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -503,8 +503,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 3,
-          "failed": 4
+          "failed": 4,
+          "passed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1034,8 +1034,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 14,
-          "failed": 14
+          "failed": 14,
+          "passed": 14
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -1335,8 +1335,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 7,
-          "failed": 14
+          "failed": 14,
+          "passed": 7
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1352,11 +1352,43 @@
       "具名见证": {
         "tests/test_analysis_quality_guard_scope.py::test_finalization_discards_unexecuted_tool_markup_then_allows_one_direct_answer": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_analysis_quality_guard_scope.py::test_unexecuted_tool_markup_is_withheld_and_the_next_original_can_recover",
+            "核对范围": "VP-N12 原说明分析方法、原未执行的 DSML/run_python 标记、同会话重问后给出原方法。同步及流式，不派发工具，一次审核，旧答冷读。原专用 finalization 的同轮作者重试按 §7.2.2 退出。",
+            "定点结果": {
+              "k17finalmarkup1": {
+                "passed": 4
+              },
+              "k17finalmarkup2": {
+                "passed": 4,
+                "failed": 2
+              },
+              "k17finalmarkup3": {
+                "passed": 6
+              }
+            }
+          }
         },
         "tests/test_analysis_quality_guard_scope.py::test_finalization_tool_markup_recovery_is_bounded": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_analysis_quality_guard_scope.py::test_unexecuted_tool_markup_is_withheld_and_the_next_original_can_recover",
+            "核对范围": "VP-N12 原不执行新计算、连续提出未执行标记，两次均未交付错误正文、未计算、每问仅一次主答一次审核；另核空候选只留未完成。",
+            "定点结果": {
+              "k17finalmarkup1": {
+                "passed": 4
+              },
+              "k17finalmarkup2": {
+                "passed": 4,
+                "failed": 2
+              },
+              "k17finalmarkup3": {
+                "passed": 6
+              }
+            }
+          }
         },
         "tests/test_p08_boundary_finalization.py::test_m02_boundary_conclusion_finalizes_from_original_python_output": {
           "收集节点数": 1,
@@ -1436,8 +1468,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1470,8 +1502,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1504,8 +1536,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1565,6 +1597,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "passed": 4
             }
@@ -1595,6 +1630,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -1680,6 +1718,9 @@
             "k17review62i": {
               "passed": 2
             },
+            "k17review62j": {
+              "passed": 2
+            },
             "k17scope2": {
               "passed": 4
             }
@@ -1710,6 +1751,9 @@
               "passed": 2
             },
             "k17review62i": {
+              "passed": 2
+            },
+            "k17review62j": {
               "passed": 2
             }
           }
@@ -1798,6 +1842,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "failed": 1
             }
@@ -1831,6 +1878,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -1880,8 +1930,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 2,
-          "passed": 1
+          "passed": 1,
+          "failed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1914,8 +1964,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 1,
-          "failed": 1
+          "failed": 1,
+          "passed": 1
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1967,6 +2017,9 @@
             "k17review62i": {
               "passed": 2
             },
+            "k17review62j": {
+              "passed": 2
+            },
             "k17scope2": {
               "passed": 4
             }
@@ -1997,6 +2050,9 @@
               "passed": 2
             },
             "k17review62i": {
+              "passed": 2
+            },
+            "k17review62j": {
               "passed": 2
             }
           }
@@ -2064,6 +2120,9 @@
             "k17review62i": {
               "passed": 2
             },
+            "k17review62j": {
+              "passed": 2
+            },
             "k17scope2": {
               "passed": 4
             }
@@ -2094,6 +2153,9 @@
               "passed": 2
             },
             "k17review62i": {
+              "passed": 2
+            },
+            "k17review62j": {
               "passed": 2
             }
           }
@@ -2317,8 +2379,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 8,
-          "failed": 2
+          "failed": 2,
+          "passed": 8
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -2432,6 +2494,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "passed": 2
             }
@@ -2468,6 +2533,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -2564,6 +2632,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "passed": 2
             }
@@ -2601,14 +2672,17 @@
             },
             "k17review62i": {
               "passed": 1
+            },
+            "k17review62j": {
+              "passed": 1
             }
           }
         }
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 5,
-          "failed": 2
+          "failed": 2,
+          "passed": 5
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -2689,8 +2763,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 12
+          "failed": 12,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -2787,6 +2861,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "failed": 1
             }
@@ -2820,6 +2897,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -2904,6 +2984,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "failed": 1
             }
@@ -2937,6 +3020,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -3025,6 +3111,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "failed": 1
             }
@@ -3058,6 +3147,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -3121,6 +3213,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "failed": 1
             }
@@ -3154,6 +3249,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -3240,6 +3338,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "failed": 1
             }
@@ -3273,6 +3374,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -3359,6 +3463,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "failed": 1
             }
@@ -3392,6 +3499,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -3455,6 +3565,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "failed": 1
             }
@@ -3488,6 +3601,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -3559,6 +3675,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "failed": 1
             }
@@ -3593,6 +3712,9 @@
             },
             "k17review62i": {
               "passed": 1
+            },
+            "k17review62j": {
+              "passed": 1
             }
           }
         },
@@ -3607,8 +3729,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 11,
-          "failed": 3
+          "failed": 3,
+          "passed": 11
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -3655,6 +3777,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "failed": 1
             }
@@ -3688,6 +3813,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -3751,6 +3879,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "failed": 1
             }
@@ -3784,6 +3915,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -3873,6 +4007,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "failed": 1
             }
@@ -3906,6 +4043,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -4027,6 +4167,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "failed": 1
             }
@@ -4060,6 +4203,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -4340,8 +4486,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 1,
-          "failed": 1
+          "failed": 1,
+          "passed": 1
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -4390,8 +4536,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 1,
-          "failed": 1
+          "failed": 1,
+          "passed": 1
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -5030,8 +5176,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 7,
-          "failed": 2
+          "failed": 2,
+          "passed": 7
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -5220,8 +5366,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 19,
           "passed": 14,
+          "failed": 19,
           "skipped": 4
         },
         "收集而未到达": 0,
@@ -5314,8 +5460,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 3,
-          "failed": 25
+          "failed": 25,
+          "passed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -5452,6 +5598,9 @@
               "passed": 1,
               "failed": 4
             },
+            "k17m06objectlinks1": {
+              "passed": 5
+            },
             "k17m06owner2": {
               "passed": 3,
               "failed": 2
@@ -5482,6 +5631,9 @@
             "k17formulav1": {
               "passed": 1,
               "failed": 4
+            },
+            "k17m06objectlinks1": {
+              "passed": 5
             },
             "k17m06owner2": {
               "passed": 3,
@@ -5517,8 +5669,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 5,
-          "passed": 3
+          "passed": 3,
+          "failed": 5
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -5568,8 +5720,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 14,
-          "failed": 3
+          "failed": 3,
+          "passed": 14
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -5774,6 +5926,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope4": {
               "failed": 11,
               "passed": 4
@@ -5808,6 +5963,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -6606,8 +6764,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 35,
-          "failed": 8
+          "failed": 8,
+          "passed": 35
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -6825,6 +6983,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope4": {
               "failed": 11,
               "passed": 4
@@ -6860,6 +7021,9 @@
             },
             "k17review62i": {
               "passed": 1
+            },
+            "k17review62j": {
+              "passed": 1
             }
           }
         },
@@ -6874,8 +7038,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 24,
-          "failed": 40
+          "failed": 40,
+          "passed": 24
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -7125,6 +7289,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope4": {
               "failed": 11,
               "passed": 4
@@ -7160,14 +7327,17 @@
             },
             "k17review62i": {
               "passed": 1
+            },
+            "k17review62j": {
+              "passed": 1
             }
           }
         }
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 29,
-          "failed": 19
+          "failed": 19,
+          "passed": 29
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -7237,8 +7407,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 6,
-          "failed": 2
+          "failed": 2,
+          "passed": 6
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -8132,8 +8302,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 3,
-          "failed": 23
+          "failed": 23,
+          "passed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -8374,8 +8544,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 6,
-          "passed": 12
+          "passed": 12,
+          "failed": 6
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -8639,8 +8809,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -8674,8 +8844,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 8,
-          "failed": 2
+          "failed": 2,
+          "passed": 8
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -8783,8 +8953,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 18,
-          "failed": 8
+          "failed": 8,
+          "passed": 18
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -9010,8 +9180,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 9,
-          "passed": 3
+          "passed": 3,
+          "failed": 9
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -9155,6 +9325,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope4": {
               "failed": 11,
               "passed": 4
@@ -9189,6 +9362,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -9333,8 +9509,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 9,
-          "failed": 1
+          "failed": 1,
+          "passed": 9
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -9585,8 +9761,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 30,
-          "failed": 8
+          "failed": 8,
+          "passed": 30
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -9657,8 +9833,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 3,
-          "passed": 12
+          "passed": 12,
+          "failed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -9786,8 +9962,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 8
+          "failed": 8,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -10391,8 +10567,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 3,
-          "passed": 3
+          "passed": 3,
+          "failed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -10774,6 +10950,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope3": {
               "passed": 2
             }
@@ -10810,6 +10989,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             }
           }
@@ -10950,8 +11132,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 4,
-          "failed": 3
+          "failed": 3,
+          "passed": 4
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -10992,8 +11174,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 2,
-          "passed": 2
+          "passed": 2,
+          "failed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -11263,8 +11445,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 17,
-          "passed": 6
+          "passed": 6,
+          "failed": 17
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -11724,6 +11906,9 @@
             "k17review62i": {
               "passed": 4
             },
+            "k17review62j": {
+              "passed": 4
+            },
             "k17scope2": {
               "passed": 8
             }
@@ -11754,6 +11939,9 @@
               "passed": 4
             },
             "k17review62i": {
+              "passed": 4
+            },
+            "k17review62j": {
               "passed": 4
             }
           }
@@ -12124,8 +12312,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 115,
-          "passed": 125
+          "passed": 125,
+          "failed": 115
         },
         "收集而未到达": 0,
         "缺原函数数": 2
@@ -12393,8 +12581,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 8,
-          "passed": 12
+          "passed": 12,
+          "failed": 8
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -12505,8 +12693,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 11,
-          "passed": 8
+          "passed": 8,
+          "failed": 11
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -12777,9 +12965,9 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "skipped": 1,
           "passed": 6,
-          "failed": 6
+          "failed": 6,
+          "skipped": 1
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -13354,6 +13542,9 @@
         "k17review62i": {
           "passed": 1
         },
+        "k17review62j": {
+          "passed": 1
+        },
         "k17scope3": {
           "passed": 1
         }
@@ -13454,6 +13645,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             },
             "k17scope3": {
@@ -13570,6 +13764,9 @@
           "passed": 1
         },
         "k17review62i": {
+          "passed": 1
+        },
+        "k17review62j": {
           "passed": 1
         },
         "k17savelinks1": {
@@ -14066,6 +14263,9 @@
         "k17m05sdk6": {
           "failed": 1
         },
+        "k17m06objectlinks1": {
+          "passed": 8
+        },
         "k17m06owner2": {
           "passed": 2,
           "failed": 2
@@ -14143,6 +14343,9 @@
           "passed": 2
         },
         "k17review62i": {
+          "passed": 2
+        },
+        "k17review62j": {
           "passed": 2
         },
         "k17scope1": {
@@ -14281,6 +14484,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             },
             "k17scope4": {
@@ -15062,6 +15268,9 @@
         "k17review62i": {
           "passed": 6
         },
+        "k17review62j": {
+          "passed": 6
+        },
         "k17savelinks1": {
           "passed": 6
         },
@@ -15322,6 +15531,9 @@
               "passed": 4
             },
             "k17review62i": {
+              "passed": 4
+            },
+            "k17review62j": {
               "passed": 4
             },
             "k17scope2": {
@@ -17835,6 +18047,35 @@
           "passed": 6,
           "failed": 1
         },
+        "k17m06objectall1": {
+          "failed": 13,
+          "passed": 8
+        },
+        "k17m06objectfix1": {
+          "passed": 3,
+          "failed": 4
+        },
+        "k17m06objectfix2": {
+          "failed": 5,
+          "passed": 4
+        },
+        "k17m06objectfix3": {
+          "passed": 8,
+          "failed": 1
+        },
+        "k17m06objectlineage1": {
+          "passed": 1,
+          "failed": 1
+        },
+        "k17m06objectlineage2": {
+          "passed": 1
+        },
+        "k17m06objectlinks1": {
+          "passed": 25
+        },
+        "k17m06objectorig1": {
+          "passed": 1
+        },
         "k17m06oldbusiness1": {
           "passed": 1
         },
@@ -17922,6 +18163,9 @@
           "passed": 8
         },
         "k17review62i": {
+          "passed": 8
+        },
+        "k17review62j": {
           "passed": 8
         },
         "k17savelinks1": {
@@ -18359,7 +18603,11 @@
           "调用行": [
             486
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectlinks1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_n2c_derived_source_handoff.py::test_no_new_upload_same_c14_derivation_can_be_consumed_across_frames": {
           "调用行": [
@@ -19865,6 +20113,9 @@
         "k17review62i": {
           "passed": 2
         },
+        "k17review62j": {
+          "passed": 2
+        },
         "k17scope2": {
           "passed": 2,
           "failed": 2
@@ -20016,6 +20267,9 @@
               "passed": 2
             },
             "k17review62i": {
+              "passed": 2
+            },
+            "k17review62j": {
               "passed": 2
             },
             "k17scope2": {
@@ -20247,6 +20501,9 @@
           "passed": 2
         },
         "k17review62i": {
+          "passed": 2
+        },
+        "k17review62j": {
           "passed": 2
         }
       },
@@ -21377,6 +21634,35 @@
           "passed": 6,
           "failed": 1
         },
+        "k17m06objectall1": {
+          "failed": 13,
+          "passed": 10
+        },
+        "k17m06objectfix1": {
+          "passed": 3,
+          "failed": 4
+        },
+        "k17m06objectfix2": {
+          "failed": 5,
+          "passed": 4
+        },
+        "k17m06objectfix3": {
+          "passed": 8,
+          "failed": 1
+        },
+        "k17m06objectlineage1": {
+          "passed": 1,
+          "failed": 1
+        },
+        "k17m06objectlineage2": {
+          "passed": 1
+        },
+        "k17m06objectlinks1": {
+          "passed": 31
+        },
+        "k17m06objectorig1": {
+          "passed": 1
+        },
         "k17m06oldbusiness1": {
           "passed": 1
         },
@@ -21474,6 +21760,9 @@
         "k17review62i": {
           "passed": 12
         },
+        "k17review62j": {
+          "passed": 12
+        },
         "k17savelinks1": {
           "passed": 11,
           "failed": 28
@@ -21542,7 +21831,11 @@
           "调用行": [
             389
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectlinks1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_host_source_grant.py::test_named_local_source_and_session_history_stay_loadable": {
           "调用行": [
@@ -21551,13 +21844,21 @@
             431,
             437
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectlinks1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_host_source_grant.py::test_raw_file_read_needs_an_owned_ticket_or_a_recorded_tool_original": {
           "调用行": [
             484
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectlinks1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_n2c_local_input_handoff.py::test_explicit_open_method_quote_requires_exact_uploaded_filename": {
           "调用行": [
@@ -21595,6 +21896,9 @@
             "k17formulav1": {
               "passed": 1,
               "failed": 4
+            },
+            "k17m06objectlinks1": {
+              "passed": 5
             },
             "k17m06owner2": {
               "passed": 3,
@@ -21675,6 +21979,9 @@
             "k17review62i": {
               "passed": 1
             },
+            "k17review62j": {
+              "passed": 1
+            },
             "k17scope4": {
               "failed": 11,
               "passed": 4
@@ -21683,9 +21990,19 @@
         },
         "tests/test_upload_object_binding.py::test_actual_new_alias_load_cannot_choose_an_old_target_but_explicit_relation_needs_no_reload_permission": {
           "调用行": [
-            418
+            409
           ],
           "本批结果": {
+            "k17m06objectall1": {
+              "passed": 2,
+              "failed": 1
+            },
+            "k17m06objectfix1": {
+              "passed": 3
+            },
+            "k17m06objectlinks1": {
+              "passed": 3
+            },
             "k17m06owner3": {
               "passed": 2,
               "failed": 1
@@ -21694,21 +22011,48 @@
         },
         "tests/test_upload_object_binding.py::test_real_filename_containing_old_alias_does_not_identify_replacement_target": {
           "调用行": [
-            465
+            455
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectall1": {
+              "passed": 1
+            },
+            "k17m06objectlinks1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_upload_object_binding.py::test_c14_permitted_technical_input_does_not_choose_the_old_business_object": {
           "调用行": [
-            495
+            484
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectall1": {
+              "passed": 2
+            },
+            "k17m06objectlinks1": {
+              "passed": 2
+            }
+          }
         },
         "tests/test_upload_object_binding.py::test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_explicit_relation_remains": {
           "调用行": [
-            1374
+            1386
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectall1": {
+              "failed": 2
+            },
+            "k17m06objectfix2": {
+              "passed": 2
+            },
+            "k17m06objectfix3": {
+              "passed": 2
+            },
+            "k17m06objectlinks1": {
+              "passed": 2
+            }
+          }
         },
         "tests/test_web_upload_binding.py::test_upload_mapping_failure_cannot_replace_data_or_ticket": {
           "调用行": [
@@ -21797,6 +22141,9 @@
         "k17review62i": {
           "passed": 12
         },
+        "k17review62j": {
+          "passed": 12
+        },
         "k17sqlmethod1": {
           "passed": 2
         },
@@ -21809,7 +22156,11 @@
           "调用行": [
             396
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectlinks1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_host_source_grant.py::test_file_backed_sql_reads_only_a_database_this_session_may_read": {
           "调用行": [
@@ -21820,6 +22171,9 @@
             545
           ],
           "本批结果": {
+            "k17m06objectlinks1": {
+              "passed": 1
+            },
             "k17sqlmethod1": {
               "passed": 1
             }
@@ -21932,6 +22286,9 @@
           "passed": 1
         },
         "k17review62i": {
+          "passed": 1
+        },
+        "k17review62j": {
           "passed": 1
         },
         "k17savelinks1": {
@@ -22297,7 +22654,11 @@
           "调用行": [
             347
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectlinks1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_host_source_grant.py::test_raw_file_read_needs_an_owned_ticket_or_a_recorded_tool_original": {
           "调用行": [
@@ -22306,7 +22667,11 @@
             489,
             463
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectlinks1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_publication_runtime_evidence_records.py::test_research_originals_keep_saved_effects_without_disclosing_unproved_notes": {
           "调用行": [
@@ -22432,6 +22797,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             },
             "k17scope3": {
@@ -22732,6 +23100,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             },
             "k17saveproof2": {
@@ -23051,6 +23422,29 @@
           "passed": 6,
           "failed": 1
         },
+        "k17m06objectall1": {
+          "failed": 7,
+          "passed": 8
+        },
+        "k17m06objectfix1": {
+          "passed": 1,
+          "failed": 4
+        },
+        "k17m06objectfix2": {
+          "failed": 5
+        },
+        "k17m06objectfix3": {
+          "passed": 5
+        },
+        "k17m06objectlineage1": {
+          "passed": 1
+        },
+        "k17m06objectlinks1": {
+          "passed": 17
+        },
+        "k17m06objectorig1": {
+          "passed": 1
+        },
         "k17m06oldbusiness1": {
           "passed": 1
         },
@@ -23105,6 +23499,9 @@
           "passed": 2
         },
         "k17review62i": {
+          "passed": 2
+        },
+        "k17review62j": {
           "passed": 2
         },
         "k17savelinks1": {
@@ -23224,64 +23621,179 @@
             },
             "k17review62i": {
               "passed": 1
+            },
+            "k17review62j": {
+              "passed": 1
             }
           }
         },
         "tests/test_upload_object_binding.py::test_object_selection_records_only_and_selected_other_preserves_original_m06_answer": {
           "调用行": [
-            111
+            109
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectall1": {
+              "passed": 1
+            },
+            "k17m06objectlinks1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_upload_object_binding.py::test_object_card_rejects_real_changed_originals_and_nonoption_answers": {
           "调用行": [
-            160
+            158
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectall1": {
+              "passed": 3
+            },
+            "k17m06objectlinks1": {
+              "passed": 3
+            }
+          }
         },
         "tests/test_upload_object_binding.py::test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects": {
           "调用行": [
-            196
+            187
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectall1": {
+              "failed": 1
+            },
+            "k17m06objectfix1": {
+              "passed": 1
+            },
+            "k17m06objectlinks1": {
+              "passed": 1
+            },
+            "k17m06objectorig1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_upload_object_binding.py::test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption": {
           "调用行": [
-            282
+            278
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectall1": {
+              "passed": 3,
+              "failed": 1
+            },
+            "k17m06objectfix1": {
+              "passed": 4
+            },
+            "k17m06objectlinks1": {
+              "passed": 4
+            }
+          }
         },
         "tests/test_upload_object_binding.py::test_real_filename_containing_old_alias_does_not_identify_replacement_target": {
           "调用行": [
-            461
+            451
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectall1": {
+              "passed": 1
+            },
+            "k17m06objectlinks1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_upload_object_binding.py::test_single_business_same_value_other_ticket_keeps_full_choice_and_selected_other_preserves_m06": {
           "调用行": [
-            1231
+            1243
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectall1": {
+              "failed": 1
+            },
+            "k17m06objectfix1": {
+              "passed": 1
+            },
+            "k17m06objectfix2": {
+              "passed": 1
+            },
+            "k17m06objectfix3": {
+              "failed": 1
+            },
+            "k17m06objectlinks1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_upload_object_binding.py::test_single_business_same_full_identity_used_by_second_real_business_requires_original_card": {
           "调用行": [
-            1342
+            1354
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectall1": {
+              "failed": 1
+            },
+            "k17m06objectfix2": {
+              "passed": 1
+            },
+            "k17m06objectfix3": {
+              "passed": 1
+            },
+            "k17m06objectlinks1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_upload_object_binding.py::test_selected_upload_cannot_be_consumed_through_another_actual_input": {
           "调用行": [
-            1425
+            1437
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17m06objectall1": {
+              "passed": 2
+            },
+            "k17m06objectlinks1": {
+              "passed": 2
+            }
+          }
         },
         "tests/test_upload_object_binding.py::test_current_upload_alias_cannot_masquerade_as_its_ticket_after_ordinary_reload": {
           "调用行": [
-            1454
+            1466
           ],
           "本批结果": {
+            "k17m06objectall1": {
+              "failed": 1
+            },
+            "k17m06objectfix2": {
+              "failed": 1
+            },
+            "k17m06objectfix3": {
+              "passed": 1
+            },
+            "k17m06objectlinks1": {
+              "passed": 1
+            },
+            "k17m06objectorig1": {
+              "passed": 1
+            },
             "k17m06owner3": {
               "failed": 1
+            }
+          }
+        },
+        "tests/test_upload_object_binding.py::test_historical_offer_uses_actual_reload_archive_not_ticket_loaded_flags": {
+          "调用行": [
+            1526
+          ],
+          "本批结果": {
+            "k17m06objectall1": {
+              "failed": 5
+            },
+            "k17m06objectlinks1": {
+              "passed": 5
+            },
+            "k17m06objectorig1": {
+              "passed": 5
             }
           }
         },
@@ -23772,6 +24284,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             },
             "k17scope3": {
@@ -24606,6 +25121,9 @@
         "k17m05sdk4": {
           "failed": 1
         },
+        "k17m06objectlinks1": {
+          "passed": 1
+        },
         "k17m06owner2": {
           "passed": 1
         },
@@ -24689,6 +25207,9 @@
           "passed": 14
         },
         "k17review62i": {
+          "passed": 14
+        },
+        "k17review62j": {
           "passed": 14
         },
         "k17savelinks1": {
@@ -24846,6 +25367,9 @@
           "passed": 2
         },
         "k17review62i": {
+          "passed": 2
+        },
+        "k17review62j": {
           "passed": 2
         },
         "k17savelinks1": {
@@ -25211,6 +25735,18 @@
         "k17joint3": {
           "passed": 1
         },
+        "k17m06objectall1": {
+          "failed": 1
+        },
+        "k17m06objectfix2": {
+          "passed": 1
+        },
+        "k17m06objectfix3": {
+          "passed": 1
+        },
+        "k17m06objectlinks1": {
+          "passed": 5
+        },
         "k17m06owner2": {
           "passed": 2,
           "failed": 2
@@ -25271,6 +25807,9 @@
           "failed": 1
         },
         "k17review62i": {
+          "passed": 2
+        },
+        "k17review62j": {
           "passed": 2
         },
         "k17savelinks1": {
@@ -25346,6 +25885,9 @@
               "passed": 1
             },
             "k17review62i": {
+              "passed": 1
+            },
+            "k17review62j": {
               "passed": 1
             },
             "k17saveproof2": {
@@ -25908,6 +26450,9 @@
         "k17review62i": {
           "passed": 2
         },
+        "k17review62j": {
+          "passed": 2
+        },
         "k17scope2": {
           "failed": 5
         },
@@ -25964,6 +26509,9 @@
               "passed": 2
             },
             "k17review62i": {
+              "passed": 2
+            },
+            "k17review62j": {
               "passed": 2
             },
             "k17sqlmethod1": {
@@ -26156,7 +26704,7 @@
         "§7.5具名局部结论": [
           {
             "计划行": 349,
-            "已核范围及边界": "首轮仅加载 A，续问可见 B 并按其票据取得第二份正式答复。M06 指定本轮 V2 时，提交同对象旧票据在换版前被拒；复用正确票据后重新确认，净收益由 86 变为 96，旧答冷读仍为 86。",
+            "已核范围及边界": "首轮仅加载 A，续问可见 B 并按其票据取得第二份正式答复。M06 指定本轮 V2 时，提交同对象旧票据在换版前被拒；复用正确票据后重新确认，净收益由 86 变为 96，旧答冷读仍为 86。同票多别名按一份物理来源核对；同值异票、派发原件变动与旧答归属分别核验。",
             "证据": "`test_later_turn_sees_unloaded_historical_tickets_and_loads_one_without_uploading_again` 核目录、摘要、实际加载及两份正式答复"
           }
         ],
@@ -28322,7 +28870,10 @@
         "位置": 759,
         "原见证处置": "P3-10／P5-21／24：改用真实换版写者，不在既有source上用首次写入helper；保当前假设不串旧业务，按新版正常入口验证。",
         "当前精确收集": true,
-        "原节点本批结果": {}
+        "原节点本批结果": {
+          "k17finalmarkup2": "passed",
+          "k17finalmarkup3": "passed"
+        }
       },
       {
         "原失败": "tests/test_analysis_state_v2.py::test_retired_state_is_preserved_as_exact_original_without_reactivating_fields[False]",
@@ -29585,7 +30136,8 @@
           "k17review62f": "passed",
           "k17review62g": "passed",
           "k17review62h": "passed",
-          "k17review62i": "passed"
+          "k17review62i": "passed",
+          "k17review62j": "passed"
         }
       },
       {
@@ -29606,7 +30158,8 @@
           "k17review62f": "passed",
           "k17review62g": "passed",
           "k17review62h": "passed",
-          "k17review62i": "passed"
+          "k17review62i": "passed",
+          "k17review62j": "passed"
         }
       },
       {
@@ -29917,20 +30470,20 @@
           "passed": 11
         },
         "k17cardgroup3": {
-          "failed": 14,
-          "passed": 61
+          "passed": 61,
+          "failed": 14
         },
         "k17cardgroup4": {
-          "failed": 6,
-          "passed": 8
+          "passed": 8,
+          "failed": 6
         },
         "k17cardgroup5": {
           "passed": 10,
           "failed": 2
         },
         "k17cardgroup6": {
-          "failed": 2,
-          "passed": 73
+          "passed": 73,
+          "failed": 2
         },
         "k17cardversion2": {
           "passed": 2
@@ -29943,12 +30496,12 @@
           "failed": 3
         },
         "k17catalog1": {
-          "failed": 1,
-          "passed": 2
+          "passed": 2,
+          "failed": 1
         },
         "k17catalog2": {
-          "failed": 1,
-          "passed": 2
+          "passed": 2,
+          "failed": 1
         },
         "k17catalog3": {
           "passed": 3
@@ -30049,12 +30602,12 @@
           "passed": 1
         },
         "k17m05sdk4": {
-          "passed": 3,
-          "failed": 6
+          "failed": 6,
+          "passed": 3
         },
         "k17m05sdk5": {
-          "passed": 4,
-          "failed": 4
+          "failed": 4,
+          "passed": 4
         },
         "k17m05sdk6": {
           "passed": 5,
@@ -30070,19 +30623,48 @@
           "passed": 6,
           "failed": 1
         },
+        "k17m06objectall1": {
+          "failed": 13,
+          "passed": 10
+        },
+        "k17m06objectfix1": {
+          "passed": 3,
+          "failed": 4
+        },
+        "k17m06objectfix2": {
+          "failed": 5,
+          "passed": 4
+        },
+        "k17m06objectfix3": {
+          "passed": 8,
+          "failed": 1
+        },
+        "k17m06objectlineage1": {
+          "passed": 1,
+          "failed": 1
+        },
+        "k17m06objectlineage2": {
+          "passed": 1
+        },
+        "k17m06objectlinks1": {
+          "passed": 32
+        },
+        "k17m06objectorig1": {
+          "passed": 1
+        },
         "k17m06oldbusiness1": {
           "passed": 1
         },
         "k17m06owner2": {
-          "failed": 3,
-          "passed": 2
+          "passed": 2,
+          "failed": 3
         },
         "k17m06owner3": {
           "failed": 7
         },
         "k17m06owner4": {
-          "failed": 8,
-          "passed": 4
+          "passed": 4,
+          "failed": 8
         },
         "k17m06owner5": {
           "passed": 9
@@ -30098,8 +30680,8 @@
           "failed": 1
         },
         "k17owners1": {
-          "passed": 3,
-          "failed": 2
+          "failed": 2,
+          "passed": 3
         },
         "k17phaseafter": {
           "failed": 8,
@@ -30126,8 +30708,8 @@
           "passed": 7
         },
         "k17quote0": {
-          "passed": 2,
-          "failed": 3
+          "failed": 3,
+          "passed": 2
         },
         "k17quote1": {
           "passed": 15,
@@ -30186,14 +30768,17 @@
           "passed": 30
         },
         "k17review62g": {
-          "failed": 10,
-          "passed": 38
+          "passed": 38,
+          "failed": 10
         },
         "k17review62h": {
-          "failed": 1,
-          "passed": 47
+          "passed": 47,
+          "failed": 1
         },
         "k17review62i": {
+          "passed": 48
+        },
+        "k17review62j": {
           "passed": 48
         },
         "k17reviewadvice1": {
@@ -30222,8 +30807,8 @@
           "passed": 11
         },
         "k17scope3": {
-          "passed": 3,
-          "failed": 94
+          "failed": 94,
+          "passed": 3
         },
         "k17scope4": {
           "failed": 165,
@@ -30267,8 +30852,8 @@
           "passed": 6
         },
         "k17sqlmethod1": {
-          "passed": 4,
-          "failed": 3
+          "failed": 3,
+          "passed": 4
         },
         "k17sqlreview1": {
           "passed": 7
@@ -30427,11 +31012,11 @@
           ],
           "tests/test_comprehensive_analysis_flow.py::TestConversationFlow::test_same_turn_file_plus_analysis_does_not_end_after_profile": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_comprehensive_analysis_flow.py::TestConversationFlow::test_streaming_guard_does_not_emit_profile_only_text": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_comprehensive_analysis_flow.py::TestConversationFlow::test_streaming_without_guard_buffers_final_text_until_completion": [
             "本轮无同名终态",
@@ -30451,7 +31036,7 @@
           ],
           "tests/test_comprehensive_analysis_flow.py::TestMultiTurnConversation::test_turn1_load_data_turn2_analyze": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_comprehensive_analysis_flow.py::TestSuspensionFlow::test_ask_multi_question_suspension": [
             "本轮无同名终态",
@@ -30779,11 +31364,11 @@
           ],
           "tests/test_core_business_scope.py::test_sql_scope_allows_later_query_correction_and_keeps_explicit_query_limit[False]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_core_business_scope.py::test_sql_scope_allows_later_query_correction_and_keeps_explicit_query_limit[True]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_data_bundle.py::test_original_latest_and_comparison_requests_use_the_one_explicit_source_scope[only analyze the latest uploaded file-orders.xlsx-latest.xlsx-allowed0]": [
             "本轮无同名终态",
@@ -30799,7 +31384,7 @@
           ],
           "tests/test_evidence_receipts.py::test_evidence_uses_actual_current_recompute_without_erasing_old_receipt": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_execution_control.py::test_prepare_turn_keeps_route_proposals_as_context_without_classifying": [
             "本轮无同名终态",
@@ -30831,7 +31416,7 @@
           ],
           "tests/test_hypothesis_delivery_lifecycle.py::test_named_version_replacement_keeps_original_answers_and_publishes_only_new_measurement": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_hypothesis_delivery_lifecycle.py::test_three_original_hypothesis_requests_keep_exact_facts_relations_and_readable_gap": [
             "passed",
@@ -30843,7 +31428,7 @@
           ],
           "tests/test_interaction.py::TestAskUserQuestionTool::test_multi_question_over_four_is_explicitly_rejected": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_interaction.py::TestAskUserQuestionTool::test_multi_question_suspension_keeps_options_per_question_only": [
             "passed",
@@ -30863,7 +31448,7 @@
           ],
           "tests/test_interaction.py::TestCliSuspensionHandling::test_invalid_questions_json_is_rejected_before_suspension": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_interaction.py::TestCliSuspensionHandling::test_options_without_description": [
             "passed",
@@ -30887,7 +31472,7 @@
           ],
           "tests/test_markdown_author.py::test_headings_breaks_and_unknown_brackets_are_ordinary_text": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_n2_actual_composition_continuation.py::test_illegal_B_stays_rejected_while_actual_complete_or_missing_scope_controls_outcome[False]": [
             "本轮无同名终态",
@@ -31267,7 +31852,7 @@
           ],
           "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[None]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_native_business_completion.py::test_business_completion_consumes_actual_owned_current_effect[citation]": [
             "本轮无同名终态",
@@ -31291,11 +31876,11 @@
           ],
           "tests/test_native_business_completion.py::test_explicit_independent_new_business_total30_keeps_old_business_and_answer": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_native_business_completion.py::test_read_new_source_then_replace_keeps_original_current_business": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_native_business_completion.py::test_review_accept_cannot_complete_missing_source_transition": [
             "本轮无同名终态",
@@ -31579,11 +32164,11 @@
           ],
           "tests/test_native_publication_models.py::test_optimize_does_not_deliver_redistributed_out_of_bounds_candidate[values0-{\"A\":{\"max\":5}}]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_native_publication_models.py::test_optimize_does_not_deliver_redistributed_out_of_bounds_candidate[values1-{\"B\":{\"max\":5}}]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_native_publication_models.py::test_trained_models_are_owned_by_session_even_for_identical_dataset_names_and_bytes": [
             "本轮无同名终态",
@@ -32087,19 +32672,19 @@
           ],
           "tests/test_publication_joint_conditions.py::test_original_ac25_actual_period_denominators_and_exclusions[missing-direct]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_joint_conditions.py::test_original_ac25_actual_period_denominators_and_exclusions[negative-direct]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_joint_conditions.py::test_original_ac25_actual_period_denominators_and_exclusions[nonfinite-direct]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_joint_conditions.py::test_original_ac25_actual_period_denominators_and_exclusions[zero-direct]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_joint_conditions.py::test_original_b02_same_session_d7_then_bad_d30_never_public_delta": [
             "failed",
@@ -32107,11 +32692,11 @@
           ],
           "tests/test_publication_joint_conditions.py::test_original_c06_invalid_time_or_unknown_frequency_real_interfaces[unknown_frequency-direct]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_joint_conditions.py::test_original_c06_invalid_time_or_unknown_frequency_real_interfaces[unparseable-direct]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_joint_conditions.py::test_original_c06_normal_same_unknown_observation_and_saved_answer[unknown_frequency]": [
             "failed",
@@ -32199,19 +32784,19 @@
           ],
           "tests/test_publication_runtime_chart_axes.py::test_s3_business_tables_cross_interfaces[comparison_fields-direct]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_chart_axes.py::test_s3_business_tables_cross_interfaces[fourth_group-direct]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_chart_axes.py::test_s3_html_literal_cross_interfaces[comparison_fields-direct]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_chart_axes.py::test_s3_html_literal_cross_interfaces[fourth_group-direct]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_chart_binding.py::test_normal_actual_chart_source_binding_s3_chart_binding[dataset_funnel]": [
             "本轮无同名终态",
@@ -33103,11 +33688,11 @@
           ],
           "tests/test_publication_runtime_record_navigation.py::test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_summary[sql_empty]": [
             "passed",
-            "k17displayfault3"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_record_navigation.py::test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_summary[sql_rows]": [
             "passed",
-            "k17displayfault3"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_request_lifecycle.py::test_explicit_question_input_not_silently_replaced_s3_ask_question[four-direct]": [
             "本轮无同名终态",
@@ -33167,11 +33752,11 @@
           ],
           "tests/test_publication_runtime_semantics.py::test_actual_tool_load_reuses_one_intent_and_original_requirement[missing]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_semantics.py::test_actual_tool_load_reuses_one_intent_and_original_requirement[partial]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_semantics.py::test_actual_tool_load_reuses_one_intent_and_original_requirement[partial_changed]": [
             "passed",
@@ -33179,7 +33764,7 @@
           ],
           "tests/test_publication_runtime_semantics.py::test_ambiguous_selected_objects_preserve_original_demand_without_formula_authority": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_publication_runtime_semantics.py::test_host_refresh_precedes_issued_snapshot_and_cannot_invalidate_unchanged_draft[False]": [
             "failed",
@@ -33191,19 +33776,19 @@
           ],
           "tests/test_publication_runtime_semantics.py::test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_objects[False-False-True-True]": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_publication_runtime_semantics.py::test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_objects[True-False-False-False]": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_publication_runtime_semantics.py::test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_objects[True-False-True-False]": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_publication_runtime_semantics.py::test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_objects[True-True-False-False]": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_publication_runtime_semantics.py::test_multi_input_python_field_uses_all_actual_dependencies_and_cannot_claim_unread_source[none]": [
             "本轮无同名终态",
@@ -33227,19 +33812,19 @@
           ],
           "tests/test_publication_runtime_semantics.py::test_original_m06_five_prompts_and_three_cards_share_one_session[browser_script_sdk-browser-composer]": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_publication_runtime_semantics.py::test_original_m06_five_prompts_and_three_cards_share_one_session[browser_script_sdk-exact-http]": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_publication_runtime_semantics.py::test_original_m06_five_prompts_and_three_cards_share_one_session[matrix_sdk-browser-composer]": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_publication_runtime_semantics.py::test_original_m06_five_prompts_and_three_cards_share_one_session[matrix_sdk-exact-http]": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_publication_runtime_semantics.py::test_original_nine_card_outputs_keep_eight_measurements_one_missing_denominator_and_order[INTENT-04-REORDER]": [
             "failed",
@@ -33675,35 +34260,35 @@
           ],
           "tests/test_publication_runtime_tabular_sources.py::test_normal_app_sql_persistence_failure_has_no_ghost_dataset_after_restart[meta]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_tabular_sources.py::test_normal_app_sql_persistence_failure_has_no_ghost_dataset_after_restart[persist]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_tabular_sources.py::test_normal_app_sql_persistence_failure_has_no_ghost_dataset_after_restart[state]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_tabular_sources.py::test_normal_app_sql_read_only_refusal_has_exact_visible_reason[write]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_tabular_sources.py::test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement[collision]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_tabular_sources.py::test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement[empty]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_tabular_sources.py::test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement[select]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_runtime_tabular_sources.py::test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement[with]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_publication_synthesis_curves.py::test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_bound[included]": [
             "本轮无同名终态",
@@ -33947,7 +34532,7 @@
           ],
           "tests/test_r3_aggregate_host_claims.py::test_stale_source_or_wrong_derived_row_cannot_bind[changed_derived]": [
             "passed",
-            "k17displayfault3"
+            "k17review62j"
           ],
           "tests/test_r3_comparison_action_inputs.py::test_current_comparison_rechecks_row_arithmetic_and_cost_denominator": [
             "本轮无同名终态",
@@ -34099,11 +34684,11 @@
           ],
           "tests/test_request_business_owner.py::test_default_chart_source_keeps_replaced_business_owner_and_other_original[explicit-selection]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_request_business_owner.py::test_default_chart_source_keeps_replaced_business_owner_and_other_original[unique-owner-without-continue]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_request_business_owner.py::test_failed_source_change_retains_predispatch_necessary_effect": [
             "本轮无同名终态",
@@ -34275,27 +34860,27 @@
           ],
           "tests/test_s5_feedback_boundaries.py::test_diagnostic_driver_preserves_original_upload_timing[M01-2-expected0]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_s5_feedback_boundaries.py::test_diagnostic_driver_preserves_original_upload_timing[M02-1-expected1]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_s5_feedback_boundaries.py::test_diagnostic_driver_preserves_original_upload_timing[M03-2-expected2]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_s5_feedback_boundaries.py::test_diagnostic_driver_preserves_original_upload_timing[M04-2-expected3]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_s5_feedback_boundaries.py::test_diagnostic_driver_preserves_original_upload_timing[M05-6-expected4]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_s5_feedback_boundaries.py::test_driver_collects_closed_failure_then_runs_other_scenario": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_s5_feedback_boundaries.py::test_executable_parameters_use_one_native_contract_before_and_after_registration": [
             "passed",
@@ -35087,7 +35672,7 @@
           ],
           "tests/test_slice3_inference_limits.py::test_original_c04_large_row_count_does_not_override_actual_analysis_unit[ttest-direct]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_slice3_inference_limits.py::test_original_n06_two_scope_observations_and_version_isolation[changed_a-direct]": [
             "failed",
@@ -35759,7 +36344,7 @@
           ],
           "tests/test_slice3_savings_card.py::test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_reload[related-automatic]": [
             "passed",
-            "k17review62i"
+            "k17review62j"
           ],
           "tests/test_slice3_savings_card.py::test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_reload[related-direct]": [
             "failed",
@@ -36654,96 +37239,96 @@
             null
           ],
           "tests/test_upload_object_binding.py::test_actual_new_alias_load_cannot_choose_an_old_target_but_explicit_relation_needs_no_reload_permission[False-True]": [
-            "failed",
-            "k17m06owner3"
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_cold_historical_upload_card_replays_exact_ticket_without_writes[changed-ticket]": [
-            "本轮无同名终态",
-            null
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_cold_historical_upload_card_replays_exact_ticket_without_writes[valid]": [
-            "本轮无同名终态",
-            null
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_current_upload_alias_cannot_masquerade_as_its_ticket_after_ordinary_reload": [
-            "failed",
-            "k17m06owner3"
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_explicit_historical_reload_returns_to_a_after_b_closes": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_mixed_source_lineage_keeps_only_unresolved_history[unresolved]": [
-            "本轮无同名终态",
-            null
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption[denied_action]": [
-            "本轮无同名终态",
-            null
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_repeated_historical_ticket_delivers_from_the_latest_reload_occurrence": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_same_name_reload_delivers_sum_when_older_routes_have_no_current_equivalent": [
-            "本轮无同名终态",
-            null
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_explicit_relation_remains[False]": [
-            "本轮无同名终态",
-            null
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_explicit_relation_remains[True]": [
-            "本轮无同名终态",
-            null
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_single_business_remaining_frozen_edge_faults[changed]": [
-            "本轮无同名终态",
-            null
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_single_business_remaining_frozen_edge_faults[missing]": [
-            "本轮无同名终态",
-            null
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_single_business_remaining_frozen_edge_faults[order]": [
-            "本轮无同名终态",
-            null
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_single_business_same_full_identity_used_by_second_real_business_requires_original_card": [
-            "本轮无同名终态",
-            null
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_single_business_same_value_other_ticket_keeps_full_choice_and_selected_other_preserves_m06": [
-            "本轮无同名终态",
-            null
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_single_business_three_real_versions_cold_recovery_and_broken_frozen_edge": [
-            "本轮无同名终态",
-            null
+            "passed",
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_terminal_historical_reload_rejects_unsupported_proposals[denied]": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_terminal_historical_reload_rejects_unsupported_proposals[duplicate_name]": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_terminal_historical_reload_rejects_unsupported_proposals[ticket_bytes]": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_terminal_historical_reload_rejects_unsupported_proposals[unrelated_request]": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_terminal_historical_reload_rejects_unsupported_proposals[wrong_format]": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_upload_object_binding.py::test_terminal_historical_reload_rejects_unsupported_proposals[wrong_target]": [
             "passed",
-            "k17m06ownerhistory2"
+            "k17m06objectlinks1"
           ],
           "tests/test_value_preservation_p7_boundaries.py::test_p7_prediction_is_bound_to_its_source[P7-N-control-boundary]": [
             "本轮无同名终态",
@@ -36899,9 +37484,9 @@
         "skipped": 5
       },
       "历史失败1638": {
-        "本轮无同名终态": 1010,
-        "failed": 380,
-        "passed": 248
+        "本轮无同名终态": 997,
+        "failed": 378,
+        "passed": 263
       },
       "原评审62": {
         "k17review62a": {
@@ -36937,6 +37522,9 @@
           "failed": 1
         },
         "k17review62i": {
+          "passed": 62
+        },
+        "k17review62j": {
           "passed": 62
         }
       },
@@ -37361,6 +37949,25 @@
         "passed": 28
       }
     },
+    "k17finalmarkup1": {
+      "位置": "tmp/r/k17finalmarkup1/result.json",
+      "各节点终态": {
+        "passed": 4
+      }
+    },
+    "k17finalmarkup2": {
+      "位置": "tmp/r/k17finalmarkup2/result.json",
+      "各节点终态": {
+        "passed": 6,
+        "failed": 2
+      }
+    },
+    "k17finalmarkup3": {
+      "位置": "tmp/r/k17finalmarkup3/result.json",
+      "各节点终态": {
+        "passed": 8
+      }
+    },
     "k17fitreview1": {
       "位置": "tmp/r/k17fitreview1/result.json",
       "各节点终态": {
@@ -37391,6 +37998,12 @@
       "各节点终态": {
         "passed": 4,
         "failed": 4
+      }
+    },
+    "k17genericstop1": {
+      "位置": "tmp/r/k17genericstop1/result.json",
+      "各节点终态": {
+        "passed": 1
       }
     },
     "k17grantcount1": {
@@ -37585,6 +38198,59 @@
       "各节点终态": {
         "passed": 7,
         "failed": 1
+      }
+    },
+    "k17m06objectall1": {
+      "位置": "tmp/r/k17m06objectall1/result.json",
+      "各节点终态": {
+        "passed": 28,
+        "failed": 19
+      }
+    },
+    "k17m06objectfix1": {
+      "位置": "tmp/r/k17m06objectfix1/result.json",
+      "各节点终态": {
+        "passed": 9,
+        "failed": 4
+      }
+    },
+    "k17m06objectfix2": {
+      "位置": "tmp/r/k17m06objectfix2/result.json",
+      "各节点终态": {
+        "failed": 5,
+        "passed": 4
+      }
+    },
+    "k17m06objectfix3": {
+      "位置": "tmp/r/k17m06objectfix3/result.json",
+      "各节点终态": {
+        "passed": 8,
+        "failed": 1
+      }
+    },
+    "k17m06objectlineage1": {
+      "位置": "tmp/r/k17m06objectlineage1/result.json",
+      "各节点终态": {
+        "passed": 2,
+        "failed": 1
+      }
+    },
+    "k17m06objectlineage2": {
+      "位置": "tmp/r/k17m06objectlineage2/result.json",
+      "各节点终态": {
+        "passed": 1
+      }
+    },
+    "k17m06objectlinks1": {
+      "位置": "tmp/r/k17m06objectlinks1/result.json",
+      "各节点终态": {
+        "passed": 69
+      }
+    },
+    "k17m06objectorig1": {
+      "位置": "tmp/r/k17m06objectorig1/result.json",
+      "各节点终态": {
+        "passed": 7
       }
     },
     "k17m06oldbusiness1": {
@@ -37847,6 +38513,12 @@
         "passed": 62
       }
     },
+    "k17review62j": {
+      "位置": "tmp/r/k17review62j/result.json",
+      "各节点终态": {
+        "passed": 62
+      }
+    },
     "k17reviewadvice1": {
       "位置": "tmp/r/k17reviewadvice1/result.json",
       "各节点终态": {
@@ -38050,10 +38722,8 @@
       "failed": 573,
       "skipped": 5
     },
-    "原名缺位且已定位具名承接": 23,
+    "原名缺位且已定位具名承接": 25,
     "原名缺位且仍待逐断言承接": [
-      "tests/test_analysis_quality_guard_scope.py::test_finalization_discards_unexecuted_tool_markup_then_allows_one_direct_answer",
-      "tests/test_analysis_quality_guard_scope.py::test_finalization_tool_markup_recovery_is_bounded",
       "tests/test_execution_authorization.py::test_original_consultation_bad_proposals_cannot_dispatch_before_registry",
       "tests/test_hypothesis_delivery_lifecycle.py::test_current_hypothesis_task_reads_distinct_same_business_requirement_actual_receipt",
       "tests/test_hypothesis_delivery_lifecycle.py::test_reviewed_hypothesis_plan_applicability_reaches_task_and_normal_continuation",
@@ -39351,7 +40021,7 @@
     "docs/product/2026-11-11-context-and-multiturn-requirements.md": "a53b2bbb2510346dab149c44264ad1d198adb70b233355b71334123ef7aa5b5c",
     "docs/product/data-agent-product-requirements.md": "363c928b676f39ae3cd121bbf77739d970e4216353d6b55116176de0fc03999d",
     "docs/product/trusted-answer-publication-requirements.md": "80ad9a261eb8f489bed15510cb41351d03a8251c33a5c2beb86c769716fd289c",
-    "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md": "72457e6f381bd58d6f537d4d4383d011fae545ebdbc11e55e68214d902928ad3",
+    "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md": "57a41a1ffadfa8d10213f9317fe95741f37fa30a994b6446d5add5dfdb67585c",
     "docs/superpowers/specs/2026-11-16-full-user-chain-repair-design.md": "19a03feddd94dd74b765c3fcf9c8f2e1c66891e9bae8ce091c3f9716209c16da",
     "docs/superpowers/specs/2026-11-18-n2c-core-delivery-improvement-design.md": "8e45e060d5d9d2f687f5674fccfc66fa4d0aa9b492a0fdc5a082786a83bdc0da",
     "docs/superpowers/validation/2026-09-06-analysis-value-preservation-acceptance.md": "6e2fefc01f6a94deea842507e652713e3dc7d4c8bca67e1921f6f240c6537ab7",
