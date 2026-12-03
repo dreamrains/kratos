@@ -22,6 +22,18 @@ def _source():
     return pd.DataFrame({"channel":["A","A","A","B"],"order_id":["X","X","Y","Z"],"amount":[10.0,None,10.0,0.0]})
 
 
+def _assert_original_reads(loop, original, reference):
+    receipts = loop.context.analysis_state.tool_receipts
+    assert receipts[:len(original)] == original
+    reads = receipts[len(original):]
+    assert reads
+    for row in reads:
+        assert row['tool_name'] == 'read_file'
+        assert row['arguments']['view'] == 'accepted_answer'
+        assert row['arguments']['path'] == reference['path']
+        assert 'sha256:' + row['arguments']['expected_sha256'] == reference['sha256']
+
+
 def test_terminal_publication_keeps_aggregate_and_comparison_with_auxiliary_tool(engine):
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
@@ -75,19 +87,19 @@ def test_grouped_values_keep_count_size_nunique_and_source_rows(engine):
     source=next(c for c in host["claims"] if c["basis_refs"][0]["result_path"]==["source_observation"])
     assert source["value"]["rows"]==4 and source["scope"]["dataset"]=="sales"
     assert set(source["basis_refs"][0]["data_identities"])=={"sales","by_channel"}
-    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', [])); assert error is None
+    derived, = [c for c in host['claims'] if c['basis_refs'][0]['result_path'] == ['rows']]
+    assert derived['scope']['dataset'] == 'by_channel' and derived['value'] == 2
+    sections = _component_json.loads(draft(snap))['sections']
+    sections[0]['parts'].append({'kind': 'claim', 'ref': derived['id']})
+    body,error=component_candidate(loop,snapshot=snap,sections=sections); assert error is None
     (cfg.sessions_resolved/loop.session_id/'r3-grouped-original-observation23.json').write_text(json.dumps({'snapshot':host,'answer':loop._accepted_answer,'body':body},ensure_ascii=False,indent=2),'utf-8')
     assert has_record(body, {'channel':'A','amount_sum':20.0,'amount_count':2,'amount_size':3,'order_id_nunique':2}) and has_record(body, {'channel':'B','amount_sum':0.0,'amount_count':1,'amount_size':1,'order_id_nunique':1})
     assert "非空值个数" in body and "组内行数" in body and "非空唯一值个数" in body
     assert "单位未知" in body
     assert (has_pair(body, '派生表 by_channel 记录数', '2 条') or '派生表 by_channel 记录数：2 条' in visible_text(body)) and has_number(body, 'rows', 4)
-    from data_agent.agent.publication.turns import terminal_tool_definition
-    from data_agent.tools.registry import ToolDefinition
-    terminal=ToolDefinition(**terminal_tool_definition(),func=lambda **kwargs:None)
-    assert not terminal.argument_errors({'content':[]})
-    assert terminal.argument_errors({'content':[],'value':99})
-    forged=json.loads(draft(snap)); forged["sections"][0]["parts"][0]['ref']='c_forged_99'
-    body,error=component_candidate(loop,snapshot=snap,sections=forged['sections']); assert error is None
+    assert 'submit_answer' not in {tool['name'] for tool in loop._tools_for_current_round()}
+    sections[0]['parts'].append({'kind':'claim','ref':'c_forged_99'})
+    body,error=component_candidate(loop,snapshot=snap,sections=sections); assert error is None
     assert not getattr(loop,"_turn_finalization_recovery_used",False)
     assert not any(t.get('ref')=='c_forged_99' and t['disposition']=='accepted'
                    for t in loop._accepted_answer['render_trace'])
@@ -149,12 +161,14 @@ def test_current_presentation_request_changes_only_the_verified_aggregate_claim(
     receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     text="按当前分组说明观测差异；金额与三种计数的口径不同，未来行动阈值仍需另行确定。"
     model=NativeRewriteModel('business');model.terminal_content=[{'purpose':'interpretation','text':text}]
+    model.review_originals.update(r['source_request'] for r in original['source_snapshot']['requirements'])
     loop.client=loop.auxiliary_llm_client=model
     result=observed_turn(loop,"请改成业务负责人表达，保留同一事实。")
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1]);body=answer['body']
     assert text in body and has_number(body, 'amount_sum', 20.0) and "投放" not in body
     assert all(o['status']=='answered' for o in answer['requirement_outcomes']),result
-    assert len(model.audit_requests)==1 and loop.context.analysis_state.tool_receipts==receipts
+    assert len(model.audit_requests)==1
+    _assert_original_reads(loop, receipts, ref)
     old={c['id']:c for c in original['source_snapshot']['claims']}
     current={c['id']:c for c in answer['source_snapshot']['claims']}
     assert all(current[cid]==old[cid] for cid in published_refs(original,'claim'))
@@ -166,7 +180,12 @@ def test_current_presentation_request_changes_only_the_verified_aggregate_claim(
         {'kind':'text','purpose':'interpretation','text':text,'claim_refs':published_refs(original,'claim')}]}]}
     with use_agent_context(loop.context):
         body,error=_publication_owner.publish(loop,component_draft(_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop),sections=_component_json.loads(json.dumps(forged,ensure_ascii=False)).get('sections', [])));assert error is None
-    assert text not in body and has_number(body, 'amount_sum', 20.0)
+    forged_answer = loop._accepted_answer
+    assert text not in body and not any(row['kind'] == 'text' and row['disposition'] == 'accepted'
+                                        for row in forged_answer['render_trace'])
+    continued, = [row for row in forged_answer['render_trace'] if row['kind'] == 'continuation']
+    assert continued['answer_ref'] == ref
+    assert has_number(read_answer(loop.session_id, continued['answer_ref'])['body'], 'amount_sum', 20.0)
     assert any(i['code']=='unknown_requirement_ref' for i in loop._accepted_answer['issues'])
 
 
@@ -318,6 +337,7 @@ def test_presentation_continuation_requires_published_same_plan_and_source(engin
         return
     model=NativeRewriteModel('analyst')
     model.terminal_content=[{'purpose':'interpretation','text':'金额和记录计数属于不同口径；当前观测仍不能确定未来行动阈值。'}]
+    model.review_originals.update(r['source_request'] for r in original['source_snapshot']['requirements'])
     loop.client=loop.auxiliary_llm_client=model
     attempted=[];original_commit=runtime._commit
     if fault=='dispatch_changed_during_commit':
@@ -335,7 +355,7 @@ def test_presentation_continuation_requires_published_same_plan_and_source(engin
     expected_receipts=deepcopy(receipts)
     if fault=='dispatch_changed_during_commit':
         next(r for r in expected_receipts if r['tool_name']=='transform_data')['execution_binding_ref']['sha256']='sha256:'+'0'*64
-    assert loop.context.analysis_state.tool_receipts==expected_receipts
+    _assert_original_reads(loop, expected_receipts, ref)
     assert read_answer(loop.session_id,ref)==original and (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
     if fault=='dispatch_changed_during_commit':
         assert attempted and len(loop.context.analysis_state.accepted_answers)==1,result

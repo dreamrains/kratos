@@ -69,8 +69,8 @@
     },
     {
       "id": "P4-11 准确旧答",
-      "what": "两份可区分正式旧答能分别冷读，坏摘要和坏身份被拒。已有零新增回执的局部证据。能明确证成部分交付、算法入口零重算、逐方法分页和实际文件仍待证。",
-      "evidence": "`test_answer_readback_evidence`、`answer_source`、`test_answer_source_handoff`"
+      "what": "两份可区分正式旧答分别冷读。已核原单位续问与分组改写的准确旧答身份和原字节，计算回执不增加。错摘要、错身份和失效原版本受控拒绝，独立结果仍可读。其余方法分页及保留文件继续按 Q17 核。",
+      "evidence": "`test_answer_readback_evidence`、`test_source_unit_continuation`、`test_r3_aggregate_host_claims`"
     },
     {
       "id": "P1-13／P4-08 数据写入",

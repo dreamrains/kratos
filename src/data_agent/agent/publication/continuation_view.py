@@ -43,10 +43,17 @@ def qualify_prior_readback(loop, frame, root, owner, arguments):
     if not set(refs) <= visible:
         raise ContractError('prior_readback_unpublished', '未正式发表的成员不能读回为事实。', recoverability='correct_proposal')
     kinds = {trace['ref']:trace['kind'] for trace in accepted_render_rows(answer, {'claim','artifact','effect'}, visible=True, spans=_render_spans)}
-    current = _baseline_product_views(loop, reference, answer=answer, members={(kinds[ref],ref) for ref in refs})
+    try:
+        current = _baseline_product_views(loop, reference, answer=answer, members={(kinds[ref],ref) for ref in refs})
+    except ContractError as exc:
+        if exc.code != 'stale_answer_baseline':
+            raise
+        raise ContractError(exc.code, str(exc), path=exc.path,
+                            fault_scope='call', recoverability='correct_proposal') from exc
     members = {ref for products in current.values() for ref in products}
     if not set(refs) <= members:
-        raise ContractError('prior_readback_current', '所选原答成员已失效或缺少可核原件。', recoverability='correct_proposal')
+        raise ContractError('prior_readback_current', '所选原答成员已失效或缺少可核原件。',
+                            fault_scope='call', recoverability='correct_proposal')
 
 
 def selected_prior_readback(root):

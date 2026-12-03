@@ -19,6 +19,16 @@ from tests.support.source_units import _Ac25Continue, _Ac25MultiInitial, declare
 from tests.test_trusted_publication_semantics import engine
 
 
+def _compose_unit_case(loop, snapshot, original, *, gap=None):
+    sections = _component_json.loads(draft(snapshot))['sections']
+    content = [{'purpose': 'limitation', 'text': gap}] if gap else []
+    sections[0]['parts'].extend(dict(part, kind='text') for part in content)
+    loop.auxiliary_llm_client = _NativeProductModel(
+        original, None, None, {}, [], review_original=original,
+        expected_result_available=not gap, terminal_content=content)
+    return component_candidate(loop, snapshot=snapshot, sections=sections)
+
+
 def _assert_current_unit_business_prefix(loop, first, names, *, tool='describe_dataset'):
     state=loop.context.analysis_state
     owner=state.active_business_requirement_id
@@ -72,7 +82,11 @@ def test_ac25_current_unit_delivery_and_original_bytes_survive_normal_reuse(engi
     assert 'continue_analysis' in followup.calls
     assert all(p.read_bytes()==raw for p,raw in originals.items())
     assert read_answer(loop.session_id,reference)==old
+    assert len(followup.audit_requests) == 1
     if change=='source_changed':
+        refused, = [json.loads(row['content']) for row in loop.messages
+                    if row.get('role') == 'tool' and 'stale_answer_baseline' in row['content']]
+        assert refused['code'] == 'stale_answer_baseline' and refused['fault_scope'] == 'call'
         assert all(o['status']!='answered' for o in current['requirement_outcomes'])
         assert not any(t['kind']=='claim' and t.get('disposition')=='accepted' for t in current['render_trace'])
         assert '当前来源原件已变化' in current['body']
@@ -104,6 +118,7 @@ def test_ac25_normal_reuse_continues_original_unit_without_recomputation(engine,
     root = cfg.sessions_resolved / loop.session_id
     originals = {p: p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses', 'analysis_flow', 'tool_outputs'}}
     model = _Ac25Continue(['sales'])
+    model.review_originals.add(content)
     factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = factory()
@@ -125,6 +140,7 @@ def test_ac25_normal_reuse_continues_original_unit_without_recomputation(engine,
     assert all((p.read_bytes() == raw for p, raw in originals.items()))
     assert any((m.get('answer_ref') == message['answer_ref'] and m['content'] == answer['body'] for m in cold['messages']))
     assert answer['requirement_outcomes'][0]['status'] == 'answered'
+    assert len(model.audit_requests) == 1 and answer['audit_status'] == 'reviewed'
     first_message = next((m for m in saved['messages'] if m.get('answer_ref', {}).get('answer_id') == first['answer_id']))
     assert '30.0 CNY' in first['body'] and read_answer(loop.session_id, first_message['answer_ref']) == first
     assert any(row['kind'] == 'continuation' and row.get('reply_id') == first_message['reply_id']
@@ -190,20 +206,26 @@ def test_ac25_append_keeps_original_unit_proof_without_granting_new_delivery(eng
     from data_agent.agent.publication.native import resolve_native_products
     from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine;_joint_trust_original(loop,'sales',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'])))
-    unit_request(loop,'在同一sales范围逐步交付amount统计，币种字段为currency。');state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
+    original = '在同一sales范围逐步交付amount统计，币种字段为currency。'
+    unit_request(loop,original);state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
     scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))
     declare_unit_deliveries(loop,[dict(requirement_id=rid,kind='measurement',label='Original sum',scope=scope)])
     old_id,_,_=_p1_original_call(loop,route,'describe_dataset',dict(name='sales',sum_columns=['amount'],source_unit_columns={'amount':'currency'}));before=resolve_native_products(session_id=loop.session_id,receipt_id=old_id)[0]
     old=declared_unit_deliveries(loop,state.answer_requirements[0]['id'])[0];old_copy=json.loads(json.dumps(old));deliveries=[{'id':old['id']},dict(requirement_id=rid,kind='measurement',label='Appended bounded mean',scope=dict(scope,quantity='mean',parameters=dict(source_unit_columns={'amount':'currency'},start_date='2026-09-01',end_date='2026-09-02')))]
     originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json') if p.parent.name in {'analysis_flow','tool_outputs'}}
     declare_unit_deliveries(loop,deliveries)
-    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
+    snap=component_snapshot(loop)
+    body,error=_compose_unit_case(loop,snap,original,gap='同口径均值尚未计算，保留已有合计。')
+    answer=loop._accepted_answer
     after=resolve_native_products(session_id=loop.session_id,receipt_id=old_id)[0]
     (tmp_path/'unit-append-before-compute.json').write_text(json.dumps(dict(route=route,before=before,after=after,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and all(p.read_bytes()==raw for p,raw in originals.items()) and old_copy in declared_unit_deliveries(loop,state.answer_requirements[0]['id'])
     assert any(c.get('target',{}).get('statistic')=='sum' and c['value']==30 and c['unit']=='CNY' for c in after)
     accepted={x['ref'] for x in answer['render_trace'] if x['kind']=='claim' and x['disposition']=='accepted'}
     assert any(c['id'] in accepted and c.get('target',{}).get('statistic')=='sum' and c['value']==30 for c in answer['source_snapshot']['claims'])
+    assert not any(c['target'].get('statistic') == 'mean' and c['id'] in accepted for c in answer['source_snapshot']['claims'])
+    assert not any(r['tool_name'] == 'distribution_analysis' for r in state.tool_receipts)
+    assert '同口径均值尚未计算' in body and answer['audit_status'] == 'reviewed'
     assert answer['requirement_outcomes'][0]['status']!='answered'
 
 
@@ -214,19 +236,26 @@ def test_ac25_multisource_units_preserve_each_original_delivery(engine,tmp_path,
     loop,cfg=engine;col='currency' if case=='same_field' else 'unit_b'
     _joint_trust_original(loop,'sales_a',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'])))
     _joint_trust_original(loop,'sales_b',pd.DataFrame({'amount':[1.,3.],col:['USD','CNY' if case=='second_mixed' else 'USD']}))
-    unit_request(loop,'分别交付sales_a和sales_b的amount同币合计，各用原单位字段；不合并金额。');state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
+    original = '分别交付sales_a和sales_b的amount同币合计，各用原单位字段；不合并金额。'
+    unit_request(loop,original);state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
     deliveries=[dict(requirement_id=rid,kind='measurement',label='Separate '+name,scope=dict(datasets=[name],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':unit}))) for name,unit in [('sales_a','currency'),('sales_b',col)]]
     declare_unit_deliveries(loop,deliveries)
     receipts=[_p1_original_call(loop,route,'describe_dataset',dict(name=name,sum_columns=['amount'],source_unit_columns={'amount':'currency' if name=='sales_a' else col}))[0] for name in ['sales_a','sales_b']]
     originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json') if p.parent.name in {'analysis_flow','tool_outputs'}}
     declare_unit_deliveries(loop,[{'id':d['id']} for d in declared_unit_deliveries(loop,state.answer_requirements[0]['id'])])
-    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
+    snap=component_snapshot(loop)
+    gap = 'sales_b 有 CNY 和 USD 两种混合源单位，未换汇，不交付合计。' if case=='second_mixed' else None
+    body,error=_compose_unit_case(loop,snap,original,gap=gap)
+    answer=loop._accepted_answer
     (tmp_path/'unit-multisource.json').write_text(json.dumps(dict(route=route,case=case,receipts=receipts,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and all(p.read_bytes()==raw for p,raw in originals.items())
     accepted={x['ref'] for x in answer['render_trace'] if x['kind']=='claim' and x['disposition']=='accepted'}
     sums=[c for c in answer['source_snapshot']['claims'] if c['id'] in accepted and c.get('target',{}).get('statistic')=='sum']
     assert any(c['scope']['dataset']=='sales_a' and c['value']==30 and c['unit']=='CNY' and c['basis_refs'][0]['receipt_id']==receipts[0] for c in sums)
-    if case=='second_mixed':assert not any(c['scope']['dataset']=='sales_b' for c in sums) and answer['requirement_outcomes'][0]['status']!='answered' and '混合源单位' in body
+    if case=='second_mixed':
+        assert {'kind':'source_unit','code':'unit_mixed','dataset':'sales_b','metric':'amount','units':['CNY','USD']} in source_unit_disclosures(loop)
+        assert not any(c['scope']['dataset']=='sales_b' and c['target'].get('statistic')=='sum' for c in snap.as_dict()['claims'])
+        assert not any(c['scope']['dataset']=='sales_b' for c in sums) and answer['requirement_outcomes'][0]['status']!='answered' and gap in body
     else:assert any(c['scope']['dataset']=='sales_b' and c['value']==4 and c['unit']=='USD' and c['basis_refs'][0]['receipt_id']==receipts[1] for c in sums) and answer['requirement_outcomes'][0]['status']=='answered'
 
 
@@ -251,6 +280,7 @@ def test_ac25_normal_append_and_multisource_original_unit_continuity(engine, tmp
     receipts = [r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'describe_dataset' and r.get('required_delivery_ids')]
     addition = dict(kind='measurement', scope=dict(specs[0]['scope'], quantity='mean')) if case == 'append' else None
     model = _Ac25Continue(names, addition, expected_result_available=case == 'append')
+    model.review_originals.add(content)
     factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = factory()
@@ -343,13 +373,17 @@ def test_ac25_compare_multisource_windows_replan_keeps_exact_original_proofs(eng
     from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine;names,frames,args,specs=_ac25_window_inputs(case)
     for n,f in zip(names,frames):_joint_trust_original(loop,n,f)
-    unit_request(loop,'分别比较两个来源各自明确日期窗口，按各自原单位列核同币金额，不合并来源或借窗口外币种。');state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
+    original = '分别比较两个来源各自明确日期窗口，按各自原单位列核同币金额，不合并来源或借窗口外币种。'
+    unit_request(loop,original);state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
     declare_unit_deliveries(loop,[dict(s,requirement_id=rid,label='Own windows '+str(i)) for i,s in enumerate(specs)])
     receipts=[_p1_original_call(loop,route,'compare_periods',dict(a,source_unit_columns=spec['scope']['parameters']['source_unit_columns']))[0] for a,spec in zip(args,[next(spec for spec in specs if spec['scope']['datasets']==[a['name']]) for a in args])]
-    snap=component_snapshot(loop);_,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None;first=json.loads(json.dumps(loop._accepted_answer))
+    gap = 'sales_b 的两个日期窗口有 CNY 和 USD 两种混合源单位，未换汇，不比较其金额。' if case=='second_mixed' else None
+    if gap:
+        assert {'kind':'source_unit','code':'unit_mixed','dataset':'sales_b','metric':'amount','units':['CNY','USD']} in source_unit_disclosures(loop)
+    snap=component_snapshot(loop);_,error=_compose_unit_case(loop,snap,original,gap=gap);assert error is None;first=json.loads(json.dumps(loop._accepted_answer))
     originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json') if p.parent.name in {'analysis_flow','tool_outputs'}}
     declare_unit_deliveries(loop,[{'id':d['id']} for d in declared_unit_deliveries(loop,state.answer_requirements[0]['id'])])
-    snap=component_snapshot(loop);_,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
+    snap=component_snapshot(loop);_,error=_compose_unit_case(loop,snap,original,gap=gap);answer=loop._accepted_answer
     (tmp_path/'compare-multisource-original.json').write_text(json.dumps(dict(route=route,case=case,receipts=receipts,first=first,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and all(p.read_bytes()==raw for p,raw in originals.items())
     assert answer['source_snapshot']['requirements'][0]['id']==first['source_snapshot']['requirements'][0]['id']
