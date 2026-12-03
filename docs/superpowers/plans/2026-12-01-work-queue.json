@@ -34,7 +34,7 @@
     },
     {
       "id": "P1-08 同会话票据",
-      "what": "已有见证上传并绑定两张票据，首轮只加载 A，短续问看到未加载的 B，按 B 票据加载并取得第二份正式答复。同候选下复用通过，未另造同等用例",
+      "what": "首轮仅加载 A，续问可见 B 并按其票据取得第二份正式答复。M06 指定本轮 V2 时，提交同对象旧票据在换版前被拒；复用正确票据后重新确认，净收益由 86 变为 96，旧答冷读仍为 86。",
       "evidence": "`test_later_turn_sees_unloaded_historical_tickets_and_loads_one_without_uploading_again` 核目录、摘要、实际加载及两份正式答复"
     },
     {

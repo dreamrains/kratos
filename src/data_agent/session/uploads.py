@@ -1114,9 +1114,13 @@ def guard_upload_object_replacement(context, *, tool_name, arguments, input_file
                           and o.get("file_sha256") == historical["sha256"]
                           for o in identity.get("source_origins", []))
         eligible = [n for n, allowed in context.workspace._bound_upload_inventory().items() if allowed]
-        named = _object_literal_targets(context, root["original_text"], eligible, [historical["filename"]])
-        explicit = (named == [target] and _named_historical_upload(context, root["original_text"])
-                    == (historical["upload_id"], historical["filename"]))
+        current_tickets = offered.get("uploads", [])
+        filenames = [historical["filename"], *(row["filename"] for row in current_tickets)]
+        named = _object_literal_targets(context, root["original_text"], eligible, filenames)
+        named_ticket = _named_historical_upload(context, root["original_text"]) if named == [target] else None
+        explicit = named_ticket == (historical["upload_id"], historical["filename"])
+        if any(named_ticket == (row["upload_id"], row["filename"]) for row in current_tickets):
+            raise _object_contract("upload_object_ticket", "本次具名附件与换版操作所用的旧票据不同。")
         if same_source or explicit:
             if any(r.get('tool_name') == 'reload_data' and r.get('request_requirement_id') == root['id']
                    and r.get('arguments', {}).get('name') == target for r in context.analysis_state.tool_receipts):

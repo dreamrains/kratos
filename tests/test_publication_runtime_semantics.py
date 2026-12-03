@@ -23,14 +23,11 @@ from tests.support.publication_runtime import AppClient, draft, request, _Native
 
 
 _DESCRIBE_PERMIT=('tool_search','start_analysis','describe_dataset')
-_ACCOUNTING_INITIAL_PERMIT=('tool_search','load_data','start_analysis','ask_user_question','transform_data')
-_ACCOUNTING_REUSE_PERMIT=('tool_search','continue_analysis','transform_data')
-_ACCOUNTING_RELOAD_PERMIT=('tool_search','reload_data','replace_current_analysis_source','ask_user_question','transform_data')
 
 
 class _AccountingModel(_NativeProductModel):
     """Frozen net oracle, independent of the model's chosen display products."""
-    def __init__(self, dataset, net, costs, actions, permitted, mapping_source=None):
+    def __init__(self, dataset, net, costs, actions, mapping_source=None):
         self.net, self.costs, self.mapping_source = net, costs, mapping_source
         super().__init__('', dataset, None, None, [], actions,
             product_filters=[{'kind':'claim','tool':'transform_data','dataset':dataset,'statistic':'accounting_net'}],
@@ -78,14 +75,55 @@ class _UploadObjectChoice:
         super().__init__(*args, **kwargs)
         self.object_proposal = None
         self.object_selection = None
-        # A later real selection continues the original replacement business.
-        # The replacement request's C14 permission does not include start_analysis.
     def chat(self, messages, system='', tools=None, **kwargs):
         from tests.support.fixed_compaction import fixed_compaction_response
         _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
         if _summary_response is not None:
             return _summary_response
         from tests.support.publication_runtime import public_request_original
+        if '</accepted_answer_contract>\n' in system:
+            view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+            source_ref, original = public_request_original(view, messages)
+            if self.object_selection is None:
+                start = max(index for index, message in enumerate(messages)
+                            if message.get('role') == 'user' and message.get('content') == original)
+                choices = []
+                for message in messages[start+1:]:
+                    content = message.get('content', '')
+                    if (message.get('role') != 'user' or not isinstance(content, str)
+                            or not content.startswith('<confirmation_response')):
+                        continue
+                    value = content.split('\nUser answered: ', 1)[1].rsplit('\n</confirmation_response>', 1)[0]
+                    try:
+                        selected = json.loads(value)
+                    except ValueError:
+                        continue
+                    if (isinstance(selected, list) and selected
+                            and all(isinstance(row, dict) and set(row) == {'upload_id', 'dataset', 'relation'}
+                                    and row['relation'] == 'replace' for row in selected)):
+                        choices.append(selected)
+                if choices:
+                    assert len(choices) == 1, 'The original request must have one genuine object-selection response.'
+                    selected = choices[0]
+                    if self.object_proposal is not None:
+                        relations = self.object_proposal['relations']
+                        assert len(selected) == len(relations)
+                        assert {row['upload_id'] for row in selected} == {row['upload_id'] for row in relations}
+                        assert all(row['dataset'] in next(r['candidates'] for r in relations
+                            if r['upload_id'] == row['upload_id']) for row in selected)
+                    for row in selected:
+                        self.public_upload_filename(row['upload_id'], view, messages[start+1:])
+                    self.object_selection = deepcopy(selected)
+                    self.after_object_selection(view, messages[start+1:])
+            if self.object_proposal is None and self.object_selection is None:
+                offered = view['current_uploads']
+                assert offered['uploads'] and offered['prior_objects']
+                self.object_proposal = {'source_ref': source_ref, 'relations': [
+                    {'upload_id': upload['upload_id'], 'relation': 'replace',
+                     'candidates': list(offered['prior_objects'])} for upload in offered['uploads']]}
+                self.actions = [('ask_user_question', {'upload_object_binding': encode(self.object_proposal)})]
+            elif self.object_selection is None and not self.actions:
+                raise AssertionError('No genuine public object-selection response reached the main model.')
         return super().chat(messages, system=system, tools=tools, **kwargs)
 
     @staticmethod
@@ -102,8 +140,8 @@ class _UploadObjectChoice:
                     and content.startswith('<uploaded_data_context>')):
                 for line in content.splitlines():
                     match = re.fullmatch(
-                        r'- (.+?) -> dataset `[^`]+` \(upload_id='+re.escape(upload_id)
-                        +r', (?:[^,()]+, )*sha256=sha256:[0-9a-f]{64}\)', line)
+                        r'- (.+?) \(upload_id='+re.escape(upload_id)
+                        +r', source=upload:[^,]+, suggested_name=[^,]+, sha256=sha256:[0-9a-f]{64}\)', line)
                     if match:
                         filenames.add(match[1])
         assert len(filenames) == 1, 'The selected ticket must retain one actual public filename after recovery.'
@@ -237,7 +275,7 @@ def test_rehearsal_accounting_uses_host_cost_options_actual_sums_and_skip_gap(en
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
     costs=['coupon_cost'] if choice==0 else ['coupon_cost','channel_cost']
-    client=_AccountingModel('ic_promo',net=net,costs=costs,permitted=_ACCOUNTING_INITIAL_PERMIT,
+    client=_AccountingModel('ic_promo',net=net,costs=costs,
         actions=_accounting_actions('ic_promo',source='F-PROMO.csv'))
     source=cfg.workspace_resolved/'inbox/F-PROMO.csv'
     loop.client=client;loop.auxiliary_llm_client=client
@@ -293,7 +331,7 @@ def test_rehearsal_accounting_reuses_same_data_and_reasks_after_real_reload(engi
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
     costs=['coupon_cost','channel_cost']
-    client=_AccountingModel('ic_promo',net=86,costs=costs,permitted=_ACCOUNTING_INITIAL_PERMIT,
+    client=_AccountingModel('ic_promo',net=86,costs=costs,
         actions=_accounting_actions('ic_promo',source='F-PROMO.csv'))
     source=cfg.workspace_resolved/'inbox/F-PROMO.csv'
     loop.client=client;loop.auxiliary_llm_client=client
@@ -302,7 +340,7 @@ def test_rehearsal_accounting_reuses_same_data_and_reasks_after_real_reload(engi
     observed_events(loop,'resume_turn_streaming',first.confirmation_id,first.options[1].value,expected_version=first.version,idempotency_key="first")
     original_source=first.resolution_params['measurement_mapping']['source_message_ref']
     original_identity=deepcopy(loop.context.workspace._publication_data_identity('ic_promo'))
-    client=_AccountingModel('ic_promo',net=86,costs=costs,mapping_source=original_source,permitted=_ACCOUNTING_REUSE_PERMIT,
+    client=_AccountingModel('ic_promo',net=86,costs=costs,mapping_source=original_source,
         actions=_accounting_actions('ic_promo',continuation=True))
     loop.client=client;loop.auxiliary_llm_client=client
     events=observed_events(loop,'stream_turn',"【M06-TYPED-REUSE】"+P4_REQUESTS["M06-TYPED-REUSE"][0])
@@ -313,7 +351,7 @@ def test_rehearsal_accounting_reuses_same_data_and_reasks_after_real_reload(engi
     _assert_accounting_originals(loop,cfg,answer,dataset='ic_promo',net=86,costs=costs,
         confirmation_id=first.confirmation_id,response_id='first',identity=original_identity,
         sums={'incremental_revenue':110,'coupon_cost':14,'channel_cost':10})
-    client=_AccountingModel('ic_promo',net=96,costs=costs,permitted=_ACCOUNTING_RELOAD_PERMIT,
+    client=_AccountingModel('ic_promo',net=96,costs=costs,
         actions=_accounting_actions('ic_promo',source='F-PROMO-V2.csv',reload=True))
     source=cfg.workspace_resolved/'inbox/F-PROMO-V2.csv'
     loop.client=client;loop.auxiliary_llm_client=client
@@ -1000,14 +1038,14 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(http_engine
     (True,False,True,False), (False,False,True,True),
 ])
 def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_objects(
-        engine,tmp_path,ambiguous,restart,explicit,wrong_ticket):
+        http_engine,tmp_path,ambiguous,restart,explicit,wrong_ticket):
     import io
     from scripts.testing.run_p08_real_matrix import _write_fixtures
     from data_agent.web.app import create_app
     from data_agent.web.run_state import RunStates
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    loop,cfg=engine
+    loop,cfg=http_engine
     from pathlib import Path
     matrix = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))
     original = matrix['scenario_inputs']['M06']['prompts']
@@ -1027,6 +1065,14 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
                 from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads
                 other=client.post("/api/upload",data={"file":(io.BytesIO(b"amount\n9\n"),"other.csv")},content_type="multipart/form-data").get_json()
                 stage_bound_uploads(loop,bind_uploads_to_session(loop.session_id,[other]))
+                from tests.support.publication_runtime import native_operation_request, native_tool_receipt
+                from data_agent.agent.context import use_agent_context
+                with use_agent_context(loop.context):
+                    native_operation_request(loop, '加载独立文件 other.csv 为 other。', ['load_data'])
+                    receipt_id, loaded = native_tool_receipt(loop, 'registry', 'load_data',
+                        {'source':'upload:' + other['upload_id'], 'name':'other'})
+                    assert receipt_id and loaded['dataset'] == 'other', loaded
+                    assert loop.context.workspace.get('other')['amount'].tolist() == [9]
             filename="M06-promo.csv" if index==0 else "M06-promo-v2.csv" if explicit else "unrelated-file-name.csv"
             source = inputs / ('M06-promo-v2.csv' if index else 'M06-promo.csv')
             response = client.post("/api/upload", data={"file": (io.BytesIO(source.read_bytes()), filename)},
@@ -1041,17 +1087,16 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
             rejected = bool(index and wrong_ticket)
             ticket = original_ticket if rejected else uploaded['upload_id']
             actions=_accounting_actions('m06_promo',source='upload:' + ticket,reload=bool(index))
-            if index == 0:
-                actions.insert(1, ('start_analysis', {'datasets': ['m06_promo']}))
+            if index == 0 and ambiguous and not explicit:
+                actions.insert(0, ('load_data', {'source':'upload:' + ticket, 'name':'M06-promo'}))
             object_choice=bool(index and not explicit and ambiguous)
             def new_model():
                 model_type=_UploadObjectAccountingModel if object_choice else _AccountingModel
                 author = model_type('m06_promo',net=None if rejected else expected,costs=['coupon_cost','channel_cost'],
-                    actions=[] if object_choice else actions,
-                    permitted=_ACCOUNTING_RELOAD_PERMIT if index else _ACCOUNTING_INITIAL_PERMIT)
+                    actions=[] if object_choice else actions)
                 # The fixed reviewer accepts only the originals declared before dispatch (both requests of
                 # the chain stay covered after the object choice and the restart).
-                author.review_originals.update({original[2], original[4], user})
+                author.review_originals.update({*original[2:5], user, '加载独立文件 other.csv 为 other。'})
                 if not object_choice:
                     from data_agent.llm.client import Response, ToolCall
                     dispatch = author.chat
@@ -1078,13 +1123,28 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
             suspended=events(client.post("/api/chat",json={"session_id":loop.session_id,"message":user,"uploads":[uploaded]}))
             if rejected:
                 assert not [d for e, d in suspended if e == 'suspended']
-                assert {'upload_object_ticket', 'source_replacement_pending'} <= {
-                    m.get('tool_issue', {}).get('code') for m in loop.messages}
+                tail = loop.messages[max(i for i,m in enumerate(loop.messages) if m.get('role')=='user')+1:]
+                refused, = [m for m in tail if m.get('name')=='reload_data']
+                assert refused['tool_issue']['code']=='upload_object_ticket'
+                for tool in ('ask_user_question','transform_data'):
+                    stopped, = [m for m in tail if m.get('name')==tool]
+                    assert json.loads(stopped['content'])['error_type']=='early_termination'
                 assert not any(r['id'] not in before_receipts and r['tool_name'] in {'reload_data', 'transform_data'}
                                for r in loop.context.analysis_state.tool_receipts)
-                assert loop.context.workspace.get_data_identity('m06_promo')['version_id'] == previous.data_version
+                from data_agent.session.workspace import Workspace
+                persisted = Workspace()
+                assert persisted.restore_persisted_snapshot(loop.session_id, 'm06_promo')
+                assert persisted.get_data_identity('m06_promo')['version_id'] == previous.data_version
                 assert read_answer(loop.session_id, previous_reference) == previous_answer
-                break
+                # Recover in the same session using the named V2 ticket. The
+                # new card and result must bind V2, and V1 stays cold-readable.
+                rejected = False
+                actions = _accounting_actions('m06_promo', source='upload:'+uploaded['upload_id'], reload=True)
+                model = new_model()
+                models.append(model)
+                loop.client = loop.auxiliary_llm_client = model
+                suspended = events(client.post('/api/chat', json={'session_id':loop.session_id,
+                    'message':user, 'uploads':[uploaded]}))
             terminal=[d for e,d in suspended if e=="turn_end"];assert len(terminal)==1 and terminal[0]["status"]=="suspended", suspended
             record=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
             if object_choice:
@@ -1133,8 +1193,7 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
             if previous:assert record.data_version!=previous.data_version and record.confirmation_id!=previous.confirmation_id
             previous=record
             chosen=next(o for o in record.options if o.value!="unconfirmed" and len(json.loads(o.value)["cost_columns"])==2)
-            # The proposal preserved in C14 stops at suspension. Reissue only
-            # that same transform once the public response closes the card.
+            # The card suspended this batch before the transform. Resume that same calculation.
             model.actions = [actions[-1]]
             loop.client=model;loop.auxiliary_llm_client=model
             resumed=events(client.post("/api/chat/resume",json={"session_id":loop.session_id,"confirmation_id":record.confirmation_id,"user_response":chosen.value,"expected_version":record.version,"idempotency_key":"version_"+str(index)}))
@@ -1147,6 +1206,7 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
                 response_id='version_'+str(index),sums={'incremental_revenue':amount,'coupon_cost':14,'channel_cost':10})
             assert all("因果" in " ".join(c["limitations"]) for c in facts)
             assert answer["body"]==terminal[0]["reply_content"]
+            assert answer['audit_status']=='reviewed' and all(r['status']=='answered' for r in answer['requirement_outcomes'])
             assert sum(len(m.audit_requests) for m in models)==1
             if previous_answer is not None:
                 assert read_answer(loop.session_id,previous_reference)==previous_answer
@@ -1154,9 +1214,10 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
             if index == 0 and explicit and not wrong_ticket:
                 original_source = record.resolution_params['measurement_mapping']['source_message_ref']
                 reused = _AccountingModel('m06_promo', net=86, costs=['coupon_cost','channel_cost'],
-                    mapping_source=original_source, permitted=_ACCOUNTING_REUSE_PERMIT,
+                    mapping_source=original_source,
                     actions=[('tool_search', {'keyword': 'transform_data'})]
                             + _accounting_actions('m06_promo', continuation=True))
+                reused.review_originals.update(original[2:5])
                 reused.coalesce_tools = {'continue_analysis', 'transform_data'}
                 reused.batch_actions = True
                 loop.client = loop.auxiliary_llm_client = reused
@@ -1169,6 +1230,7 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
                 _assert_accounting_originals(loop, cfg, reused_answer, dataset='m06_promo', net=86,
                     costs=['coupon_cost','channel_cost'], confirmation_id=record.confirmation_id,
                     response_id='version_0', sums={'incremental_revenue':110,'coupon_cost':14,'channel_cost':10})
+                assert reused_answer['audit_status']=='reviewed' and all(r['status']=='answered' for r in reused_answer['requirement_outcomes'])
 
 
 def test_unfinished_original_target_cannot_silently_bind_new_version(engine, monkeypatch):
@@ -1409,7 +1471,7 @@ def test_ambiguous_selected_objects_preserve_original_demand_without_formula_aut
     from data_agent.session.history import load_session
     from data_agent.web.app import create_app
     from data_agent.web.run_state import RunStates
-    from data_agent.tools.data_io import load_data, reload_data
+    from tests.support.publication_inputs import load_original_input
     loop,cfg=engine
     text="分别替换两个对象并计算账面净收益"
     source_dir=cfg.workspace_resolved/'object-originals';source_dir.mkdir(parents=True,exist_ok=True)
@@ -1417,9 +1479,11 @@ def test_ambiguous_selected_objects_preserve_original_demand_without_formula_aut
         'second':pd.DataFrame({'amount':[30], 'coupon':[2], 'channel':[1]})}
     for name,data in originals_data.items():
         path=source_dir/(name+'.csv');data.to_csv(path,index=False)
-        loader=reload_data if name=='orders' else load_data
-        assert 'error' not in json.loads(loader(str(path),name))
-        pd.testing.assert_frame_equal(loop.context.workspace.get(name),data,check_dtype=False,check_exact=True)
+        receipt, loaded = load_original_input(loop,path,name,action='reload_data' if name=='orders' else 'load_data')
+        assert receipt and loaded['dataset'] == name, loaded
+        expected = pd.read_csv(path, parse_dates=['day'] if 'day' in data else None)
+        pd.testing.assert_frame_equal(loop.context.workspace.get(name),expected,check_dtype=False,check_exact=True)
+    preparation = deepcopy(loop.context.analysis_state.tool_receipts)
     originals={name:deepcopy(loop.context.workspace._publication_data_identity(name)) for name in ['orders','second']}
     app=create_app();app.config['agent_manager']=SimpleNamespace(get_or_create=lambda **kw:loop,get=lambda sid:loop,runs=RunStates())
     with app.test_client() as http:
@@ -1443,19 +1507,19 @@ def test_ambiguous_selected_objects_preserve_original_demand_without_formula_aut
     assert record.source=='host_upload_object_binding.v1' and record.spec_version=='upload_object_binding.v1'
     assert len(record.options)==2
     proposal=next(o.value for o in record.options if json.loads(o.value)==selected)
-    assert not model.audit_requests and not loop.context.analysis_state.tool_receipts
+    assert not model.audit_requests and loop.context.analysis_state.tool_receipts == preparation
     final=loop.resume_turn(record.confirmation_id,proposal,expected_version=record.version,idempotency_key='objects-only')
     assert not isinstance(final,SuspendedForConfirmation)
     resolved=confirmation_runtime.confirmation_service(loop).get(loop.session_id,record.confirmation_id)
     assert resolved.response==proposal and resolved.response_id=='objects-only'
     assert model.object_selection==selected
     answer=read_answer(loop.session_id,load_session(loop.session_id)['messages'][-1]['answer_ref'])
-    root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    root, = [r for r in loop.context.analysis_state.answer_requirements if r.get('request_root') and r['original_text']==text]
     assert root['original_text']==text and not root.get('necessary_deliveries') and 'selector' not in root
     assert not root.get('business_requirement_id') and not root.get('source_data_identities')
     assert {name:loop.context.workspace._publication_data_identity(name) for name in originals}==originals
     assert final.content==answer['body'] and answer['requirement_outcomes'][0]['status']!='answered'
-    assert not answer['source_snapshot']['claims'] and not loop.context.analysis_state.tool_receipts
+    assert not answer['source_snapshot']['claims'] and loop.context.analysis_state.tool_receipts == preparation
 
 
 @pytest.mark.skip(reason='P4-01 tail: this witness still speaks the retired typed finalization round (submit_answer) and spins to the round cap; re-express on the Markdown terminal, plan 7.7')

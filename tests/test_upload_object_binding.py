@@ -535,27 +535,9 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
     # explicit row count is covered by its separate original witness; this
     # author proposes only the independently required amount total.
     actions.append(('describe_dataset', {'name': alias, 'record_count': False, 'sum_columns': ['amount']}))
-    permitted = ('tool_search', *(name for name, _ in actions))
     class Author(_NativeProductModel):
         def chat(self, messages, system='', tools=None, **kwargs):
-            if False:
-                request=json.loads(messages[-1]['content'])
-                from data_agent.tools.registry import EXECUTION_DOMAINS
-                domains=sorted({EXECUTION_DOMAINS[name] for name in permitted if name in EXECUTION_DOMAINS})
-                selected={row['business_id'] for row in request.get('prior_business',())
-                    if previous_alias in row.get('effective_source_identities',row.get('source_identities',{}))} if not initial else set()
-                if not initial:assert len(selected)==1
-                self.authorization_scope={'decision':'allow',
-        'businesses':sorted(selected),
-        'sources':[{'source_ref':_source_name,'operations':domains,'fields':None,'row_scope':None,'allow_derived':True} for _source_name in [n for n in dict.fromkeys([*[name for name in (previous_alias,alias) if not initial and name in request['source_identities']],
-            *[row['dataset'] for row in request.get('current_uploads',{}).get('uploads',[]) if row['upload_id']==ticket.upload_id]])]],
-        'operations':domains,
-        'parameter_limits':[],
-        'files':[{'path':'upload:'+ticket.upload_id,'sha256':'sha256:'+ticket.sha256.removeprefix('sha256:')}],
-        'method_limits':[{'operation':domain,'methods':[name for name in permitted if EXECUTION_DOMAINS.get(name)==domain]} for domain in domains],
-        'answer_refs':[],
-        'output_limits':[]}
-            if '</accepted_answer_contract>\n' in system and self.actions and not []:
+            if '</accepted_answer_contract>\n' in system and self.actions:
                 offered = {(tool.get('function', tool))['name'] for tool in tools}
                 missing={name for name,_ in self.actions}-offered
                 if missing:
@@ -617,13 +599,6 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
                   if r['tool_name'] == 'describe_dataset' and r['arguments'].get('name') == alias
                   and r.get('request_requirement_id') == roots[0]['id'])
     assert any(b['receipt_id'] == actual['id'] for c in sums for b in c['basis_refs'])
-    # Every original has one independent C14 business decision, including a
-    # new upload. No registration or local literal-sum licence supplies it.
-    if [] and 'proposed_actions' in [][0]:
-        # Locally checked input/measurement actions do not consume C14; the
-        # proposal can only carry the actions that genuinely need the vote.
-        assert {row['name'] for row in [][0]['proposed_actions'].values()} <= {
-            name for name, _ in actions}
     assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
     return reference, answer
 
@@ -656,20 +631,18 @@ def test_repeated_historical_ticket_delivers_from_the_latest_reload_occurrence(e
     assert verified_route_archive(loop.context, 'm06_promo', old, new) == latest_archive
     root, = [r for r in state.answer_requirements if r.get('request_root')
              and r.get('source_message_ref') == last['source_message_ref']]
-    authorization = root['execution_authorization']
+    # Older by-name grants cannot stand in for the latest physical reload.
     try:
+        path.write_bytes(raw + b' ')
         for version in ('v1', 'v2'):
+            root['execution_authorization'] = {'schema':'request_execution_authorization.'+version,
+                'allowed_contracts':{'reload_data':'sha256:by-name','replace_current_analysis_source':'sha256:by-name'}}
             assert verified_route_archive(loop.context, 'm06_promo', old, new) is None
             assert [read_answer(loop.session_id, ref) for ref, _ in refs] == [answer for _, answer in refs]
     finally:
-        pass
-    # Damage or remove just the newest business proof. An older reload into the
-    # same exact identity must never be chosen as the current occurrence.
-    try:
-        path.write_bytes(raw + b' ')
-        assert verified_route_archive(loop.context, 'm06_promo', old, new) is None
-    finally:
+        root.pop('execution_authorization', None)
         path.write_bytes(raw)
+    assert verified_route_archive(loop.context, 'm06_promo', old, new) == latest_archive
     owner['business_changes'].pop()
     try:
         assert verified_route_archive(loop.context, 'm06_promo', old, new) is None
@@ -1095,8 +1068,16 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
     original_receipts=deepcopy(state.tool_receipts)
     if fault == 'ticket_bytes':
         first.path.write_bytes(b'amount\n999\n')
-    permitted = ('tool_search',) if fault == 'denied' else ('tool_search', 'reload_data')
     arguments = {'source': 'upload:' + first.upload_id, 'name': 'm06_promo'}
+    if fault == 'denied':
+        from data_agent.web.app import create_app
+        from data_agent.session.uploads import bind_uploads_to_session
+        with create_app().test_client() as http:
+            response = http.post('/api/upload', data={'file':(io.BytesIO(first.path.read_bytes()), first.filename)},
+                                 content_type='multipart/form-data')
+            assert response.status_code == 200
+        other_ticket, = bind_uploads_to_session('separate-upload-owner', [response.get_json()])
+        arguments['source'] = 'upload:' + other_ticket.upload_id
     if fault == 'wrong_target':
         arguments['name'] = second.filename.removesuffix('.csv')
     if fault == 'wrong_format':
@@ -1106,13 +1087,14 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
         dispatched = False
 
         def chat(self, messages, system='', tools=None, **kwargs):
-            if self.dispatched or False:
+            if self.dispatched or '</accepted_answer_contract>\n' not in system:
                 return super().chat(messages, system=system, tools=tools, **kwargs)
             self.dispatched = True
             return Response(tool_calls=[ToolCall('bad_old_reload', 'reload_data', arguments)])
 
-    author = RejectedReload('', None, None, None, [], terminal_content=[])
-    []=[{'path':'upload:'+first.upload_id,'sha256':'sha256:'+first.sha256.removeprefix('sha256:')}]
+    author = RejectedReload('', None, None, None, [], terminal_content=[], expected_result_available=False)
+    for original in loop.auxiliary_llm_client.review_originals:
+        declare_review_original(author, original=original)
     requests = []
     loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
     prompt = ('只解释右偏分布。' if fault == 'unrelated_request' else
@@ -1122,7 +1104,7 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
     searched = False
     def search_then_propose(messages, system='', tools=None, **kwargs):
         nonlocal searched
-        if not searched and not False:
+        if not searched and '</accepted_answer_contract>\n' in system:
             searched = True
             return Response(tool_calls=[ToolCall('find_historical_reload', 'tool_search', {'keyword': 'reload_data'})])
         return original_chat(messages, system=system, tools=tools, **kwargs)
@@ -1132,19 +1114,34 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
     assert author.dispatched
     main = [r for r in requests if r['purpose'] == 'main']
     offers = [t['function'] for r in main for t in r.get('tools', []) if t['function']['name'] == 'reload_data']
-    if fault in {'wrong_target', 'wrong_format'}:
-        assert offers
-        for offer in offers:
-            props = offer['parameters']['properties']
-            assert props['source']['enum'] == ['upload:' + first.upload_id]
-            assert props['name']['enum'] == ['m06_promo']
-        assert any(m.get('tool_issue', {}).get('code') == 'upload_object_selection' for m in loop.messages)
-    else:
-        # Registry discovery keeps the current metadata visible. The actual
-        # resource/action grant, rather than hiding the tool, owns refusal.
-        assert offers
-        expected = 'execution_not_authorized' if fault in {'denied','unrelated_request','ticket_bytes'} else 'upload_object_origin'
-        assert any(m.get('tool_issue', {}).get('code') == expected for m in loop.messages)
+    assert offers and all('source' in offer['parameters']['properties'] for offer in offers)
+    dispatched, = [m for m in loop.messages if m.get('tool_call_id') == 'bad_old_reload']
+    if fault == 'wrong_format':
+        from data_agent.agent.publication.accepted_answers import read_answer
+        from tests.support.publication_inputs import read_original_frame
+        assert 'tool_issue' not in dispatched
+        new_receipts = [r for r in state.tool_receipts if r['id'] not in {old['id'] for old in original_receipts}]
+        reload, = [r for r in new_receipts if r['tool_name'] == 'reload_data']
+        assert reload['arguments']['fmt'] == 'tsv'
+        assert read_original_frame(loop, 'm06_promo')['amount'].tolist() == [100]
+        assert not any(r['tool_name'] == 'describe_dataset' for r in new_receipts)
+        reference, = [r for r in state.accepted_answers if r['path'] not in original_answers]
+        answer = read_answer(loop.session_id, reference)
+        root, = [r for r in answer['source_snapshot']['requirements'] if r.get('request_root') and r['text'] == prompt]
+        outcome, = [r for r in answer['requirement_outcomes'] if r['requirement_id'] == root['id']]
+        assert len(author.audit_requests) == 1 and outcome['status'] == 'partial', (outcome, answer['issues'])
+        assert all((cfg.sessions_resolved / loop.session_id / path).read_bytes() == raw
+                   for path, raw in original_answers.items())
+        _single_business_publish(loop, first, 100, user=prompt)
+        return
+    assert dispatched.get('tool_issue'), (fault, dispatched)
+    assert dispatched['tool_issue']['code'] == {
+        'wrong_target': 'upload_object_identity',
+        'duplicate_name': 'upload_object_origin',
+        'unrelated_request': 'upload_object_origin',
+        'denied': 'upload_object_ticket',
+        'ticket_bytes': 'upload_object_ticket',
+    }[fault]
     if fault=='ticket_bytes':
         from data_agent.session.uploads import resolve_upload_source_reference
         from data_agent.agent.publication.contracts import ContractError
@@ -1169,23 +1166,17 @@ def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
     _single_business_publish(loop, first, 100, initial=True)
     second = _single_business_upload(loop, 200, 'version-two.csv')
     _single_business_publish(loop, second, 200)
-    _single_business_upload(loop, 900, 'independent.csv')
+    independent = _single_business_upload(loop, 900, 'independent.csv')
     model = _NativeProductModel('', None, None, None, [], [
+        ('load_data', {'source': 'upload:' + independent.upload_id, 'name': 'independent'}),
         ('start_analysis', {'datasets': ['independent']}),
         ('describe_dataset', {'name': 'independent', 'record_count': False, 'sum_columns': ['amount']})],
         expected_root_kind='result', terminal_content=[],
-        product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
-        )
-    model.authorization_scope={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':['business_change','inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['independent']],
-        'operations':['business_change','inspection'],
-        'parameter_limits':[],
-        'files':[],
-        'method_limits':[{'operation':'business_change','methods':['start_analysis']},
-            {'operation':'inspection','methods':['describe_dataset']}],
-        'answer_refs':[],
-        'output_limits':[]}
+        product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}])
+    for original in loop.auxiliary_llm_client.review_originals:
+        declare_review_original(model, original=original)
+    previous = deepcopy(loop.context.workspace._publication_data_identity('m06_promo'))
+    prior_receipts = {r['id'] for r in loop.context.analysis_state.tool_receipts}
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='新建独立业务，只报告 independent 的 amount 合计。')
     assert not loop.run_turn_structured('新建独立业务，只报告 independent 的 amount 合计。').execution_notice
@@ -1194,9 +1185,11 @@ def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
     latest = state.accepted_answers[-1]
     path = cfg.sessions_resolved / loop.session_id / latest['path']
     original_b = path.read_bytes()
-    scope = loop.context.workspace_scope
-    assert scope.phase == 'execution' and 'm06_promo' not in scope.allowed_datasets
-    assert scope.allowed_datasets == {'independent'}
+    assert loop.context.workspace._publication_data_identity('m06_promo') == previous
+    actions = [r for r in state.tool_receipts if r['id'] not in prior_receipts and r['tool_name'] != 'tool_search']
+    assert [r['tool_name'] for r in actions] == ['load_data', 'start_analysis', 'describe_dataset']
+    assert actions[0]['arguments']['source'] == 'upload:' + independent.upload_id
+    assert actions[-1]['arguments']['name'] == 'independent'
     receipt, = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'
                 and r.get('request_requirement_id') == b]
     independent_answer = read_answer(loop.session_id, latest)

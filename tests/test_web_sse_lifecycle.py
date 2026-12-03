@@ -1261,7 +1261,8 @@ def test_page_shell_keeps_chat_scroll_and_connection_errors() -> None:
     assert '<aside class="w-72 min-h-0 overflow-hidden sidebar-panel' in index_html
     assert "'w-0 overflow-hidden border-r-0'" not in index_html
     assert 'id="messages-container"' in index_html
-    assert 'flex-1 min-h-0 overflow-y-auto overscroll-contain' in index_html
+    assert index_html.count('flex-1 min-h-0 overflow-y-auto overscroll-contain') >= 2
+    assert 'analysisWorkbenchTitle' not in index_html
     assert 'x-show="connectionError || replyNavigationError"' in index_html
     assert "replyNavigationError || connectionError" in index_html
     assert "<p>图表加载失败。</p>" in index_html

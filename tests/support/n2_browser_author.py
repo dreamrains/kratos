@@ -190,15 +190,14 @@ class M06MatrixAuthor:
         # Auxiliary clients may be separate instances after a cold restore.
         # Their fixed oracle comes from original inputs, never a main queue.
         from tests.support.publication_runtime import _NativeProductModel
-        from tests.test_publication_runtime_semantics import (
-            _AccountingModel,_ACCOUNTING_INITIAL_PERMIT,_ACCOUNTING_REUSE_PERMIT,_ACCOUNTING_RELOAD_PERMIT)
+        from tests.test_publication_runtime_semantics import _AccountingModel
         self.reviewers={0:_NativeProductModel('',None,None,None,[],expected_result_available=False,
             review_original=self.spec['prompts'][0],
             terminal_content=[{'purpose':'limitation','text':'当前会话尚未载入 missing_orders，原分析尚未完成。下一步：请上传 missing_orders 对应文件。'}]),
             1:self.cost_reviewer}
-        for index,permit in ((2,_ACCOUNTING_INITIAL_PERMIT),(3,_ACCOUNTING_REUSE_PERMIT),(4,_ACCOUNTING_RELOAD_PERMIT)):
+        for index in (2, 3, 4):
             reviewer=_AccountingModel('m06_promo',net=96 if index==4 else 86,
-                costs=['coupon_cost','channel_cost'],actions=[],permitted=permit)
+                costs=['coupon_cost','channel_cost'],actions=[])
             reviewer.review_originals.update(self.spec['prompts'])
             self.reviewers[index]=reviewer
         self.turns = {}
@@ -238,10 +237,7 @@ class M06MatrixAuthor:
     def _primary(self, index, view, messages):
         from data_agent.llm.client import Response, ToolCall
         from tests.support.publication_runtime import _NativeProductModel
-        from tests.test_publication_runtime_semantics import (
-            _AccountingModel, _accounting_actions, _ACCOUNTING_INITIAL_PERMIT,
-            _ACCOUNTING_RELOAD_PERMIT, _ACCOUNTING_REUSE_PERMIT,
-        )
+        from tests.test_publication_runtime_semantics import _AccountingModel, _accounting_actions
 
         if index == 0:
             # The frozen first question is a missing-table disclosure: there is
@@ -260,7 +256,7 @@ class M06MatrixAuthor:
         costs = ['coupon_cost', 'channel_cost']
         if index == 3:
             actions = [('tool_search', {'keyword':'transform_data'})] + _accounting_actions('m06_promo', continuation=True)
-            model = _AccountingModel('m06_promo', net=86, costs=costs, actions=actions, permitted=_ACCOUNTING_REUSE_PERMIT)
+            model = _AccountingModel('m06_promo', net=86, costs=costs, actions=actions)
             model.review_originals.update(self.spec['prompts'])
             task, = [row for row in view['business_tasks']['tasks']
                      if row['original_text'].splitlines()[0] == self.spec['prompts'][2]]
@@ -268,8 +264,7 @@ class M06MatrixAuthor:
             model.coalesce_tools = {'continue_analysis','transform_data'}
             model.batch_actions = True
             return model
-        model = _AccountingModel('m06_promo', net=86 if index == 2 else 96, costs=costs, actions=[],
-            permitted=_ACCOUNTING_INITIAL_PERMIT if index == 2 else _ACCOUNTING_RELOAD_PERMIT)
+        model = _AccountingModel('m06_promo', net=86 if index == 2 else 96, costs=costs, actions=[])
         model.review_originals.update(self.spec['prompts'])
         if index == 2:
             model.product_filters.extend(
