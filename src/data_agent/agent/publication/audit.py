@@ -146,7 +146,9 @@ def _admit_segment(request, part, row, corrected, evidence):
             decision['segment_sources_only'] = True
         if corrected is not None:
             decision['correction'] = {'text': corrected['text'], 'original_sha256': digest(part['text']),
-                'source': deepcopy(part.get('text_origin') or {'part_id': part['part_id'], 'start': 0, 'end': len(part['text'])})}
+                'source': deepcopy(part.get('text_origin') or {'part_id': part['part_id'], 'start': 0, 'end': len(part['text'])}),
+                'original_bindings': [{'run': deepcopy(binding['run']), 'source': deepcopy(binding['source'])}
+                                      for binding in scoped_literal_evidence(request, part)[0]]}
     elif part['kind'] == 'hypothesis':
         _hypothesis_trace(part, row, decision)
     if part['kind'] != 'text' and not set(decision['evidence_refs']).issubset(_owned_review_sources.review_evidence_refs(request, part)):

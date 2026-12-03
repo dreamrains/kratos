@@ -999,9 +999,7 @@ class AgentLoop:
 
 
     def _close_tools_on_budget_exhaustion(self, exc):
-        # A policy duplicate/error guard still refuses execution. The normal
-        # loop must finalize existing evidence instead of turning that refusal
-        # into a transport-like terminal error. No retry or quota reset.
+        # Finalization can retain an already qualified result after the stop.
         if not exc.closes_tools and exc.code != 'execution_guard':
             return False
         if getattr(self, "_turn_budget_exhaustion", None) is None:
@@ -1009,8 +1007,7 @@ class AgentLoop:
             self.messages.append({"role": "system", "content": (
                 ("工具执行预算已耗尽，后续工具全部关闭。" if exc.closes_tools else
                  "本次工具提议被执行守卫拒绝，后续工具关闭，拒绝与缺口必须保留。")
-                + "沿当前收尾额度，仅交付已有已核事实和逐项具体缺口；"
-                "不得补算、请求更多工具或宣称未完成目标已完成。"
+                + "停止新增模型调用和工具派发，由宿主处理本轮已有的可核结果。"
             )})
         return True
 
@@ -1265,12 +1262,7 @@ class AgentLoop:
         """
         if response is None or getattr(response, "finish_reason", None) != "length":
             return None
-        if (getattr(response, "text", "") or "").strip():
-            return None
-        return (
-            "模型推理耗尽了输出预算（已自动提升预算重试仍被截断）。"
-            "请在设置中提高 MAX_TOKENS 或更换模型后重试。"
-        )
+        return "模型生成达到输出上限，答复未完整生成。"
 
 
     def _last_external_user_message(self) -> str:
@@ -2087,15 +2079,23 @@ class AgentLoop:
                     "path": data.get('path', []),
                     "requirement_ids": binding.get("requirement_ids") or list(self.context.turn_requirement_ids),
                     "sources": binding.get("input_data_identities", {}), "tool_name": tc.name, "request_id": frame.request_id}
+                if tc.name == 'create_chart':
+                    message["tool_issue"]["target"] = {
+                        key: binding.get('method_parameters', args).get(key)
+                        for key in ('title', 'chart_type', 'x_col', 'y_col', 'result_ref')
+                    }
                 if source_gap and tc.name == 'start_analysis':
                     message['tool_issue']['source_gap'] = dict(source_gap, request_id=frame.request_id)
             elif receipt:
                 # Resolve only known proposal errors on the very same obligation
                 # and source identity. Original failed messages remain untouched.
-                message["resolves"] = [m["tool_call_id"] for m in self.messages if m.get("tool_issue", {}).get("recoverability") == "correct_proposal"
+                message["resolves"] = [m["tool_call_id"] for m in self.messages if m.get("tool_issue", {}).get("recoverability") in {"correct_proposal", "continue"}
                     and m["tool_issue"]["tool_name"] == tc.name
+                    and m["tool_issue"]["request_id"] == frame.request_id
                     and set(m["tool_issue"]["requirement_ids"]) == set(binding.get("requirement_ids", []))
-                    and m["tool_issue"]["sources"] == binding.get("input_data_identities", {})]
+                    and m["tool_issue"]["sources"] == binding.get("input_data_identities", {})
+                    and all(value == binding.get('method_parameters', args).get(key)
+                            for key, value in m["tool_issue"].get("target", {}).items())]
             self.messages.append(message)
             self._prompt_cache_dirty = True
             if failed:
@@ -2235,13 +2235,23 @@ class AgentLoop:
         parallel = (not proposal_errors and not duplicates and not summary_requested and len(calls) > 1
                     and all(tc.name in get_read_only_tools(registry, for_parallel=True) for tc in calls))
         if parallel:
-            for tc in calls:
-                yield self._tool_progress_event(tc, round_num)
             with ThreadPoolExecutor(max_workers=min(3, len(calls))) as pool:
-                futures = [pool.submit(copy_context().run, self._invoke_tool, tc, round_num, response.request_frame) for tc in calls]
-                # Executor exit joins all workers before any run can terminate.
-                for future in futures:
-                    yield from (event for event in future.result() if event['type']!='tool_call')
+                for offset in range(0, len(calls), 3):
+                    batch = calls[offset:offset + 3]
+                    for tc in batch:
+                        yield self._tool_progress_event(tc, round_num)
+                    futures = [pool.submit(copy_context().run, self._invoke_tool, tc, round_num,
+                                           response.request_frame) for tc in batch]
+                    events = [event for future in futures for event in future.result()
+                              if event['type'] != 'tool_call']
+                    stopped = (self._turn_budget_exhaustion or self._interrupt_event.is_set()
+                               or any(event['type'] in {'error', 'suspended'} for event in events))
+                    if stopped:
+                        self._fill_remaining_tool_responses(calls, offset + len(batch),
+                                                             'Not dispatched: turn stopped.')
+                    yield from events
+                    if stopped:
+                        return
         else:
             for index, tc in enumerate(calls):
                 if tc.id in duplicates or (changing_sources or tc.name == 'get_analysis_summary') and _call_identity(tc) in receipt_identities():
@@ -2278,6 +2288,22 @@ class AgentLoop:
             prepare_execution()
         self._prepare_analysis_turn(user_input)
         yield from self._run_events(user_input, streaming=True)
+
+    def _stop_events(self, code, message):
+        from data_agent.agent.publication.runtime import publish_stopped_turn
+
+        if self._interrupt_event.is_set():
+            yield {"type": "error", "code": "cancelled", "message": "本轮已停止。"}
+            return
+        self.messages.append({'role': 'system', 'content': '本轮执行停止，内部诊断已记录。',
+                              'execution_internal': True,
+                              'execution_error': {'turn_id': self._publication_turn_id, 'messages': [message],
+                                                  'code': code}})
+        body = publish_stopped_turn(self, code)
+        if body is None:
+            yield {"type": "error", "code": code, "message": message}
+        else:
+            yield {"type": "text_delta", "text": body, "turn_id": None}
 
     def _run_events(self, user_input: str, *, streaming: bool):
         """Shared normal/resumed execution and durable publication lifecycle."""
@@ -2335,16 +2361,18 @@ class AgentLoop:
                     message = f"LLM 请求失败（{round_failure}）"
                     if round_failure_detail:
                         message += f"：{round_failure_detail}"
-                yield {"type": "error", "message": message}
+                yield from self._stop_events(round_failure, message)
                 return
 
             if response is None:
-                yield {"type": "error", "message": "LLM 返回为空"}
+                yield from self._stop_events("empty_model_response", "LLM 返回为空")
                 return
 
             budget_truncation = self._budget_truncation_message(response)
             if budget_truncation:
-                yield {"type": "error", "message": budget_truncation}
+                self.messages.append({'role': 'assistant', 'content': response.text or '',
+                                      'publication_rejected': True})
+                yield from self._stop_events('output_budget', budget_truncation)
                 return
 
             from data_agent.agent.publication.turns import is_terminal_response
@@ -2425,14 +2453,25 @@ class AgentLoop:
 
             # Process tool calls
             suspended = False
+            hard_stop = None
             for ev in self._process_tool_calls(response, round_num):
                 if ev["type"] == "products_changed":
                     products_changed = ev
+                elif ev["type"] == "error":
+                    if hard_stop is None:
+                        hard_stop = ev
                 elif ev["type"] != "finalized":
                     yield ev
-                if ev["type"] in {"suspended", "error", "finalized"}:
+                if ev["type"] in {"suspended", "finalized"}:
                     suspended = True
             if suspended:
+                return
+            if hard_stop:
+                yield from self._stop_events(hard_stop.get("code") or "tool_execution_stopped", hard_stop["message"])
+                return
+            if self._turn_budget_exhaustion:
+                stop = self._turn_budget_exhaustion
+                yield from self._stop_events(stop["code"], stop["reason"])
                 return
 
 
@@ -2450,7 +2489,7 @@ class AgentLoop:
                 logger.warning("Safety valve triggered", extra={"extra_data": {
                     "session": self.session_id, "rounds": round_num,
                 }})
-                yield {"type": "error", "message": "分析未完成：已达到安全轮次上限。"}
+                yield from self._stop_events("round_cap_exceeded", "分析未完成：已达到安全轮次上限。")
                 return
 
 

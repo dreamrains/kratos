@@ -15,7 +15,7 @@ import pytest
 from data_agent.tools.registry import registry
 
 from tests.support.chart_publication import save_chart_probe
-from tests.support.publication_runtime import _NativeProductModel, assert_native_failure
+from tests.support.publication_runtime import _NativeProductModel
 from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_runtime import native_tool_receipt
 from tests.test_trusted_publication_semantics import engine
@@ -83,9 +83,6 @@ def test_normal_chart_write_failure_user_chain_s3_chart_write(http_engine, monke
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.context import use_agent_context
-    from data_agent.llm.client import Response
-    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
     _, cfg = http_engine
     fired = _inject_chart_write_faults(monkeypatch, fault)
     content = '加载上传文件，将其命名为experiment；绘制真实amount柱图，失败时不能留下可下载的半成品。'
@@ -118,7 +115,14 @@ def test_normal_chart_write_failure_user_chain_s3_chart_write(http_engine, monke
     before_md = _chart_write_files(root)
     _save_chart_write_probe('normal_persist_' + fault + '.json', {'input': p, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'state': state, 'session_dir': str(root), 'fired': fired, 'files_after_chart_failure_before_md': before_md, 'downloads': downloads, 'catalogue': v.get_chart_entries(sid), 'provider_calls': 0, 'visual': 'unassessed'})
     assert fired
-    assert_native_failure(manager.get(sid), events, 'create_chart', answer)
+    issue, = [value for name, value in events if name == 'tool_issue']
+    assert issue['name'] == 'create_chart' and issue['code'] == 'chart_write_failed'
+    assert not any(name == 'error' for name, _ in events)
+    assert len(model.audit_requests) == 1 and answer['audit_status'] == 'reviewed'
+    end, = ends
+    assert end['status'] == 'completed' and end['answer_id'] == answer['answer_id']
+    assert end['reply_content'] == answer['body']
+    assert any(outcome['status'] != 'answered' for outcome in answer['requirement_outcomes'])
     assert not any((k.startswith('charts/') for k in before_md)) and (not downloads), 'Failed chart remains downloadable or enumerated'
     assert not v.get_chart_entries(sid)
 

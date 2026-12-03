@@ -29,7 +29,7 @@ from tests.support.chart_publication import (
     _chart_aggregation_values,
     save_chart_probe,
 )
-from tests.support.publication_runtime import _NativeProductModel, assert_native_failure
+from tests.support.publication_runtime import _NativeProductModel
 from tests.support.source_units import unit_request as request
 from tests.test_trusted_publication_semantics import engine, execute
 from tests.test_shared_contract_normal_chains import engine as detached_engine
@@ -69,7 +69,10 @@ def test_chart_selectors_source_binding_s3_chart_binding(engine,monkeypatch,rout
  if case in {'funnel_json','line_json','result_data','result_missing','result_json','result_tamper','result_ambiguous'}:
   assert not saved,'Conflicting or unverified chart source reached save'
   err=json.loads(result)
-  if case in {'funnel_json','line_json','result_json'}:assert err['error_type']==err['code']=='chart_source_conflict' and err['fault_scope']=='turn' and err['recoverability']=='stop'
+  if case in {'funnel_json','line_json','result_json'}:
+   assert err['error_type']==err['code']=='chart_source_conflict'
+   assert err['fault_scope']=='call' and err['recoverability']=='correct_proposal'
+   assert err['path']==['data_json']
   else:assert err['code']=='chart_result_source_invalid' and err['phase']=='admission'
  else:
   assert len(saved)==1
@@ -257,8 +260,12 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(detached_engine, mo
     elif case == 'result_mismatch':
         assert ends[0]['status'] == 'completed' and answer['requirement_outcomes'][0]['status'] != 'answered' and (not html) and (not any((t['tool_name'] == 'create_chart' for t in state['tool_receipts'])))
     else:
-        assert_native_failure(manager.get(sid), events, 'create_chart', answer)
-        assert not html
+        assert case in {'funnel_conflict', 'line_conflict', 'result_json'}
+        assert ends[0]['status'] == 'completed' and answer['requirement_outcomes'][0]['status'] != 'answered'
+        assert not html and not answer['artifact_refs']
+        issue, = [row for event, row in events if event == 'tool_issue' and row['name'] == 'create_chart']
+        assert issue['code'] == 'chart_source_conflict'
+        assert not any(row['tool_name'] == 'create_chart' for row in state['tool_receipts'])
     if case.startswith('result_'):
         actual_loop = manager.get(sid)
         assert model is not auxiliary and actual_loop.client is model and (actual_loop.auxiliary_llm_client is auxiliary)
@@ -349,10 +356,10 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(detached_engine, mo
         else:
             assert case == 'result_json' and (not chart_calls)
             issues = [message['tool_issue'] for message in actual_loop.messages if message.get('name') == 'create_chart' and message.get('tool_issue')]
-            assert len(issues) == 1 and issues[0]['code'] == 'chart_source_conflict' and (issues[0]['phase'] == 'admission') and (issues[0]['fault_scope'] == 'turn') and (issues[0]['recoverability'] == 'stop')
+            assert len(issues) == 1 and issues[0]['code'] == 'chart_source_conflict' and (issues[0]['phase'] == 'admission') and (issues[0]['fault_scope'] == 'call') and (issues[0]['recoverability'] == 'correct_proposal')
             failed_message = next((message for message in reversed(actual_loop.messages) if message.get('name') == 'create_chart' and message.get('tool_issue')))
             returned, _ = json.JSONDecoder().raw_decode(failed_message['content'])
-            assert returned['code'] == 'chart_source_conflict' and returned['phase'] == 'admission' and (returned['fault_scope'] == 'turn') and (returned['recoverability'] == 'stop')
+            assert returned['code'] == 'chart_source_conflict' and returned['phase'] == 'admission' and (returned['fault_scope'] == 'call') and (returned['recoverability'] == 'correct_proposal')
             assert not html and (not any((r['tool_name'] == 'create_chart' for r in state['tool_receipts'])))
             complete.update(actual_chart_error=returned, refusal_issues=issues, private_messages=actual_loop.messages)
         if answer:

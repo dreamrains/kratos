@@ -712,6 +712,8 @@ def _prepare_terminal_draft(loop, response):
     review once and save. Nothing is inferred from prose and no JSON shell is
     required.
     """
+    import re
+
     from data_agent.agent.publication.markdown_author import bind_author_draft, parse_author_markdown
     from data_agent.agent.publication.snapshots import recheck_publication, snapshot_for_turn
     frame = response.request_frame
@@ -940,19 +942,20 @@ def _prepare_terminal_draft(loop, response):
     # Product position follows the author's order. A product marker sits at a
     # content index, so two products with three explanations between them stay
     # interleaved instead of collapsing into one central block.
-    product_order = {}
+    positions = {}
     for index, item in enumerate(raw['content']):
-        if 'product' in item:
-            product_order.setdefault(item['product'], index)
+        slot = slots.get(item.get('product'))
+        if slot:
+            positions.setdefault((slot['kind'], slot['ref']), index)
     grouped = []
     for (kind, ref), rids in owners.items():
+        if (kind, ref) not in positions:
+            continue
         retained = [rid for rid in rids if rid in selections.get((kind, ref), ())
                     or ref not in prior_delivery_products(by_id[rid]).get(kind, ())]
         if retained:
             require_product(kind, ref)
-            slot = next((name for name, row in slots.items()
-                         if row.get('kind') == kind and row.get('ref') == ref), None)
-            grouped.append((product_order.get(slot, len(raw['content'])),
+            grouped.append((positions[kind, ref],
                             {'requirement_ids': retained, 'parts': [{'kind': kind, 'ref': ref}]}))
     grouped.sort(key=lambda row: row[0])
     product_sections = grouped
@@ -992,7 +995,6 @@ def _prepare_terminal_draft(loop, response):
                        for row in reference_catalog.values() if row['kind']=='execution_text']
     issues = []
     ordered = []
-    first_product = next((index for index, item in enumerate(raw['content']) if 'product' in item), None)
     literal_evidence = {}
     for index, item in enumerate(raw['content']):
         try:
@@ -1033,7 +1035,31 @@ def _prepare_terminal_draft(loop, response):
             if item.get('issue', {}).get('name'):
                 issue['name'] = item['issue']['name']
             issues.append(issue)
-            continue
+            if ('runs' not in item or item.get('issue', {}).get('code') == 'product_reference_unknown'
+                    or exc.code not in {'value_reference_unknown', 'answer_reference_foreign'}):
+                continue
+            # Keep the full block's syntax and valid bindings in the one
+            # review. Unresolved marker names are private diagnostics.
+            runs = []
+            for run in item['runs']:
+                if 'text' in run:
+                    runs.append({'text': re.sub(r'\[\[value:[^\]\r\n]+\]\]', '【未解析引用】', run['text'])})
+                    continue
+                try:
+                    resolved = resolve_run_slots(run, offered_slots)
+                    compile_runs([resolved], reference_catalog)
+                except ContractError:
+                    runs.append({'text': '【未解析引用】'})
+                else:
+                    runs.append(resolved)
+            compiled = compile_runs(runs, reference_catalog)
+            if ('【未解析引用】' not in compiled['text']
+                    or not set(compiled['claim_refs']).issubset(supported)):
+                continue
+            rendered_text = compiled['text']
+            refs = list(dict.fromkeys([ref for ref in supported if ('claim', ref) in owners]
+                                      + compiled['claim_refs']))
+            numeric_part = {'host_bindings': compiled['host_bindings'], 'reference_issue': issue['code']}
         # Text and products keep the order the author wrote them in. Each text
         # block records the content index it came from, so a product marker
         # between two explanations stays between them instead of being moved
@@ -1041,6 +1067,7 @@ def _prepare_terminal_draft(loop, response):
         ordered.append((index, {'requirement_ids': ids, 'parts': [{'kind': 'text',
             'purpose': item.get('purpose'), 'text': rendered_text, 'claim_refs': refs,
             'host_bindings':numeric_part['host_bindings'],
+            **({'reference_issue':numeric_part['reference_issue']} if 'reference_issue' in numeric_part else {}),
             **({'text_units':deepcopy(item['text_units'])} if 'text_units' in item else {})}]}))
     interleaved = sorted([(position, section) for position, section in product_sections]
                          + ordered, key=lambda row: row[0])

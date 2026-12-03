@@ -1843,7 +1843,7 @@ class Renderer:
                 value=reference_context_text(claim,members,portion=portion)
             if not value:continue
             bindings=[dict(deepcopy(member),part_id=source_part_id) for member in members]
-            previous=None;identity=None
+            identity=encode(['specific',claim['id'],shown,value])
             if portion=='common':
                 actual=[]
                 for path in shown:
@@ -1852,13 +1852,13 @@ class Renderer:
                     actual.append([path,item])
                 proofs=[{key:value for key,value in row.items() if key!='result_path'} for row in claim['basis_refs']]
                 identity=encode([proofs,tool,claim['target']['parameters'],claim['scope'],claim['unit'],actual,value])
-                previous=self._reference_contexts.get(identity)
+            previous=self._reference_contexts.get(identity)
             if previous is None:
                 self.add(value,part_id=source_part_id+':method:'+claim['id']+(':'+portion if portion=='common' else suffix+':'+portion),
                     kind='limitation',ref=claim['id'],requirement_ids=requirement_ids)
                 previous=self.trace[-1]
                 previous.update(scope_claims=[],product_detail_paths=shown,scope_bindings=[])
-                if identity is not None:self._reference_contexts[identity]=previous
+                self._reference_contexts[identity]=previous
             previous['scope_claims']=list(dict.fromkeys([*previous['scope_claims'],claim['id']]))
             previous['requirement_ids']=list(dict.fromkeys([*previous['requirement_ids'],*requirement_ids]))
             for binding in bindings:
@@ -1889,20 +1889,8 @@ class Renderer:
                 self.trace.append(previous)
             if location not in previous['owner_ranges']:previous['owner_ranges'].append(dict(location))
 
-    def add_requirement_gaps(self, gaps, *, audit_status=None, issue_code=None, issues=()):
+    def add_requirement_gaps(self, gaps, *, audit_status=None, issue_code=None):
         """One public block per canonical request; every child keeps its trace."""
-        issue_descriptions = {
-            'value_reference_unknown': '部分数值没有可核引用，相关结论未交付',
-            'product_reference_unknown': '部分表、图或文件没有可核引用，相关产物未交付',
-            'calculations_declaration': '部分推导的计算声明无效，相关结果未交付',
-            'audit_correction': '部分修正未能与原依据核对，相关说明未交付',
-        }
-        local_gaps = {}
-        for issue in issues:
-            explanation = issue_descriptions.get(issue['code'])
-            if explanation:
-                for rid in issue.get('requirement_ids', ()):
-                    local_gaps.setdefault(rid, []).append(explanation)
         groups={}
         for req,status,missing,coverage,reason in gaps:
             key=(req['source_turn'],req['source_request']) if req.get('source_request') else ('requirement',req['id'])
@@ -1916,16 +1904,21 @@ class Renderer:
             labels=[]
             for req,status,missing,coverage,_ in group:
                 with _presenting({'requirement_id':req['id']},labels=self._labels, method_members=self._method_members):
-                    specific = local_gaps.get(req['id'], ())
-                    details.extend(_cell(note) for note in specific)
+                    specific = req.get('public_review_gap')
+                    if specific:
+                        details.append(_cell(specific.rstrip('。')))
                     details.extend(_public_gap_details(req,status,missing,coverage, has_specific_gap=bool(specific)))
                     labels.append(_present(['status',status],STATUS_LABELS[status],'status_text'))
             details=list(dict.fromkeys(details))
             if audit_status == 'unavailable':
                 with _presenting({'requirement_id':first['id']},labels=self._labels, method_members=self._method_members):
-                    details.append(_cell(_present(['gap_context','publication_product_invalidated'], '提交前部分产物失效，相关结果与解释未完成', 'limitation')
-                        if issue_code == 'publication_product_invalidated' else
-                        _present(['audit_status','unavailable'], '本轮发布前语义审核不可用，待审开放文字未发布', 'limitation')))
+                    if issue_code == 'publication_product_invalidated':
+                        notice = _present(['gap_context','publication_product_invalidated'], '提交前部分产物失效，相关结果与解释未完成', 'limitation')
+                    elif issue_code == 'execution_stopped':
+                        notice = '执行已停止。已保留本轮可核的结果，结果解释和尚未交付的分析未完成'
+                    else:
+                        notice = _present(['audit_status','unavailable'], '本轮发布前语义审核不可用，待审开放文字未发布', 'limitation')
+                    details.append(_cell(notice))
             labels='、'.join(_cell(label) for label in dict.fromkeys(labels))
             # Canonical input is preserved in the answer's source snapshot,
             # not copied as unaudited protocol/instruction text into its body.

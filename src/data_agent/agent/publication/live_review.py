@@ -13,9 +13,11 @@ from data_agent.agent.publication.contracts import ContractError, encode, fields
 INSTRUCTIONS = (
     '审核新增开放文字、命题关系与剩余原问义务。宿主证明事实并固定实际产品。'
     '按 response_contract 返回一个 JSON 对象，每个 decision_slots 键恰有一次裁决，字段限该槽 return_contract。'
-    'fix只纠正本段的关系、证据强度或必要条件。用 fixed_text 与本段原数量标记，保正确分析、顺序和语气。'
+    'fix只纠正本段的关系、错绑事实、证据强度或必要条件。fixed_text 中用 {{bN}} 显式保留或选择本段实际提供的事实，保正确分析、顺序和语气。'
     '超出本段证据给 gap；可选坏段不参与原问结算。重复产品已交付的限制时保留该段独有分析。'
     'request 对照原问和有效修订核实际保留正文和产品。缺必要结果、方法、操作或条件时具名给 gap。'
+    'request 的 gap reason 写给用户，只说明实际缺少的交付和原因。不要引用被扣正文、无据结论、内部编号或诊断。'
+    'reference_issue 的段保留了完整语境，未解析处不是事实。只能纠正有据的内容或给缺项，不能原样接受，也不能删条件后保留依赖该条件的结论。'
     '该裁决不证明结果已计算或操作已执行；完整原问另按实际保留交付核覆盖，拒绝额外提议不扩大原问分母。'
     'conditional_action含下一步分析和条件性业务行动。分析建议核依据/缺口、价值、字段/窗口、方法、能区分的解释及就绪性；业务行动核对象、未来窗、完整触发AND、动作、验证和停止。推荐不等于已执行，不授执行权。'
     '保完整 AND、否定、触发、停止及展示限制。未知尺度保持原值，拟合情景保持未验证，行动阈值须有原规则。'
@@ -43,6 +45,66 @@ INSTRUCTIONS = (
 
 def _retained_bindings(request, part):
     return {f'b{i}': row for i, row in enumerate(scoped_literal_evidence(request, part)[0])}
+
+
+def _correction_bindings(request, part, retained):
+    from .answer_references import compile_runs, part_reference_catalog, quantity_members
+
+    owners = set(part['requirement_ids'])
+    selected = {p['ref'] for p in request.get('answer_context', {}).get('selected_products', ())
+                if p['kind'] == 'claim' and owners.intersection(p['requirement_ids'])}
+    # Only a product already used by this segment can supply sibling facts.
+    # The numeric value is never used to select a role or an evidence identity.
+    positions = {ref: set() for ref in selected.intersection(part['claim_refs'])}
+    for member in quantity_members(retained.values()):
+        ref, path = member['claim_id'], tuple(member['path'])
+        if ref in positions:
+            positions[ref].add(path)
+    positions = {ref: paths for ref, paths in positions.items() if paths}
+    if not positions:
+        return {}
+    catalog = part_reference_catalog(request, part)
+    existing = {row['run'].get('ref') for row in retained.values()}
+    offered = {}
+    for ref, row in catalog.items():
+        paths = positions.get(row.get('claim_id'))
+        if row['kind'] != 'quantity' or not paths or ref in existing:
+            continue
+        path = tuple(row['path'])
+        role = row['producer_role']
+        if (role.get('kind') != 'fit_statistic' and path not in paths and not any(
+                role.get('producer') == 'curve_fitting' and path[1:] == old[1:]
+                or path and old and len(path) == len(old) and path[:-1] == old[:-1]
+                for old in paths)):
+            continue
+        binding, = compile_runs([{'ref': ref}], catalog)['host_bindings']
+        offered[f'b{len(retained) + len(offered)}'] = binding
+    return offered
+
+
+def _correction_operand_view(proof, claims, source_versions):
+    claim = claims[proof['claim_id']]
+    role = deepcopy(proof['producer_role'])
+    path = proof['path']
+    if (role.get('kind') == 'fit_value' and len(path) == 3
+            and path[1] in {'predicted', 'residuals'} and type(path[2]) is int):
+        role['kind'] = 'fit_prediction' if path[1] == 'predicted' else 'fit_residual'
+        bases = claim.get('basis_refs', ())
+        if len(bases) == 1:
+            fields = ('session_id', 'receipt_id', 'result_sha256', 'data_identities')
+            series = [part['value'] for part in claims.values()
+                      if part.get('target', {}).get('tool') == 'curve_fitting'
+                      and part.get('target', {}).get('business_product', {}).get('kind') == 'series'
+                      and any(basis.get('result_path') == ['points']
+                              and all(basis.get(field) == bases[0].get(field) for field in fields)
+                              for basis in part.get('basis_refs', ()))]
+            if len(series) == 1 and path[2] < len(series[0]):
+                role['x'] = series[0][path[2]]['x']
+    scale = proof.get('curve_scale_unit') or claim.get('target', {}).get('curve_observation', {}).get(
+        'configuration', {}).get('value_scale')
+    return {'role': role, 'path': path, 'unit': proof['unit'], 'scope': proof['scope'],
+            'source_versions': source_versions.get(proof['claim_id'], []), 'label': claim['label'],
+            **({'scale': scale} if scale else {})}
 
 
 def output_reserve(view, client):
@@ -86,6 +148,7 @@ def fix_scope(view, response):
             before=part['text']; after=decision.get('fixed_text')
             if not isinstance(after,str):continue
             for key,value in part.get('retained_bindings',{}).items():after=after.replace('{{'+key+'}}',value)
+            for key,binding in part.get('correction_bindings',{}).items():after=after.replace('{{'+key+'}}',binding['literal'])
             changes=[op for op in SequenceMatcher(None,before,after).get_opcodes() if op[0]!='equal']
             rows.append({'slot':slot,'before_chars':len(before),'after_chars':len(after),
                 'removed_chars':sum(b-a for _,a,b,_,_ in changes),
@@ -258,7 +321,7 @@ def review_view(request):
         row = {key: part[key] for key in ('kind', 'text', 'purpose', 'statement', 'style',
                                          'limitations', 'measurement_scope',
                                          'execution_context_ref','chart_presentation','chart_artifact','source_scale_declaration',
-                                         'presentation_position','presentation_source') if key in part}
+                                         'presentation_position','presentation_source','reference_issue') if key in part}
         row['sources'] = part.get('_model_claim_refs', part.get('review_claim_refs', part['claim_refs']))
         row['return_contract'] = {disposition: {'required':sorted(required),'optional':sorted(optional)}
             for disposition in (('accept','fix','gap') if part['kind']=='text' else ('accept','gap'))
@@ -271,10 +334,20 @@ def review_view(request):
             if unbound:
                 row['unbound_quantities'] = unbound
             retained = _retained_bindings(request, part)
+            fixes = _correction_bindings(request, part, retained)
+            if fixes:
+                claims = {claim['id']: claim for claim in request['claims']}
+                row['correction_bindings'] = {
+                    key: {'literal': item['literal'], **_correction_operand_view(
+                        item['proof'], claims, request.get('claim_source_labels', {}))}
+                    for key, item in fixes.items()}
             if retained:
                 row['retained_bindings'] = {key: item['literal'] for key, item in retained.items()}
                 row['binding_roles'] = {key: {'kind': item['kind'],
                     'authority': item['proof'].get('authority'),
+                    **({field: deepcopy(item['proof'][field]) for field in
+                        ('producer_role', 'path', 'unit', 'scope', 'curve_scale_unit')
+                        if field in item['proof']} if item['kind'] in {'quantity', 'coordinate'} else {}),
                     **({'requirement_id':item['proof']['requirement_id'],
                         'source_turn':item['proof']['source_turn'], 'source':item['proof']['source']}
                        if item['kind']=='request_literal' else {}),
@@ -396,7 +469,9 @@ def _rewrite(request, part, replacement):
             if '{{' in piece or '}}' in piece:
                 raise ContractError('audit_correction', '修订文字引用了不存在的宿主绑定。')
             runs.append({'text': piece})
-    return compile_correction(request, part, runs, retained=_retained_bindings(request, part))
+    retained = _retained_bindings(request, part)
+    return compile_correction(request, part, runs,
+                              retained={**retained, **_correction_bindings(request, part, retained)})
 
 
 def prepare_decision(request, part, authored):
@@ -428,6 +503,11 @@ def prepare_decision(request, part, authored):
             row.update(disposition='accept', coverage_excluded=True)
     elif disposition != 'accept':
         raise ContractError('audit_disposition', '开放段须返回保留、纠偏或缺口。')
+
+    if (part.get('reference_issue') and row['disposition'] == 'accept'
+            and (corrected is None or '【未解析引用】' in corrected['text']
+                 or re.search(r'\[\[(?:value|product):', corrected['text']))):
+        raise ContractError('audit_reference_unresolved', '须纠正该段的坏引用，或保留实际缺项。')
 
     owned = set(part.get('review_claim_refs', part['claim_refs']))
     if part['kind'] != 'hypothesis':
@@ -581,10 +661,11 @@ def compile_correction(request, part, runs, *, retained=None):
     neither host-bound nor in the original block.
     """
     from data_agent.agent.publication.answer_references import compile_runs, part_reference_catalog, selected_inline_claim_refs
-    if not isinstance(runs, list) or any(isinstance(run, dict) and 'expression' in run for run in runs):
+    if not isinstance(runs, list) or any(not isinstance(run, dict) or set(run) not in ({'text'}, {'keep'}) for run in runs):
         raise ContractError('audit_correction', '审核纠偏只可引用现有产品，不发起新计算。')
     compiled = compile_runs(runs, part_reference_catalog(request, part), retained=retained)
-    if not compiled['text'].strip() or compiled['text'] == part['text']:
+    if not compiled['text'].strip() or (compiled['text'] == part['text']
+                                      and compiled['host_bindings'] == part.get('host_bindings', [])):
         raise ContractError('audit_correction', '纠偏须给出实际变化的非空正文。')
     corrected = {**part, 'text': compiled['text'], 'host_bindings': compiled['host_bindings']}
     corrected.pop('text_origin', None)
@@ -600,8 +681,8 @@ def compile_correction(request, part, runs, *, retained=None):
     corrected_products = set(selected_inline_claim_refs(corrected['host_bindings']))
     published = {row['ref'] for row in request.get('answer_context', {}).get('selected_products', ())
                  if row['kind'] == 'claim' and set(part['requirement_ids']).intersection(row.get('requirement_ids', ()))}
-    if not original <= corrected_products <= original | published:
-        raise ContractError('audit_correction_products', '审核纠偏不得移除或新增终稿选择的产品。')
+    if not corrected_products <= original | published:
+        raise ContractError('audit_correction_products', '审核纠偏不能添加未选产品。')
     return corrected, evidence
 
 import data_agent.agent.publication.review_contract as _owned_review_contract

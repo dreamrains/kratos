@@ -261,6 +261,10 @@ def _chart_source_matches(proof, receipt, dataset, identity, result_binding):
                 and expected == result_binding.get('result_sha256'))))
 
 
+class _ChartEvidenceScopeMismatch(ValueError):
+    """The original product was read but cannot support this chart."""
+
+
 def _chart_product_proof(state, receipts, ref, producer_ids, dataset, identity, result_binding, *, producer_products=None, implementation=None):
     """Reopen the original native product from its receipt, including on save."""
     from data_agent.agent.publication.contracts import digest, encode
@@ -283,12 +287,13 @@ def _chart_product_proof(state, receipts, ref, producer_ids, dataset, identity, 
     if len(products) != 1:
         raise ValueError('Chart product cannot be verified from its original receipts')
     claim = next(iter(products.values()))
+    if set(producer_ids) != {p['receipt_id'] for p in claim['basis_refs']}:
+        raise ValueError('Chart product producer identity changed')
     if (claim.get('scope', {}).get('dataset') != dataset or claim.get('value') is None
             or claim.get('target', {}).get('completion_gap')
-            or set(producer_ids) != {p['receipt_id'] for p in claim['basis_refs']}
             or not all(p.get('session_id') == state.session_id and _chart_source_matches(
                 p, receipts[p['receipt_id']], dataset, identity, result_binding) for p in claim['basis_refs'])):
-        raise ValueError('Chart product does not bind the actual chart source and result')
+        raise _ChartEvidenceScopeMismatch('Chart product does not bind the actual chart source and result')
     return {'receipt_ids': sorted(producer_ids), 'product_sha256': digest(encode(claim))}, claim
 
 
@@ -332,8 +337,10 @@ def _chart_evidence(evidence_ids, dataset, result_binding):
                 if claim['basis_refs'] != original['basis_refs'] or claim['value'] != original['value']:
                     raise ValueError('Offered chart product changed')
                 products[ref] = proof
-            except (ValueError, TypeError, KeyError, OSError):
+            except _ChartEvidenceScopeMismatch:
                 unbound.append(ref)
+            except (ValueError, TypeError, KeyError, OSError) as exc:
+                raise ContractError('chart_evidence_unverifiable', '图表所选产品的原回执无法核验。') from exc
         elif ref not in records:
             unresolved.append(ref)
         elif not any(_chart_source_matches(p, receipts.get(p.get('receipt_id'), {}),
@@ -407,6 +414,7 @@ def _chart_error(
     error_code: str = "chart_validation",
     recovery_options: list[dict[str, str]] | None = None,
     correct_proposal: bool = False,
+    local_failure: bool = False,
     path: tuple[str, ...] = (),
 ) -> str:
     return json.dumps({
@@ -418,6 +426,8 @@ def _chart_error(
         "recovery_options": recovery_options or [],
         **({"phase": "proposal", "fault_scope": "call",
             "recoverability": "correct_proposal", "path": list(path)} if correct_proposal else {}),
+        **({"phase": "execution", "fault_scope": "call",
+            "recoverability": "continue", "path": list(path)} if local_failure else {}),
     }, ensure_ascii=False)
 
 
@@ -667,13 +677,17 @@ def _default_chart_dataset(datasets):
 
 
 def chart_input_arguments(context,arguments):
+    from data_agent.agent.publication.contracts import ContractError
+
     resolved=dict(arguments)
+    if resolved.get('data_json') and (resolved.get('data') or resolved.get('result_ref')):
+        raise ContractError('chart_source_conflict', 'data_json cannot be combined with data or result_ref',
+                            path=['data_json'], fault_scope='call', recoverability='correct_proposal')
     error = chart_parameter_error(resolved.get('chart_type'), resolved.get('x_col', '') or resolved.get('label_columns', ''),
         [c.strip() for c in resolved.get('y_col', '').split(',') if c.strip()],
         resolved.get('color_col', ''), resolved.get('aggregation', ''),
         resolved.get('scatter_mode', 'markers'), resolved.get('chart_text'))
     if error:
-        from data_agent.agent.publication.contracts import ContractError
         raise ContractError(error[1], error[0], fault_scope='call', recoverability='correct_proposal')
     if (resolved.get('data','')=='' and not resolved.get('result_ref') and not resolved.get('data_json')):
         from data_agent.agent.request_requirements import selected_business_owners, business_input_current
@@ -921,7 +935,7 @@ def create_chart(
         return "Error: 没有可用数据。请先加载数据或提供 data_json。"
 
     correctable_evidence_input = False
-    if isinstance(purpose, str) and purpose.strip().lower() in {'evidence', 'insight'} and not _parsed_evidence_ids(evidence_ids):
+    if isinstance(purpose, str) and purpose.strip().lower() in {'evidence', 'insight'}:
         from data_agent.agent.publication.contracts import ContractError
         from data_agent.agent.publication.turns import current_turn_owner
         try:
@@ -935,7 +949,7 @@ def create_chart(
             pinned = json.loads(frame.admitted_sources(loop)).get(data_name)
             current = workspace.get_data_identity(data_name) if data_name else None
             if data_name and (not pinned or pinned != current):
-                raise ContractError('stale_chart_source', '缺票提案的当前来源身份与实际请求不一致。')
+                raise ContractError('stale_chart_source', '制图提案的当前来源身份与实际请求不一致。')
             correctable_evidence_input = bool(pinned and pinned == current)
 
     try:
@@ -999,6 +1013,10 @@ def create_chart(
                     return _chart_error(
                         "evidence_ids do not resolve in the active session",
                         [f"unknown evidence ids: {', '.join(unresolved_ids)}"],
+                        error_code="chart_evidence_reference_unknown",
+                        recovery_options=[{"action": "select an offered product that matches the current dataset and result"}],
+                        correct_proposal=correctable_evidence_input,
+                        path=("evidence_ids",),
                     )
                 if unbound_ids:
                     return _chart_error(
@@ -1006,6 +1024,8 @@ def create_chart(
                         [f"unbound evidence ids: {', '.join(unbound_ids)}"],
                         error_code="chart_evidence_binding_mismatch",
                         recovery_options=[{"action": "select an offered product that matches this dataset version and result"}],
+                        correct_proposal=correctable_evidence_input,
+                        path=("evidence_ids",),
                     )
                 if products:
                     metadata['evidence_products'] = products
@@ -1419,10 +1439,18 @@ def create_chart(
             fig.update_yaxes(title_text=_chart_text(metadata, 'index100_axis_label') + ' (first observation=100)' if scale_mode == "index100" else _chart_text(metadata, 'normalized_axis_label') + ' (max absolute=100)')
         if 'low_cardinality_numeric_to_category' in contract.transformations:
             fig.update_xaxes(type="category")
-        path = _save_chart(fig, title, metadata)
-        return path
+        try:
+            return _save_chart(fig, title, metadata)
+        except OSError:
+            # The chart transaction has unwound. An incomplete rollback
+            # raises RuntimeError and deliberately follows the hard-stop path.
+            return _chart_error("图表文件未能保存，可保留同口径的已核结果。", [],
+                                error_code="chart_write_failed", local_failure=True)
 
     except Exception as e:
+        from data_agent.agent.publication.contracts import ContractError
+        if isinstance(e, ContractError):
+            return json.dumps(e.as_tool_error(phase="execution"), ensure_ascii=False)
         return f"Error creating chart: {e}"
 
 

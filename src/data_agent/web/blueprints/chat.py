@@ -103,7 +103,8 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                 reply = owners[0]
             if reply.get("answer_ref"):
                 reply_artifacts, reply_placements = accepted_reply_presentation(reply, loop.session_id, replies)
-            return terminal_status, {"notice": notice, **({"answer_id": reply["answer_id"]} if reply.get("answer_id") else {})}
+            return terminal_status, {"notice": notice, **({"answer_id": reply["answer_id"]} if reply.get("answer_id") else {}),
+                                     **({"execution_stopped": True} if published and durable.get("execution_stopped") else {})}
         if runs is not None:
             state = runs.finish(loop.session_id, turn_id, terminal_status, finalize=settle)
         else:

@@ -602,7 +602,8 @@ class PublicationService:
                         trace['text_origin'] = {key: value for key, value in origin.items() if key != 'text'}
                     if value and 'correction' in decision:
                         correction = decision['correction']
-                        trace['review_correction'] = {k: deepcopy(correction[k]) for k in ('source', 'original_sha256')}
+                        trace['review_correction'] = {k: deepcopy(correction[k]) for k in
+                                                      ('source', 'original_sha256', 'original_bindings')}
                     trace.update(professional_proofs=deepcopy(decision.get('professional_proofs', [])),
                                  professional_status=decision.get('professional_status', 'unassessed'),
                                  semantic_sources=deepcopy(decision.get('semantic_sources', [])),
@@ -765,8 +766,6 @@ class PublicationService:
         renderer.bind_presentation(accepted_presentation)
         for part in chart_parts:
             decision=decisions[part['part_id']]
-            if decision['disposition']!='accept':
-                for rid in part['requirement_ids']:coverage_gaps[rid].append(decision['reason'])
             renderer.add(None,part_id=part['part_id'],kind='constraint',purpose='chart_presentation',requirement_ids=part['requirement_ids'],
                 disposition='accepted' if decision['disposition']=='accept' else decision['disposition'],
                 reason=decision['reason'],semantic_reviewed=not bool(decision.get('issue')))
@@ -790,6 +789,7 @@ class PublicationService:
             renderer.trace[-1]['source_scale_declaration'] = deepcopy(part['source_scale_declaration'])
         semantic_coverage = {rid for part in request_parts if decisions[part['part_id']]['disposition'] == 'accept'
                              for rid in part['requirement_ids']}
+        public_review_gaps = {}
         for part in request_parts:
             decision = decisions[part['part_id']]
             if decision['disposition'] != 'accept':
@@ -799,6 +799,19 @@ class PublicationService:
                     # request, not already verified independent calculations.
                     owners=[rid for rid in owners if active[rid].get('request_root')]
                 for rid in owners:coverage_gaps[rid].append(decision['reason'])
+                if decision['disposition'] == 'reject' and not decision.get('issue'):
+                    reason = decision['reason'].strip()
+                    # Only the original-request verdict can describe a
+                    # missing deliverable. Leave rejected text in the trace.
+                    withheld = (node['text'] for node in open_parts
+                                if decisions[node['part_id']]['disposition'] != 'accept'
+                                or decisions[node['part_id']].get('correction'))
+                    if (not re.search(r'\[\[|\{\{|【未解析引用】|https?://|[/\\]sessions[/\\]', reason)
+                            and not any(len(phrase) >= 8 and (reason.startswith(phrase[:min(len(phrase), 16)])
+                                        or phrase in reason)
+                                        for body in withheld
+                                        for phrase in re.split(r'[。！？\n；]', body.strip()) if phrase)):
+                        public_review_gaps.update((rid, reason) for rid in owners)
             renderer.add(None,part_id=part['part_id'],kind='request',requirement_ids=part['requirement_ids'],
                 disposition='accepted' if decision['disposition']=='accept' else decision['disposition'],
                 reason=decision['reason'],semantic_reviewed=bool(not decision.get('issue') and decision['disposition'] == 'accept'))
@@ -884,7 +897,9 @@ class PublicationService:
                 delivered_only = declared and declared <= (own['claim'] | own['artifact'] | own['effect'] | prior_refs[rid]) \
                     and not any(claims[cid]['value'] is None or claims[cid].get('target', {}).get('completion_gap')
                                 for cid in own['claim'] | prior_refs[rid] if cid in claims)
-                complete = not (gap or coverage_gaps[rid]) and (rid in semantic_coverage or delivered_only)
+                interrupted_root = (req.get('request_root') and self.model_view_issue
+                                    and self.model_view_issue['code'] == 'execution_stopped')
+                complete = not (gap or coverage_gaps[rid] or interrupted_root) and (rid in semantic_coverage or delivered_only)
                 if complete:
                     status,reason = "answered",""
                 else:
@@ -897,6 +912,8 @@ class PublicationService:
                               else "failed")
                     reason = " ".join(dict.fromkeys(reasons))
                     displayed = dict(req)
+                    if rid in public_review_gaps:
+                        displayed['public_review_gap'] = public_review_gaps[rid]
                     public_gaps.append((displayed,status,set(),coverage_gaps[rid],reason))
             if rid in preserved_outcomes:
                 status,reason=(preserved_outcomes[rid][key] for key in ('status','reason'))
@@ -925,7 +942,7 @@ class PublicationService:
             renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
             if not accepted:
                 public_gaps.append((req,'failed',set(),[],reason))
-        renderer.add_requirement_gaps(public_gaps, audit_status=audit_status, issues=issues,
+        renderer.add_requirement_gaps(public_gaps, audit_status=audit_status,
                                      issue_code=(self.model_view_issue or {}).get('code'))
         final_body = renderer.body
         for trace in renderer.trace:
