@@ -54,8 +54,8 @@
     },
     {
       "id": "P4-04 可选标量和派生",
-      "what": "短名进入草稿并可计算，已有跨单位拒绝见证。派生审核来源、曲线两处身份、精度和冷读改写暂未闭合。",
-      "evidence": "`test_declared_derivations`、`test_calculation_declarations`、`answer_references`、`answer_expressions`"
+      "what": "已核原 12 条的同源相加为 24；M02 端点比率与已确认尺度的 45 个百分点经实际 HTTP、一次审核、原端点证据和冷读。其余运算的完整交付、跨 claim 和冷读改写待核。",
+      "evidence": "`test_m02_bounded_semantics`、`test_declared_derivations`、`test_calculation_declarations`"
     },
     {
       "id": "P4-07 块级审核",

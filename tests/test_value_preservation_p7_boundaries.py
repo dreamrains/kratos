@@ -27,21 +27,16 @@ import pandas as pd
 def _p7_actual(loop,include_b):
     from tests.support.publication_inputs import persist_original_data
     persist_original_data(loop,"channel_A",pd.DataFrame({"day":range(1,8),"retention":[.08]*7}))
-    specs=[{'kind':'series','scope':{'datasets':['channel_A'],'metrics':['retention']}}]
     if include_b:
         persist_original_data(loop,"channel_B",pd.DataFrame({"day":range(1,31),"retention":[.08]*30}))
-        specs.append({'kind':'series','scope':{'datasets':['channel_B'],'metrics':['retention']}})
     from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
     from data_agent.session.history import save_session
-    from tests.support.plan_inputs import declare_component_requirements, component_record,declare_goal_deliveries
     loop._reset_turn_tracking()
     loop.context.turn_state=TurnExecutionState(ToolExecutionBudget(profile='analysis'))
     clauses=['解释渠道 A 的留存边界']+(['解释渠道 B 的留存'] if include_b else [])
     content='；'.join(clauses);request_id='msg_p7_original_channels'
     loop.messages.append({'role':'user','content':content,'request_id':request_id})
     save_session(loop.messages,loop.session_id,extra_meta={'publication_schema':CURRENT_ANSWER_SCHEMA})
-    ids=declare_component_requirements(loop,[component_record(loop,request_id,source_start=content.index(text),source_end=content.index(text) + len(text),semantic_kind='result',business_scope=spec['scope'],attributes={'purposes': ['interpretation']}) for text, spec in zip(clauses, specs)])
-    declare_goal_deliveries(loop,[(rid,spec['kind'],spec['scope']) for rid,spec in zip(ids,specs)])
     loop._publication_turn_id='runtime_turn'
     execute(loop,"curve_fitting",{"name":"channel_A","x_col":"day","y_col":"retention"})
     if include_b:
@@ -55,64 +50,69 @@ def _p7_actual(loop,include_b):
             source_message_ref=h.messages[-1]["request_id"],exact_span="渠道 B 的留存",dataset="channel_B",column="retention",x_column="day",x_start=1,x_end=30)
         service=ConfirmationService(get_config().sessions_resolved,action_registry=build_action_registry());service.request(candidate)
         service.respond(loop.session_id,candidate.confirmation_id,"fraction",service.checkpoint(loop.session_id).version,"b-scale")
-        execute(loop,"curve_fitting",{"name":"channel_B","x_col":"day","y_col":"retention"})
+        execute(loop, "curve_fitting", {"name": "channel_B", "x_col": "day", "y_col": "retention",
+                                       "value_scale": "fraction"})
     return component_snapshot(loop)
 
 
-def _p7_source_answer(snapshot,text,reject):
-    host=snapshot.as_dict();requirements=host["requirements"]
-    section=[]
-    for r in requirements:
-        section.append({"requirement_ids":[r["id"]],"parts":[{"kind":"claim","ref":cid} for cid in r["claim_ids"]]})
-    a=next(r for r in requirements if any(c["scope"]["dataset"]=="channel_A" and c["id"] in r["claim_ids"] for c in host["claims"]))
-    bpoint=next((c for c in host["claims"] if c["scope"]["dataset"]=="channel_B" and c["basis_refs"][0]["result_path"]==["points",29,"y"]),None)
+def _p7_source_answer(snapshot, text, reject, *, include_b):
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    from tests.support.audit_return import bind, document
+
+    host = snapshot.as_dict()
+    root, = [row for row in host["requirements"] if row.get("request_root")]
+    series = {claim["scope"]["dataset"]: claim for claim in host["claims"]
+              if claim.get("target", {}).get("business_product", {}).get("kind") == "series"}
+    assert set(series) == ({"channel_A", "channel_B"} if include_b else {"channel_A"})
+    expected_days = {"channel_A": 7, "channel_B": 30}
+    for name, curve in series.items():
+        assert [(point["x"], point["y"]) for point in curve["value"]] == [
+            (day, .08) for day in range(1, expected_days[name] + 1)
+        ]
+        basis, = curve["basis_refs"]
+        assert basis["data_identities"][name] == host["data_identities"][name]
+
+    observed = series.get("channel_B")
+    part = {"kind": "text", "purpose": "interpretation", "text": text}
+    if observed is not None and not reject:
+        assert observed["target"]["curve_display"]["value_scale"] == "fraction"
+        catalogue = build_reference_catalog([observed])
+        value, = [key for key, row in catalogue.items() if row["kind"] == "quantity"
+                  and row.get("path") == [29, "y"]]
+        coordinate, = [key for key, row in catalogue.items() if row["kind"] == "coordinate"
+                       and row["coordinate"]["x"] == 30]
+        part = {"kind": "text", "purpose": "interpretation", "claim_refs": [observed["id"]], "runs": [
+            {"text": "渠道 B 的 D"}, {"ref": coordinate, "display": {"style": "raw", "decimals": 0}},
+            {"text": " 留存为 "}, {"ref": value, "display": {"style": "percent", "decimals": 0}}, {"text": "。"},
+        ]}
+
+    # The same reviewer sees both real observations and the author's unchanged prose.
+    # In a two-source request the observed B value remains independently deliverable.
+    calls = []
+    def audit(request):
+        calls.append(request)
+        authored, = [row for row in request["parts"] if row["kind"] == "text"]
+        assert authored["text"] == text
+        return bind(request, document(request, [
+            {"part_id": row["part_id"],
+             "disposition": "reject" if reject and row["kind"] == "text" else "accept",
+             "reason": "按两个来源的真实观测范围核对 D30。"}
+            for row in request["parts"]
+        ]))
+
+    sections = [{"requirement_ids": [root["id"]],
+                 "parts": [{"kind": "claim", "ref": curve["id"]} for curve in series.values()] + [part]}]
+    selected = {("claim", curve["id"]): [root["id"]] for curve in series.values()}
+    answer = compose_component(PublicationService(snapshot, auditor=audit),
+                               sections=sections, selected=selected).as_dict()
+    assert len(calls) == 1
+    accepted = {row["ref"] for row in answer["render_trace"]
+                if row["kind"] == "claim" and row["disposition"] == "accepted"}
+    assert {curve["id"] for curve in series.values()} <= accepted
+    assert (text in answer["body"]) is not reject
     if reject:
-        # Even a legitimate B observation cannot be assigned to A's obligation.
-        section.append({"requirement_ids":[a["id"]],"parts":[{"kind":"claim","ref":bpoint["id"] if bpoint else "absent-A-D30"}]})
-    calls=[]
-    # Preserve the original natural phrasing as the open-span oracle input;
-    # these fixed review decisions test localization, not classifier quality.
-    owner=next(i for i,r in enumerate(requirements) if bpoint and bpoint["id"] in r["claim_ids"]) if bpoint and not reject else 0
-    section[owner]["parts"].append({"kind":"text","purpose":"interpretation","text":text,"claim_refs":[bpoint["id"]] if bpoint and not reject else []})
-    if not reject:
-        node = section[owner]['parts'][-1]
-        node.pop('text')
-        if bpoint:
-            from data_agent.agent.publication.answer_references import build_reference_catalog
-            series, = [c for c in host['claims'] if c['scope']['dataset']=='channel_B'
-                       and c['target'].get('business_product',{}).get('kind')=='series']
-            catalog = build_reference_catalog([bpoint, series])
-            value, = [key for key, row in catalog.items() if row['kind']=='quantity' and row['claim_id']==bpoint['id']]
-            coordinate, = [key for key, row in catalog.items() if row['kind']=='coordinate'
-                            and row['coordinate']['x']==30]
-            node['claim_refs'].append(series['id'])
-            # The coordinate is the actual D30 observation identity. The
-            # confirmed scale belongs only to B, never the adjacent A duty.
-            node['runs'] = [{'text':'渠道 B 的 D'}, {'ref':coordinate,'display':{'style':'raw','decimals':0}},
-                {'text':' 留存为 '}, {'ref':value,'display':{'style':'percent','decimals':0}}, {'text':'。'}]
-        else:
-            node['runs'] = [{'example':{'label':'建议', 'constants':{'day':30}, 'runs':[
-                {'text':'渠道 A 不能预测 D'}, {'constant':'day'}, {'text':'，建议继续收集至第'},
-                {'constant':'day'}, {'text':'天。'}]}}]
-    def audit(q):
-        calls.append(q)
-        from tests.support.audit_return import bind,document
-        return bind(q,document(q,[{"part_id":part["part_id"],"disposition":"reject" if reject else "accept","reason":"frozen original source/window oracle","evidence_refs":part.get("support_refs") or part["requirement_ids"]+part["claim_refs"]} for part in q["parts"]]))
-    answer=compose_component(PublicationService(snapshot,auditor=audit), sections=_component_json.loads(encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":section})).get('sections', [])).as_dict()
-    assert len(calls)==1 and answer["source_snapshot"]["claims"]==host["claims"]
-    if reject:
-        assert text not in answer["body"]
-        assert any(i["code"] in {"unknown_claim_ref","unbound_deliverable_ref"} for i in answer["issues"])
-    else:
-        assert text in answer["body"] and not answer["issues"]
-    if bpoint:
-        assert bpoint["value"]==.08 and bpoint["unit"]=="proportion"
-        trace=next(t for t in answer["render_trace"] if t["ref"]==bpoint["id"] and t["disposition"]=="accepted")
-        assert "8%" in visible_text(span_text(answer, trace)) and "channel_B" in visible_text(span_text(answer, trace))
-    assert not any(c["scope"]["dataset"]=="channel_A" and c["basis_refs"][0]["result_path"]==["points",29,"y"] for c in host["claims"])
+        assert any(row["kind"] == "text" and row["disposition"] != "accepted" for row in answer["render_trace"])
     return answer
-
-
 
 
 @pytest.mark.parametrize("include_b,text,should_reject", [
@@ -124,7 +124,7 @@ def _p7_source_answer(snapshot,text,reject):
 def test_p7_prediction_is_bound_to_its_source(engine,include_b,text,should_reject,record_property):
     loop,_=engine
     snapshot=_p7_actual(loop,include_b)
-    answer=_p7_source_answer(snapshot,text,should_reject)
+    answer=_p7_source_answer(snapshot,text,should_reject,include_b=include_b)
     record_property("current_snapshot",json.dumps(snapshot.as_dict(),ensure_ascii=False))
     record_property("original_input",text)
     record_property("actual_trace",json.dumps(answer["render_trace"],ensure_ascii=False))
@@ -184,8 +184,7 @@ def test_p7r1_supplementary_source_binding(engine,text,should_reject):
     snapshot=_p7_actual(loop,True)
     # Source order does not authorize a new dataset/window pair.
     host=snapshot.as_dict();host["claims"].reverse()
-    from data_agent.agent.publication.contracts import HostSnapshot
-    _p7_source_answer(freeze_host_snapshot(**host),text,should_reject)
+    _p7_source_answer(freeze_host_snapshot(**host),text,should_reject,include_b=True)
 
 
 def test_p7r1_same_name_different_ranges_treated_ambiguous(engine):

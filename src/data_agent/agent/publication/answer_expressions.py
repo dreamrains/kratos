@@ -392,6 +392,7 @@ def declared_scalar_row(declaration_id, evaluated):
         'arithmetic_group': None,
         'declared_expression': deepcopy(evaluated.get('expression')),
         'declared_references': list(evaluated.get('refs') or ()),
+        'bindings': deepcopy(evaluated['bindings']),
         'declared_scale_verified': bool(evaluated.get('actual_scale_verified')),
         'declared_exact_value': str(evaluated['exact_value']),
     }

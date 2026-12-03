@@ -13,6 +13,7 @@ readable. The two publication tests consume the live service with
 per-segment verdicts; text_units splitting is host-side.
 """
 from copy import deepcopy
+from decimal import Decimal
 import importlib.util
 import json
 from pathlib import Path
@@ -187,7 +188,6 @@ def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_answe
             from data_agent.llm.client import Response
             self.audit_requests.append(deepcopy(view))
             (tmp_path / 'review-input.json').write_text(json.dumps(view, ensure_ascii=False), 'utf-8')
-            from decimal import Decimal
             series, = [c for c in view['claims'] if c['label'] == 'curve_fitting：points']
             assert [point['y'] for point in series['value']] == VALUES
             ratio = Decimal('0.10') / Decimal('0.55')
@@ -241,6 +241,20 @@ def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_answe
         groups={c['target']['business_product']['kind']:c for c in published if c['target']['tool']=='curve_fitting'}
         assert {'series','fit','scenario'}<=set(groups)
         assert [r['y'] for r in groups['series']['value']]==VALUES
+        declarations = {}
+        series_id = groups['series']['id']
+        for part in answer['render_trace']:
+            for binding in part.get('host_bindings', ()):
+                proof = binding['proof']
+                if proof.get('authority') != 'declared_arithmetic_only':
+                    continue
+                declarations[proof['declared_expression']['op']] = binding['literal']
+                assert part['mechanical_sources']['claims'] == [series_id]
+                assert [(row['claim_id'], row['value_path'], row['value']) for row in proof['bindings']] == [
+                    (series_id, [6, 'y'], VALUES[6]), (series_id, [0, 'y'], VALUES[0])]
+        ratio = Decimal('0.10') / Decimal('0.55')
+        assert Decimal(declarations.pop('ratio')) == ratio
+        assert declarations == ({'percentage_point_change': '45'} if confirmed else {})
         assert {r['family'] for r in groups['fit']['value']}=={'exponential','logarithmic','power'}
         assert {r['family'] for r in groups['scenario']['value']}=={'exponential','logarithmic','power'}
         assert all(r['status']=='unvalidated' and r['validation']=='none' for r in groups['scenario']['value'])

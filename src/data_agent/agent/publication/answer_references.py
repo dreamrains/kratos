@@ -1041,7 +1041,10 @@ def quantity_members(bindings):
     result=[]
     for binding in bindings:
         proof=binding.get('proof',{})
-        for operand in [proof,*proof.get('bindings',())]:
+        operands = proof.get('bindings', ())
+        if proof.get('authority') != 'declared_arithmetic_only':
+            operands = [proof, *operands]
+        for operand in operands:
             kind=operand.get('kind', 'quantity' if 'value_path' in operand else binding.get('kind'))
             path=operand.get('path',operand.get('value_path'))
             if kind not in {'quantity','coordinate'} or not isinstance(path,list) or not operand.get('claim_id'):continue

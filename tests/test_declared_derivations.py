@@ -34,7 +34,7 @@ def _csv_bytes() -> bytes:
                         ).to_csv(index=False).encode("utf-8")
 
 
-def _run_turn(content, *, tool="describe_dataset", args=None, specs=None,
+def _run_turn(content, *, dataset="orders", tool="describe_dataset", args=None, specs=None,
               terminal_fence=None, author=None):
     """One real HTTP turn over a real upload ticket; returns the author's view."""
     from data_agent.web.agent_manager import AgentManager
@@ -43,10 +43,10 @@ def _run_turn(content, *, tool="describe_dataset", args=None, specs=None,
     factory = author or _capturing_author
     raw = _csv_bytes()
     model = factory(
-        content, "orders", tool,
-        args or {"name": "orders", "record_count": True, "sum_columns": ["amount"]},
+        content, dataset, tool,
+        args or {"name": dataset, "record_count": True, "sum_columns": ["amount"]},
         specs or [{"kind": "measurement",
-                   "scope": {"datasets": ["orders"], "quantity": "rows"}}],
+                   "scope": {"datasets": [dataset], "quantity": "rows"}}],
         terminal_content=[{'purpose':'interpretation','text':terminal_fence or content}])
     manager = AgentManager(client_factory=lambda **kw: model,
                           auxiliary_client_factory=lambda: model)
@@ -55,7 +55,7 @@ def _run_turn(content, *, tool="describe_dataset", args=None, specs=None,
     session_id = "q39_" + str(abs(hash(content)) % 1000000) + "_" + str(id(model))
     with app.test_client() as http:
         ticket = http.post("/api/upload",
-                           data={"file": (io.BytesIO(raw), "orders.csv")},
+                           data={"file": (io.BytesIO(raw), dataset + ".csv")},
                            content_type="multipart/form-data").get_json()
         assert ticket and ticket.get("upload_id"), ticket
         model.ticket = ticket
@@ -304,37 +304,38 @@ def test_an_empty_draft_is_not_recorded_as_answered(engine):
     assert states.get(root["id"]) != "answered", (states, body, error)
 
 
-def test_a_pure_product_answer_still_publishes(engine):
+def test_a_pure_product_answer_still_publishes():
     """A draft that selects a real product and adds no prose still completes."""
-    from tests.support.component_drafts import (
-        component_candidate, component_snapshot, persist_component_answer,
-    )
-    from tests.support.publication_inputs import persist_original_data
-    from tests.test_trusted_publication_runtime import request
-    from tests.test_trusted_publication_semantics import execute
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.session.history import load_session
 
-    import pandas as pd
+    original = "计算 pure_orders 的记录数。"
 
-    loop, cfg = engine
-    persist_original_data(loop, "pure_orders", pd.DataFrame({"amount": [AMOUNT] * ROWS}))
-    root = request(loop, "计算 pure_orders 的记录数。",
-                   {"kind": "measurement",
-                    "scope": {"datasets": ["pure_orders"], "quantity": "rows"}})
-    execute(loop, "describe_dataset",
-            {"name": "pure_orders", "record_count": True, "sum_columns": []})
-    snapshot = component_snapshot(loop)
-    claim = next(c for c in snapshot.as_dict()["claims"]
-                 if c["target"].get("statistic") == "rows")
-    body, error = component_candidate(
-        loop, snapshot=snapshot, sections=[],
-        selected={("claim", claim["id"]): [root["id"]]})
-    assert error is None, error
-    assert persist_component_answer(loop, {"role": "assistant"}, body) is None
-    outcomes = (loop._accepted_answer or {}).get("requirement_outcomes") or []
-    states = {row["requirement_id"]: row["status"] for row in outcomes}
-    assert states.get(root["id"]) == "answered", (states, body, error)
-    # The product itself is in the published body.
-    assert str(claim["value"]) in body, body
+    def select_count(model, response):
+        if response.tool_calls or not response.text or response.text.startswith("{"):
+            return
+        claim_id, = [row['claim_id'] for row in _scalars(model).values()
+                     if row['value'] == ROWS and row.get('unit') == '条']
+        slot, = [key for key, row in model.last_publication_view['product_slots'].items()
+                 if row['kind'] == 'claim' and row['ref'] == claim_id]
+        response.text = f'[[product:{slot}]]'
+
+    def author(*args, **kwargs):
+        return _capturing_author(*args, _rewrite=select_count, **kwargs)
+
+    sid, model, events = _run_turn(original, dataset='pure_orders', author=author,
+                                   args={'name': 'pure_orders', 'record_count': True, 'sum_columns': []})
+    terminal, = [payload for name, payload in events if name == 'turn_end']
+    assert terminal['status'] == 'completed'
+    audit, = model.audit_requests
+    assert [row['text'] for row in audit['parts'].values() if row['kind'] == 'request'] == [original]
+    message, = [row for row in load_session(sid)['messages'] if row.get('answer_ref')]
+    answer = read_answer(sid, message['answer_ref'])
+    assert answer['body'] == terminal['reply_content'] and '12' in answer['body']
+    assert {row['status'] for row in answer['requirement_outcomes']} == {'answered'}
+    choice, = [row for row in answer['render_trace'] if row['kind'] == 'claim' and row['disposition'] == 'accepted']
+    claim, = [row for row in answer['source_snapshot']['claims'] if row['id'] == choice['ref']]
+    assert claim['target']['statistic'] == 'rows' and claim['value'] == ROWS and claim['unit'] == '条'
 
 
 def test_a_draft_whose_references_all_fail_is_not_answered(engine):
