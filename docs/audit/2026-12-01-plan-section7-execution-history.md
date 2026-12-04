@@ -2169,3 +2169,27 @@ VP-N03 保留原问「预测未来三期金额」、原 orders 十二天（六�
 
 - [最终接口同候选定点 56／56](../../tmp/r/q17p/qpg/result.json)包括原 S1b、S2、Flash、省钱卡、M03 原六源及短续问、M04 竞争解释与换版、M05 原答改写、M06 五问三卡、正式提交前真实 SQLite COMMIT 前硬退出 61、实际 COMMIT 返回后通知前硬退出 62。前者在冷进程读为未知且零正式行，后者为一条同身份正式行。实际保存失败、取消、迟到终结、用户必需解释扣留与二次收窄分别核对。
 - [同候选实际 Edge](../../tmp/r/q17p/qpm/observation.json)点开 Plotly 图，在原数据文件会话点下 CSV 下载并核实际文件字节。分别刷新，答复、产物身份和 SHA 保持，过程仍可重开。固定传输、直接读面及浏览器证据分记。本轮零 Provider 派发，成文前自然早停具名及最终自然验收仍归后续冻结。Q19 原批继续归原操作端。Q17-PERSIST 本地出口通过，下一项按唯一队列进入 Q17-D6。
+
+#### Q17-D6 原场景承接及默认收集切换（2026-12-04）
+
+- 以[原行为与能力复核](../../artifacts/test-system-redesign-20261202/original-witness-review.json)、原程序盘点、原收集与本次基线核同一场景。原收集相比本次基线少了 49 个历史节点，其中 21 个为完整函数名退场，其余 28 个属于八组现有函数的参数展开或已退出状态。以下保原场景和独有条件，通过范围看各自运行。[切换前默认收集](../../tmp/r/q17d6/before/collection.json)
+- 现有原见证中补回 IC-Q12 的全表计数与无关卡结果、IC-B05 的具名便携 F5 只读及新会话跳过、VP-E10 的原停损请求。已批准会话文档导出退出仍以原裁决及现有能力反查为据。其余具名去向沿原逐项记录，原红例及历史运行完整保留。
+
+| 已从原默认收集离开的条件 | 具名承接或产品裁决 |
+| --- | --- |
+| `test_answer_draft_stream.py` 的忙态和四类审前草稿发布 | `test_sse_publication_order.py::test_a_busy_session_still_refuses_a_direct_second_request` 保活运行拒绝并发；阶段 A 和 Q17-PERSIST 正式端验证候选只在审核及提交后公开。逐片发布未审核正文、半个引用及旧草稿标记按可信回复 PRD 退出。 |
+| `test_answer_expressions_variadic.py` 的单组曲线、混组拒绝及独立可选标量 | `test_sum_refuses_unrelated_curve_operands_and_allows_a_repeated_scalar`，保同组、其他组和不适用标量的独立判断。 |
+| `test_canonical_history_compaction.py` 的忙态分支、追加修订和压缩后无答续问 | `test_session_history_edit_refuses_active_or_unknown_run`、`test_canonical_append_changes_hash_and_repeated_save_keeps_revision`、`test_unanswered_followup_after_a_summary_remains_canonical`。写 JSONL 原追加协议已退出，旧档按 PERSIST 导入。 |
+| `test_s3_q12_claimed_all_operations_cannot_block_unrelated_fixed_result` | `test_unnecessary_window_card_suspends_original_count_without_expanding_permission`、`test_s3_q12_host_irrelevance_requires_exact_original_count_scope`。真实全表计数与独立权限按原业务核；固定作者强发无关卡如实计首次交付失败。 |
+| `test_unselected_seven_points_are_host_included_from_the_original_duty` | `test_omitted_seven_observations_leave_a_reviewed_gap_and_keep_the_actual_fits`。七个原观测均准确，未选时不自行加入已发布正文，正式缺项仍交给同次审核和结果结算。 |
+| `test_native_business_contracts.py` 的原合计与独立会话导出 | `test_original_total_keeps_real_sum_when_one_review_drops_invalid_text`、`test_retired_export_clause_preserves_the_original_date_and_saved_ten`。保原数值、一次审核与不缩窄的原范围，退出会话文档及专属格式。 |
+| `TestCompactSystem::test_write_transcript`、`test_same_archived_early_range_is_not_summarized_again` | `test_same_canonical_early_range_is_not_summarized_again` 及 `test_original_b03_six_sources_real_compaction_cold_followup_and_exact_evidence`，保摘要复用和全序消息；原另写 transcript 只作档案。 |
+| `test_publication_runtime_tabular_preview.py` 的实际上传、精确预览数、审后呈现 | `test_normal_app_preview_original_count_sse_review_save_and_refresh`、`test_preview_original_values_order_and_explicit_requested_returned_source_scope`，保原顺序、输入和准确行数。原强制计划与会话导出按已批准范围退出。 |
+| `test_presentation_repair_can_only_replace_its_named_original_position` | `test_a_mis_bound_number_is_corrected_only_through_explicit_host_handles`，保原位置、来源和限定数值，经同次有限审核。 |
+| `test_original_b05_named_portable_f5_is_readonly_and_new_skip_keeps_original` | `test_original_s06_normal_unresolved_choice_preserves_independent_original[skipped]` 的具名 F5 便携夹具和新原问。旧原件字节与不可恢复保留，跳过时不补未知口径。 |
+| `test_web_overhaul.py` 的动态文件及响应状态 | `test_live_artifact_updates_are_scoped_to_current_session`、`test_streamed_reply_keeps_process_and_formal_body_separate`。正式图与数据文件在 PERSIST 的实际 Edge 案例读同一引用，工具文本解析式路径退出。 |
+| 同函数的 28 个旧参数节点 | 原 AC22、AC23 的拒绝与正例、两种原均值方法、非执行态预览拒绝、建议无执行权、四种显示位置、CLI 原忙态及确认分组均保留在同名当前函数。旧 `planning`／`synthesis` 预览对应当前非执行态；回退和分支各自有当前参数。 |
+
+- 本次默认收集只替换 E10 的四个旧参数节点和 B07 的一个旧节点。E10 用原四行 CSV 原件核行数 4、排序未执行、无追加调用、故障不冒充正式提交；B07 保原表 12 条、总额 120、均值 10、范围、Python 原回执、同一审核及原图文件。改用现行 Markdown 和正式提交，移除五个旧节点同时直接收集五个承接节点，没有加入默认忽略条件。
+
+- [定点 68／68](../../tmp/r/q17d6/d6f/result.json)实跑承接及受影响的原判据，另有[前后集合及完整节点清单](../../tmp/r/q17d6/collection-delta.json)。切换前后各 9587 节点，无收集错误，移出与新增各 5。36 个不再使用原函数名的具名历史见证中，35 个有现行承接，一项会话文档专属能力按 G07／P5-08 批准退出。既有历史终态和本轮失败定位保原项，Q37 的最终冻结验收仍列原入口。

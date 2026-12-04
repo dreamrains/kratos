@@ -1445,11 +1445,6 @@ def test_unnecessary_window_card_suspends_original_count_without_expanding_permi
     from data_agent.agent.context import use_agent_context
     from tests.support.source_units import unit_request as request
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
-    # Replace the fixture's initial declaration before the exercised request;
-    # this unit boundary is backed separately by a real upload/AgentLoop chain.
-    loop.context.analysis_state.answer_requirements=[]
-    loop.context.analysis_state.requirement_revision=0
-    loop.messages=[]
     with use_agent_context(loop.context):
         request(loop,"仅计算orders全表记录数，不筛选时间。",{"kind":"measurement","scope":{"datasets":["orders"],"quantity":"rows"}})
         service = confirmation_runtime.confirmation_service(loop)
@@ -1512,7 +1507,6 @@ def test_s3_q12_host_irrelevance_requires_exact_original_count_scope(tmp_path,mo
     from tests.support.source_units import unit_request as request
     from data_agent.tools.registry import registry
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
-    loop.context.analysis_state.answer_requirements=[];loop.context.analysis_state.requirement_revision=0;loop.messages=[]
     scope={"datasets":["orders"],"quantity":"rows"}
     if mode=="filtered_rows":scope["parameters"]={"period_a":"2026-10-01~2026-10-07"}
     with use_agent_context(loop.context):

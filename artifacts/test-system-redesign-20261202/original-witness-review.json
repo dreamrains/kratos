@@ -3360,6 +3360,16 @@
             "k17scope3": {
               "skipped": 4
             }
+          },
+          "核对承接": {
+            "当前程序": "tests/test_publication_runtime_session_evidence_budget.py::test_original_e10_stop_delivers_the_count_and_keeps_the_uncomputed_ranking_open",
+            "核对范围": "原四行数据及排序原问，明确部分完成，止损后零追加调用，保存失败不公开。保四个原分支的现行触发及产出。",
+            "定点结果": {
+              "d61": {
+                "passed": 4
+              }
+            },
+            "原件": "tmp/r/q17d6/d6f/result.json"
           }
         },
         "tests/test_slice3_inference_limits.py::test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounded_terminal": {
@@ -6367,6 +6377,16 @@
             "k17scope3": {
               "skipped": 4
             }
+          },
+          "核对承接": {
+            "当前程序": "tests/test_publication_runtime_session_evidence_budget.py::test_original_e10_stop_delivers_the_count_and_keeps_the_uncomputed_ranking_open",
+            "核对范围": "原四行数据及排序原问，明确部分完成，止损后零追加调用，保存失败不公开。保四个原分支的现行触发及产出。",
+            "定点结果": {
+              "d61": {
+                "passed": 4
+              }
+            },
+            "原件": "tmp/r/q17d6/d6f/result.json"
           }
         },
         "tests/test_slice3_inference_limits.py::test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounded_terminal": {
@@ -7391,6 +7411,16 @@
               "反例": "作者实际发卡，暂停，未计数、未审核、无正式答复"
             },
             "恢复": "先拒错版，然后按真卡恢复；相同键重送回到同答，仅一次计算。"
+          },
+          "核对承接": {
+            "当前程序": "tests/test_confirmation_runtime.py::test_unnecessary_window_card_suspends_original_count_without_expanding_permission、tests/test_confirmation_runtime.py::test_s3_q12_host_irrelevance_requires_exact_original_count_scope",
+            "核对范围": "全表记录数无需时间窗。强发无关卡仍计首次交付失败，假称全操作受阻及私有数据均未获得权限。当前原请求作为新规范消息进入已有会话。",
+            "定点结果": {
+              "d66": {
+                "passed": 12
+              }
+            },
+            "原件": "tmp/r/q17d6/d6f/result.json"
           }
         },
         "tests/test_confirmation_runtime.py::test_s3_q12_host_irrelevance_requires_exact_original_count_scope": {
@@ -10023,6 +10053,16 @@
             "k17scope4": {
               "failed": 1
             }
+          },
+          "核对承接": {
+            "当前程序": "tests/test_slice3_session_continuity.py::test_original_s06_normal_unresolved_choice_preserves_independent_original[skipped]",
+            "核对范围": "同一便携 F5 原件经两次刷新及冷启动保持只读和原字节，普通发送及旧恢复均拒绝。新会话跳过成本口径时保原表行数及具体未算量。",
+            "定点结果": {
+              "d64": {
+                "passed": 1
+              }
+            },
+            "原件": "tmp/r/q17d6/d6f/result.json"
           }
         }
       },
@@ -11158,6 +11198,16 @@
             "k17scope4": {
               "failed": 1
             }
+          },
+          "核对承接": {
+            "当前程序": "tests/test_slice3_session_continuity.py::test_original_s06_normal_unresolved_choice_preserves_independent_original[skipped]",
+            "核对范围": "同一便携 F5 原件经两次刷新及冷启动保持只读和原字节，普通发送及旧恢复均拒绝。新会话跳过成本口径时保原表行数及具体未算量。",
+            "定点结果": {
+              "d64": {
+                "passed": 1
+              }
+            },
+            "原件": "tmp/r/q17d6/d6f/result.json"
           }
         },
         "tests/test_slice3_session_continuity.py::test_original_s06_normal_unresolved_choice_preserves_independent_original": {
@@ -11619,6 +11669,16 @@
             "k17scope3": {
               "skipped": 4
             }
+          },
+          "核对承接": {
+            "当前程序": "tests/test_publication_runtime_session_evidence_budget.py::test_original_e10_stop_delivers_the_count_and_keeps_the_uncomputed_ranking_open",
+            "核对范围": "原四行数据及排序原问，明确部分完成，止损后零追加调用，保存失败不公开。保四个原分支的现行触发及产出。",
+            "定点结果": {
+              "d61": {
+                "passed": 4
+              }
+            },
+            "原件": "tmp/r/q17d6/d6f/result.json"
           }
         },
         "tests/test_slice3_session_continuity.py::test_original_ac04_ac05_callback_failure_cold_recovery_same_original": {
@@ -43167,5 +43227,16 @@
     "docs/superpowers/validation/2026-09-07-intent-clarification-acceptance.md": "bd6650acdd5838f149504c35ddc40b57d9b1f66cace489cbdbdd489cc70a3f19",
     "docs/superpowers/validation/2026-09-08-answer-content-acceptance.md": "69bf01db45ee72084bd8e265ad128ba69ee00cf40f54285174e6351c658fff5b",
     "docs/superpowers/validation/2026-09-30-trusted-answer-pipeline-acceptance.md": "694966337589b84569dbd66372f1892b4aa68365e01af0103880b08bf7cf0b02"
+  },
+  "Q17-D6 收集切换": {
+    "前置默认节点": 9587,
+    "切换后默认节点": 9587,
+    "退出默认节点": 5,
+    "承接进入默认节点": 5,
+    "未用原函数名的具名见证": 36,
+    "现行具名承接": 35,
+    "明确批准退出": 1,
+    "前后集合": "tmp/r/q17d6/collection-delta.json",
+    "定点结果": "tmp/r/q17d6/d6f/result.json"
   }
 }

@@ -5,13 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q17-D6",
-      "serves": "原场景与独有见证、附录 B.0",
-      "action": "核承接入口并一次性退出被替代旧测试的默认收集",
-      "entry": "[承接与退出](#test-system-redesign)、[验收规程 §13.2](../../testing/acceptance-control-routes.md#132-d6-默认收集切换)",
-      "criterion": "各原场景有可运行去向，切换前后集合和独立判据对应，红例及未运行记录继续可见"
-    },
-    {
       "id": "Q17-CLOSE",
       "serves": "原 96 项、180 行为、77 能力、附录 A／B／C 与九项批准退出",
       "action": "按原范围核剩余项、旧决定权退出及同一候选联合证据",
@@ -173,6 +166,11 @@
       "id": "Q17-PERSIST",
       "what": "会话运行属主与 SQLite 正式答复、规范引用和冷读已迁移。原问、确认恢复及续问经最终接口联验，旧答案索引退役。",
       "evidence": "提交前后硬退出、固定传输原件、分支撤权与同会话 Edge 图／CSV，见[执行归档](../../audit/2026-12-01-plan-section7-execution-history.md#q17-persist-会话持久化接口联验2026-12-04)"
+    },
+    {
+      "id": "Q17-D6",
+      "what": "原场景和独有见证的当前入口已核。E10 四个变体及 B07 已按现行正式端承接，同次退出旧默认节点。",
+      "evidence": "前后各 9587 个默认节点，精确替换 5 个；定点 68／68，见[执行归档](../../audit/2026-12-01-plan-section7-execution-history.md#q17-d6-原场景承接及默认收集切换2026-12-04)"
     }
   ]
 }
