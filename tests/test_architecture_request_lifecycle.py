@@ -55,8 +55,8 @@ def test_evidence_nested_parameter_errors_precede_missing_receipts(engine):
     # The registered entry rejects the same two fields before a producer or receipt lookup.
     receipt,result=native_tool_receipt(loop,'automatic','record_evidence_record',{'record_json':json.dumps(payload,ensure_ascii=False)})
     assert not receipt and not loop.context.analysis_state.evidence_records
-    assert result['error_type']=='invalid_tool_arguments' and result['phase']=='admission'
-    assert {tuple(item['path']) for item in json.loads(result['error'])}=={('record_json','tool_calls'),('record_json','confidence')}
+    assert result['error_type'] == 'invalid_evidence_arguments' and result['phase'] == 'admission', result
+    assert {item['path'] for item in result['details']} == {'record_json.tool_calls', 'record_json.confidence'}
 
 
 def test_artifact_references_resolve_with_session_isolation(tmp_path):

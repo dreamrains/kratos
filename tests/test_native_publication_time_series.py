@@ -194,18 +194,38 @@ def test_s1_forecast_rejects_retired_algorithm_aliases(engine,method):
     assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='forecast']
 
 
-@pytest.mark.parametrize("args",[{"date_col":"missing"},{"value_col":"missing"},{"value_col":"amount","target_col":"other"}])
-def test_time_series_explicit_column_identity_and_alias_conflict_refuse(engine,args):
-    from data_agent.tools.eda import analyze_time_series
-    loop,_=engine;frame=_time_series_frame();frame["other"]=2.;persist_original_data(loop, "orders",frame)
-    kw=_time_series_args();kw.update(args);r=native_method_call(loop, 'analyze_time_series', **kw)
-    assert isinstance(r,str) and r.startswith("Error:"),r
+@pytest.mark.parametrize(("overrides", "expected_error"), [
+    ({"date_col": "missing"}, "列不存在: missing"),
+    ({"value_col": "missing"}, "列不存在: missing"),
+    ({"value_col": "amount", "target_col": "other"}, "value_col 与 target_col 冲突"),
+], ids=["args0", "args1", "args2"])
+def test_time_series_explicit_column_identity_and_alias_conflict_refuse(engine, overrides, expected_error):
+    loop, _ = engine
+    frame = _time_series_frame()
+    frame["other"] = 2.0
+    persist_original_data(loop, "orders", frame)
+
+    result = native_method_result(loop, "analyze_time_series", {**_time_series_args(), **overrides})
+
+    assert result.data["phase"] == "execution"
+    assert result.data["code"] == "tool_execution_error"
+    assert expected_error in result.data["error"]
+    assert not [row for row in loop.context.analysis_state.tool_receipts if row["tool_name"] == "analyze_time_series"]
 
 
 def test_time_series_bad_numeric_is_explicit_error_without_silent_filter(engine):
-    from data_agent.tools.eda import analyze_time_series
-    loop,_=engine;frame=_time_series_frame();frame["amount"]=frame.amount.astype(object);frame.loc[0,"amount"]="bad";persist_original_data(loop, "orders",frame)
-    r=native_method_call(loop, 'analyze_time_series', **_time_series_args());assert r.startswith("Error:"),r
+    loop, _ = engine
+    frame = _time_series_frame()
+    frame["amount"] = frame.amount.astype(object)
+    frame.loc[0, "amount"] = "bad"
+    persist_original_data(loop, "orders", frame)
+
+    result = native_method_result(loop, "analyze_time_series", _time_series_args())
+
+    assert result.data["phase"] == "execution"
+    assert result.data["code"] == "tool_execution_error"
+    assert "未静默排除或换列" in result.data["error"]
+    assert not [row for row in loop.context.analysis_state.tool_receipts if row["tool_name"] == "analyze_time_series"]
 
 
 def test_time_series_original_linear_index_slope_and_acf_are_not_seasonal_validation(engine):

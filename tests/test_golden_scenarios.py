@@ -16,11 +16,9 @@ from typing import Any
 
 import pandas as pd
 
-from data_agent.agent.context import use_agent_context
 from data_agent.agent.loop import AgentLoop
 from data_agent.agent.analysis_state import AnalysisSessionState, load_analysis_state
 from data_agent.llm.client import Response, ToolCall
-from data_agent.session.workspace import workspace
 from data_agent.tools.registry import registry
 
 # Import only lightweight tools needed by the harness. This registers the tools
@@ -107,20 +105,22 @@ def run_scenario(case: ScenarioCase, tmp_path: Path, *, client_factory=None) -> 
     case_root = tmp_path.parent / "g" / case_key
     config._config = AgentConfig(PROJECT_DIR=case_root / "project", SESSIONS_DIR=case_root / "sessions")
     try:
-        author = (client_factory or CurrentGoldenClient)(case)
-        loop = AgentLoop(client=author, auxiliary_llm_client=author, session_id=f"g_{case_key}", project_name=case.name)
-        with use_agent_context(loop.context):
-            for name, df in case.datasets.items():
-                workspace.add(name, df)
+        from copy import copy
+        from data_agent.agent.request_context import stage_local_sources
 
+        inputs = case_root / 'project' / 'data'
+        inputs.mkdir(parents=True, exist_ok=True)
+        loads = []
+        for name, frame in case.datasets.items():
+            source = inputs / (name + '.csv')
+            frame.to_csv(source, index=False, encoding='utf-8')
+            loads.append(tc('load_data', {'source': str(source), 'name': name}))
+        script_case = copy(case)
+        script_case.responses = [*(tool_response(call) for call in loads), *case.responses]
+        author = (client_factory or CurrentGoldenClient)(script_case)
+        loop = AgentLoop(client=author, auxiliary_llm_client=author, session_id=f"g_{case_key}", project_name=case.name)
+        stage_local_sources(loop, [call.arguments['source'] for call in loads])
         recorder = ToolTraceRecorder()
-        # The classifier/playbook unit checks below remain independent. The
-        # normal chain uses original source admission and public native tools.
-        if case.datasets:
-            from data_agent.tools.data_io import _record_trust_workflow
-            with use_agent_context(loop.context):
-                for name,df in case.datasets.items():
-                    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset=name,df=df,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
         with recorder:
             final_text = loop.run_turn(case.user_input)
 

@@ -242,7 +242,23 @@ def test_normal_app_cleaning_actual_new_table_partial_save_refresh_export(http_e
         assert ticket['sha256'] == 'sha256:' + hashlib.sha256(data).hexdigest()
         model.ticket = ticket
         response = http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
-        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        from tests.support.publication_runtime import read_sse_events
+
+        events = read_sse_events(response)
+        if strategy == 'fill_mode':
+            assert [d['status'] for e, d in events if e == 'turn_end'] == ['suspended']
+            checkpoint = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
+            assert checkpoint and 'amount' in checkpoint['question']
+            assert not any(r['tool_name'] == 'clean_data' for r in manager.get(sid).context.analysis_state.tool_receipts)
+            model.ticket = None
+            model.actions.insert(0, ('clean_data', args))
+            events = read_sse_events(http.post('/api/chat/resume', json={
+                'session_id': sid,
+                'confirmation_id': checkpoint['confirmation_id'],
+                'expected_version': checkpoint['version'],
+                'idempotency_key': 'clean_by_mode',
+                'user_response': 'amount 为金额，按当前数值计算众数并填充缺失。',
+            }))
         ends = [d for e, d in events if e == 'turn_end']
         assert len(ends) == 1 and ends[0]['status'] == 'completed', events
         refreshed = http.get('/api/sessions/' + sid).get_json()
@@ -258,20 +274,23 @@ def test_normal_app_cleaning_actual_new_table_partial_save_refresh_export(http_e
     assert handling['filled'] == (0 if strategy in {'keep', 'drop'} else 1 if partial else 2)
     assert handling['remaining'] == (2 if strategy == 'keep' else 1 if partial else 0)
     assert ('操作部分完成' if partial else '操作完成') in answer['body'] and 'text' in answer['body']
-    from data_agent.agent.context import use_agent_context
-    with use_agent_context(manager.get(sid).context):
-        child = manager.get(sid).context.workspace.get(effect['object']['name'])
-        assert int(child.isna().sum().sum()) == handling['remaining']
-        if strategy in {'fill_mean', 'fill_median', 'fill_mode'}:
-            assert child['amount'].tolist() == [1.0, 1.0]
-        elif strategy == 'fill_constant':
-            assert child['amount'].tolist() == [1.0, 0.0]
-        elif strategy == 'drop':
-            assert len(child) == 1
-        assert int(manager.get(sid).context.workspace.get('experiment').isna().sum().sum()) == 2
-    assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
-    receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'clean_data'))
-    assert receipt['execution_binding_ref'] and receipt['required_delivery_ids']
+    from tests.support.publication_inputs import read_original_frame, verified_dispatch_original
+
+    loop = manager.get(sid)
+    child = read_original_frame(loop, effect['object']['name'])
+    assert int(child.isna().sum().sum()) == handling['remaining']
+    if strategy in {'fill_mean', 'fill_median', 'fill_mode'}:
+        assert child['amount'].tolist() == [1.0, 1.0]
+    elif strategy == 'fill_constant':
+        assert child['amount'].tolist() == [1.0, 0.0]
+    elif strategy == 'drop':
+        assert len(child) == 1
+    pd.testing.assert_frame_equal(read_original_frame(loop, 'experiment'), frame)
+    assert any(m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages'])
+    receipt, = (r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'clean_data')
+    binding, _ = verified_dispatch_original(loop, receipt)
+    assert binding['method_parameters']['missing_strategy'] == strategy
+    assert set(binding['input_data_identities']) == {'experiment'}
 
 
 @pytest.mark.parametrize('kind', ['numeric', 'datetime', 'bool', 'numeric_with_suffix', 'category'])

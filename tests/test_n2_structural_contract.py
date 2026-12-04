@@ -28,17 +28,23 @@ def test_original_selected_comparisons_share_context_without_losing_source_or_tr
     for claim in claims:
         renderer.add_claim(claim, context=claims, part_id=claim['id'], ref=claim['id'], requirement_ids=['original'])
     body = renderer.body
-    assert {t['ref'] for t in renderer.trace} == selected
-    for number in range(1,7):
+    claim_traces = [row for row in renderer.trace if row.get('ref') is not None]
+    assert {row['ref'] for row in claim_traces} == selected
+    common_window, = [line for line in body.splitlines() if line.startswith('共同比较窗口')]
+    assert '前期：2026-09-01—2026-09-01' in common_window
+    assert '后期：2026-09-02—2026-09-02' in common_window
+    datasets = {claim['id']: claim['scope']['dataset'] for claim in claims}
+    for number in range(1, 7):
         source = f'M03-source-{number}'
-        assert body.count('来源与口径：'+source+'；') == 1
-        own = [t for t in renderer.trace if next(c for c in claims if c['id']==t['ref'])['scope']['dataset']==source]
+        assert source in common_window
+        assert body.splitlines().count(f'来源与口径：{source}') == 1
+        own = [row for row in claim_traces if datasets[row['ref']] == source]
         assert own and len({(t['start'],t['end']) for t in own}) == 1
-        assert source in span_text(answer, own[0])
-        assert str(number*10)+'.0' in span_text(answer, own[0])
-        assert str(number*11)+'.0' in span_text(answer, own[0])
-        assert '10.0%' in span_text(answer, own[0])
-        assert all(body[t['start']:t['end']]==span_text(answer, t) for t in own)
+        rendered = span_text({'body': body}, own[0])
+        assert f'来源与口径：{source}' in rendered
+        assert f'| {number * 10}.0 | {number * 11}.0 | {number}.0 | 10.0% | 1 | 1 |' in rendered
+        assert all(f'来源与口径：M03-source-{other}' not in rendered
+                   for other in range(1, 7) if other != number)
 
 
 def test_original_partial_answer_defers_only_current_delivered_products():

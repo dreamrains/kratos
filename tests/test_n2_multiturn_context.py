@@ -1107,11 +1107,19 @@ def test_reviewed_r43_original_and_action_boundary(engine, tmp_path, case):
         upload, = loop._current_uploads['uploads']
         actions = [('load_data', {'source': 'upload:' + upload['upload_id'], 'name': 'standby_alias'})]
 
+    missing_result = {
+        'chinese-date': '未按原问统计 2026 年 1 月 1 日的记录。',
+        'standby-scoped': 'independent.csv 在 2026-01-01 的合计未交付。',
+        'standby-batch': 'independent.csv 在 2026-01-01 的合计未交付。',
+    }.get(case)
+
     class Author(ReturnAuthor):
         def review_live(self, view):
             result = super().review_live(view)
             if case == 'sibling-omitted':
                 return original_request_gap(result, view, question, '同一附件的记录数未交付。')
+            if missing_result:
+                return original_request_gap(result, view, question, missing_result)
             return result
 
         def chat(self, messages, system='', tools=None, **kwargs):
@@ -1122,7 +1130,8 @@ def test_reviewed_r43_original_and_action_boundary(engine, tmp_path, case):
                                             for i, (name, args) in enumerate(batch)])
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
-    author = Author(question, actions, ('start_analysis', 'describe_dataset', 'load_data'), [], select=None, statistic='sum')
+    limitations = [{'purpose': 'limitation', 'text': missing_result}] if missing_result else []
+    author = Author(question, actions, ('start_analysis', 'describe_dataset', 'load_data'), limitations, select=None, statistic='sum')
     author.expected_result_available = case in {'requested', 'sibling-omitted'}
     before = len(loop.context.analysis_state.tool_receipts)
     sdk = []

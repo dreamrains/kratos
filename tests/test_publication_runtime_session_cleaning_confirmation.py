@@ -171,7 +171,10 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(http_engine, monke
     accepted = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
     claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in accepted]
     if case == 'missing_original':
-        assert not claims and answer['requirement_outcomes'][0]['status'] == 'failed', answer
+        assert not claims and answer['requirement_outcomes'][0]['status'] == 'evidence_insufficient', answer
+        assert '证据不足' in answer['body'] and 'experiment' in answer['body']
+        comparison, = [r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'compare_periods']
+        assert comparison['arguments']['metrics'] == metric
         assert answer['source_snapshot']['requirements'][0]['gap_context']['code'] == 'source_trust_unavailable'
     else:
         assert all((r['status'] == 'answered' for r in answer['requirement_outcomes'])), answer

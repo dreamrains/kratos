@@ -1123,14 +1123,15 @@ def _question_occurrence(loop, content, *, requirement_ids=(), delivery=None):
     the host grant separately owns access. No turn-ID assignment or old
     request checkpoint is used to manufacture a new occurrence.
     """
-    from copy import deepcopy
     from data_agent.agent.context import use_agent_context
     from tests.support.source_units import unit_request
     from data_agent.agent.request_context import current_request_root
+    from data_agent.session.history import load_canonical_history
     previous_requests={r.get('source_message_ref') for r in loop.context.analysis_state.answer_requirements}
     loop._auto_save()
     loop._reset_turn_tracking()
     reopened=AgentLoop(client=object(),session_id=loop.session_id)
+    reopened.messages = load_canonical_history(reopened.session_id).messages
     with use_agent_context(reopened.context):
         reopened._restore_workspace()
         root=unit_request(reopened,content,delivery)
