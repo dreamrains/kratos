@@ -1991,7 +1991,7 @@ VP-N03 保留原问「预测未来三期金额」、原 orders 十二天（六�
 
 - 用户确认修订并提交文档，生产实施由新会话按唯一计划首项执行。已合入正式职责与阶段设计、阶段 A 接口及回放见证、三份 PRD 与原 180 项逐行追溯。本次未改生产或测试代码，未执行产品验收或真实 Provider。
 - Q19 原账本只读核验，两次物理启动均已终结，原 HTTP M01 第 1 问仍待独立判定。Q19 依原候选及原操作端处置，本次零新调用，不重启或重发。Q37 继续按同一最终冻结候选验收。
-- S1b、S2 和 Flash 的现有范围各依[阶段 A §2](../superpowers/specs/2026-12-03-stage-A-stop-loss-execution-design.md#2-现有证据和观察边界)。本次交付属于设计与计划校验，旧偏离、旧红节点和待验证项保原状态。
+- S1b、S2 和 Flash 的现有范围各依[阶段 A §2](../archive/2026-12-03-q17-design-drafts/2026-12-03-stage-A-stop-loss-execution-design.md#2-现有证据和观察边界)。本次交付属于设计与计划校验，旧偏离、旧红节点和待验证项保原状态。
 
 #### Q17 补充裁决入档（2026-12-03）
 
@@ -2103,3 +2103,20 @@ VP-N03 保留原问「预测未来三期金额」、原 orders 十二天（六�
 - 根因：`loop.py:2445-2448` 在 `publish()` 返回已审答复后因截止丢弃该答复，`publish_stopped_turn` 重组时只取 `claim` 行，`:643-651` 的围栏在全有或全无之间丢弃已审缺项；`ContractError` 继承 `ValueError`，`:980-981` 吞掉止损发布失败。
 - 严重性更正：`ToolExecutionBudget.max_elapsed_seconds` 在 `src/` 与配置中从未赋值，时间上限在生产中未启用，产品 PRD 写明现有运行超时与预算不变。“审核后截止”的两项丢失目前只在测试启用时间上限时可达，属潜在缺陷；生产可达的止损均发生在审核之前。
 - 处置：`7b9c7ba8` 中“T1—T11 同候选本地出口通过”的判断范围超过证据，Q17-A 恢复为 §7.6.2 与镜像首项，校验得 7 个待办、26 个已闭合。基线定为 `7b9c7ba8`：A-1 至 A-9 的现有实现保留并按行为测试重验，D12 止损交付、公开停止原因与阶段测试套件按[重新实施设计](../superpowers/specs/2026-12-04-stage-A-stop-loss-execution-design.md)整体替换。设计待用户确认；本次未改生产代码与测试，未派发真实 Provider。
+
+#### Q17-A 重新实施落地、独立评审修正与本地复验（2026-12-04）
+
+- 用户同日给出三项裁决（均取推荐项）：审核后止损只交付已审组成，即接受的产品与已审具名缺项段，已审纯文字答复不交付；公开停止原因随正式答复显示并持久；保留 `stop_chart` 并用一次真实模型调用取证。设计据此定稿（§9、§10），代码提交 `13db99f3` 含 7 个源文件、8 个新测试文件和旧套件删除。
+- 实现：`publish_stopped_turn` 的已审分支只读回已提交答复或按已审组成保留，无适格保留项时不交付、终态失败并显示原因；审核前只交付生产者声明的结果、筛选存储表行数和草稿的显式选择，止损后零派发、零模型调用、零重算。提交收窄时在收窄后的组成上重算所求图表状态。停止原因经 `commit(stop=…)` 写入 `completed_run.notice`，流收尾与冷读同源。`loop._stop_events` 不再吞掉止损发布的 `ContractError`。前端对已接受答复的运行状态提示另起一轮。
+- 独立评审（Codex）复现三条 HTTP 反例与一处前端呈现：已审纯文字回落审核前选品；提交收窄时丢失具名图表缺项；停止原因晚于正式提交；实时与刷新的提示位置不同且复制带上运行状态。四项已修并各入阶段测试。评审方探测文件 `test_stop_recovery.py` 在已提交字节 3／3（[c20](../../tmp/r/zcode-codex-probe-c20.txt)）。
+- 阶段套件六模块 69 节点（`stop_delivery` 38、`recorded_originals` 6、`review_correction` 9、`status_readback` 7、`public_gaps` 6、`tool_failures` 3），已提交字节 [69／69](../../tmp/r/zcode-sa-final-3/result.json)。旧 `tests/test_q17_stage_a_stop_loss.py`（65 节点）在同一提交退役，独有见证去向见设计 §10 第 6 项。更正：省钱卡 3 节点实测通过（[zcode-sa-gaps-skipcheck](../../tmp/r/zcode-sa-gaps-skipcheck/result.json)），此前“跳过”的说法有误。
+- 相邻入口 18 个模块 1,009 节点：修复前 [zcode-sa-adjacent-1](../../tmp/r/zcode-sa-adjacent-1/result.json) 与修复后 [zcode-sa-adjacent-2](../../tmp/r/zcode-sa-adjacent-2/result.json) 均为 698 通过／307 失败／4 跳过，与基线 worktree `D:/Project/Daily/wta`（`26c1e87d`）的 `zcode-sa-adjacent-base-2` 逐节点一致（[比对](../../tmp/r/zcode-sa-adjacent-2-compare.json)：节点集合相同，0 个结果不同）。`zcode-sa-adjacent-2` 在行尾恢复前的字节上运行，恢复只改行尾。新套件在基线 worktree 上 59 节点中 16 个失败（`zcode-sa-new-on-base-2`，43／16）。
+- 接管前用于暴露缺陷的五个探测在已提交字节上重跑（短运行目录名，运行目录 `tmp/r/zcode-q17a-review-20261204/f1`—`f5`，输出 `tmp/r/zcode-old-probe-f*.txt`）：作者只选部分产品 2／2、终稿与审核派发之间截止 1／1、模型请求失败 1／1、已审图在审核后止损保留 2／2 通过；已审纯文字 0／1，其断言的是被裁决取代的旧行为，新行为由 `test_the_same_receipts_deliver_what_the_stop_finds[reviewed_text_only]` 覆盖。
+- 实际浏览器（ZCode 内置，`tmp/r/zcode-sa-browser-1`）：会话 `8ba1191cca81` 中实时提示在已接受答复下方独立一轮，复制按钮交给剪贴板的是 334 字符的答复正文，刷新后同一答复与同一提示，含提示的正式消息 0 条（[观察记录](../../tmp/r/zcode-sa-browser-1/fix4-browser-observation.json)）；会话 `1e5dc9967e87` 为工具额度止损，`0891b06f7efb` 为模型请求失败。服务只回放脚本并禁用 Provider。
+- `stop_chart` 真实取证（`openai/glm-5.3`，[结果](../../tmp/r/zcode-sa-stopchart-real-1/result.json)、[调用账本](../../tmp/r/zcode-sa-stopchart-real-1/model-calls.jsonl)）：1 轮真实请求，9 次调用（8 轮主模型、1 次审核），96.9 秒，依次 load_data、preview_data、tool_search、transform_data、preview_data、record_evidence_record、create_chart 后成稿，审核全部接受。作者提示含该协议，作者视图提供了 `stop_chart_input.source_ref`，但 8 轮主模型回包均无 `stop_chart` 行，会话内无 `stop_chart_requirement` 记录。另 1 次物理调用因取证工具缺陷丢失，共 10 次。结论：该声明目前不会被自然产出，成文前止损时“明确要图却未取得图则具名”不可达。
+- 更正两处我自己的判断。(1) 我把 `Tool admission failed`（`FileNotFoundError(2)`）归因于两个回归进程并发，错误。[完整堆栈](../../tmp/r/zcode-codex-probe-c21.txt)显示失败在 `operation_effects.seal_execution_binding → persist_detail → os.replace`：目标 `…/tool_outputs/dispatch_<64 位>_detail.json` 的完整路径超过 Windows 260 字符上限。通过的 10 次（c5—c9、c13—c17、c20）为 242—254 字符，失败的 6 次（c10—c12、c18、c19、c21）为 263—268 字符，只取决于运行目录名长度。(2) 我据长目录名下的结果把三个旧探测定性为“旧工具架票据接线失效”，同样错误；短目录名下它们全部通过。附带发现（不属本项、未修）：`persist_detail` 的 85 字符固定文件名使较深的 sessions 根目录在未启用长路径的 Windows 上每次派发都失败，且只显示“工具准入失败”。
+- 对照实验（改后已恢复，支撑设计 §10 第 9 项）：停掉曲线叶点与 `effective_n` 去重后，[zcode-sa-exp-dedupe-1](../../tmp/r/zcode-sa-exp-dedupe-1/result.json) 中审核前拟合止损多出第二份方法块；停掉筛选行数特判后，[zcode-sa-exp-filter-3](../../tmp/r/zcode-sa-exp-filter-3/result.json) 中 Flash 原前缀第 4、8 步的两次止损均失败。两处止损本地判断目前承重。
+- 行尾：提交前发现 `loop.py`、`renderer.py` 在工作区被改写成单一行尾（HEAD 为混合行尾），git 把 `loop.py` 显示成 5,265 行变更。已按 HEAD 逐行恢复未改行的行尾，真实差异为 13 行与 2 行；恢复前后编译出的代码对象逐项相同（`tmp/r/zcode-q17a-review-20261204/restore_eol.py`、`eol-before/`）。
+- 过程事故：浏览器首轮用 2 步脚本，第三次主请求耗尽脚本后走了模型请求失败路径，补第三步后重跑；取证工具两处缺陷各耗 1 次真实调用；一次基线运行因模块排序不符被终止重跑；`TaskStop` 遗留的第二个命令自行退出。
+- 未交付与待裁决：(a) `stop_chart` 的去向；(b) `_unreviewed_stop_products` 两处止损本地判断的归属，评审方向为生产者声明结果身份、渲染层去重，需改派发准入与渲染层两个共享属主；(c) 设计 §6.2 的“错误码分类表”与“同值异源不绑定”未单列构造，相邻性质由行为例覆盖（§10 第 8 项）。Q17-A 行保持开启，队列校验通过（7 个待办、26 个已闭合），出口为上述两项裁决后进入 Q17-PERSIST 规格确认。
+- 现场状态：比较 worktree `D:/Project/Daily/wta`（detached `26c1e87d`，带指向主树 `tmp`、`artifacts`、`reference`、`sessions` 的目录联接）保留未回收，回收须先 `fair_worktree.py unlink` 并经用户授权。盘点表与三份审计草稿留原所有者，未暂存。未推送。

@@ -182,7 +182,7 @@ publication结构整改的执行次序按唯一计划原任务：先识别原独
 
 ### 13.1 阶段 A 的封存前缀、控制变体与自然闭环
 
-按[阶段 A 矩阵](../superpowers/specs/2026-12-03-stage-A-stop-loss-execution-design.md#6-回放与测试矩阵)和[入库样本清单](../audit/evidence/q17-stage-a/README.md)执行。现有脚本化传输提供接缝，多轮录制适配由阶段 A 新增到现有测试支撑。真实诊断脚本走 Provider，只用作原件和隔离设计的来源。
+按[阶段 A 矩阵](../superpowers/specs/2026-12-04-stage-A-stop-loss-execution-design.md#6-测试设计)和[入库样本清单](../audit/evidence/q17-stage-a/README.md)执行。现有脚本化传输提供接缝，多轮录制适配已由阶段 A 新增到现有测试支撑（`tests/support/turn_script.py`、`tests/support/stage_a_replays.py`）。真实诊断脚本走 Provider，只用作原件和隔离设计的来源。
 
 1. 测试按清单校验读取的原件 SHA-256、原问和同字节附件。正常上传、运行、审核、组稿和保存走实际程序。现有 runner 调 pytest，测试只替换 SDK 传输并让真实 Provider 调用立即失败。
 2. 按用途和顺序消费记录，观测实际返回的工具名、参数、调用归属和同轮回执。S1b、S2 的应用层记录仅用于构造已标记的传输适配；Flash 有原 SDK 流块。记录缺失、轮次不符或超出前缀时在该处结束，或按用例进入显式命名的受控后缀。

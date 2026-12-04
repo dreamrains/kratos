@@ -65,7 +65,7 @@
 
 | 原链与独立通过条件 | 现有入口与须采的证据 |
 | --- | --- |
-| 省钱卡首链。保原 Excel、有效售价／实收口径、已给口径直接计算和原单位限制。售价示例 2502；缺实收数据的对照保已知事实及明确缺口。 | `tests/test_savings_card_open_analysis.py`、`test_q17_stage_a_stop_loss.py`、`test_q17_publication_delivery.py`。正式 `/api/chat`、卡恢复、三处进程中断、最新运行和冷读身份，实际 Edge 刷新及分支继承的图或数据下载。 |
+| 省钱卡首链。保原 Excel、有效售价／实收口径、已给口径直接计算和原单位限制。售价示例 2502；缺实收数据的对照保已知事实及明确缺口。 | `tests/test_savings_card_open_analysis.py`、`tests/test_stage_a_public_gaps.py`、`test_q17_publication_delivery.py`。正式 `/api/chat`、卡恢复、三处进程中断、最新运行和冷读身份，实际 Edge 刷新及分支继承的图或数据下载。 |
 | M03 原六源及“好的，继续。”。每源为 `10i→11i`、各增 10%、每日 1 条。保持六个图、来源版本及最后有效的禁图／允许。 | `test_m03_per_source_chart_directive_and_rejection_through_http`、`test_original_b03_six_sources_real_compaction_cold_followup_and_exact_evidence`。同会话压缩前后、实际 Edge 刷新及逐图读取。在真实父／子链删父后核继承；另作真实删一源／撤权，核五个独立来源及旧地址拒绝，具名观察文件字节。 |
 | M04 原竞争假设及换版。v1 原问及正式结论先存在，v2 源和真实检验另绑；失效限依赖该版的假设和证据。 | `test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source`、`test_current_original_m04_missing_source_transition_is_independently_refused`。留原请求、两个 source version、独立对照、HTTP 刷新及冷启动拟派发；前序失败记录依赖阻断。 |
 | M05 原六次表达中的准确改写。指定首次正式答复，保 12 条、120、未知单位及原范围，保原方法、证据强度和零重算。另按现有原见证取回中位数 15、合计 180，对独立新问才执行新算法。 | `test_original_m05_all_five_rewrites_select_the_first_formal_answer`、`test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export`、`test_cli_cold_history_displays_same_saved_answer_and_rejects_altered_identity`，现有 SDK 测量节点。对照错答 ID、错版、坏原件与常量列无据升级，实际核传输与算法入口。 |

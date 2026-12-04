@@ -1,6 +1,6 @@
 # Data Agent 分阶段实施设计
 
-2026-12-03 · 正式实施设计。本文与[职责路径](2026-12-03-analysis-responsibility-path-design.md)、[阶段 A 执行设计](2026-12-03-stage-A-stop-loss-execution-design.md)配套。下文按交付能力给出阶段目标、实现交接、退出项和验收入口。阶段名称用于组织设计，任务状态、依赖顺序、允许派发的范围及验收出口以[现行唯一计划 §7.6](../plans/2026-11-04-requirements-convergence-plan.md#L377)为准。现行队列与冻结批次继续按原身份处理。
+2026-12-03 · 正式实施设计。本文与[职责路径](2026-12-03-analysis-responsibility-path-design.md)、[阶段 A 执行设计](2026-12-04-stage-A-stop-loss-execution-design.md)配套。下文按交付能力给出阶段目标、实现交接、退出项和验收入口。阶段名称用于组织设计，任务状态、依赖顺序、允许派发的范围及验收出口以[现行唯一计划 §7.6](../plans/2026-11-04-requirements-convergence-plan.md#L377)为准。现行队列与冻结批次继续按原身份处理。
 
 ## 1. 文档分工和开工交接
 
@@ -40,7 +40,7 @@
 
 **迁移入口。** 现有审核帧与段应用见 [audit.py](../../../src/data_agent/agent/publication/audit.py#L45)、[live_review.py](../../../src/data_agent/agent/publication/live_review.py#L576)及[有序组稿](../../../src/data_agent/agent/publication/service.py#L515)。已退出的旧路径核接线，仍能整份重组或挪动独立内容的回退随本职责退出。必要说明回退沿已核产品事实继续可用。
 
-**验收。** 原 S2 封存裁决首先重现三个 `audit_correction_quantity`。核实际保存答复还有 `audit_unit_composition`，避免把所有丢失都归咎于一条数字检查。明确区分有据修正被误拒、无效修正被正确拒、结构合法但语义错误、审核整次不可用四类。三项有据值不能因其他段错而一并丢失。修正接收后，保存正文、已选产品及交付状态均能以同候选和一次审核解释。量、单位、方法或对象错误仍应被独立判据拒绝。[S2 的原件边界](2026-12-03-stage-A-stop-loss-execution-design.md#2-现有证据和观察边界)
+**验收。** 原 S2 封存裁决首先重现三个 `audit_correction_quantity`。核实际保存答复还有 `audit_unit_composition`，避免把所有丢失都归咎于一条数字检查。明确区分有据修正被误拒、无效修正被正确拒、结构合法但语义错误、审核整次不可用四类。三项有据值不能因其他段错而一并丢失。修正接收后，保存正文、已选产品及交付状态均能以同候选和一次审核解释。量、单位、方法或对象错误仍应被独立判据拒绝。[S2 的原件边界](2026-12-04-stage-A-stop-loss-execution-design.md#12-现有证据和观察边界原-2)
 
 ## 4. 工具供料、真实执行与证据属主
 
