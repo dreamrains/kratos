@@ -1,4 +1,6 @@
 """Ordinary model proposals cannot grant review exemption or completion."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot
@@ -113,7 +115,7 @@ def test_exact_selected_long_answer_reaches_main_and_same_single_review(engine, 
     assert len(body.encode('utf-8')) > 12_000 and len(body) < 12_000
     first = FixedAuthor(body)
     assert turn(loop, original, first, streaming)[0] == body
-    reference, = deepcopy(loop.context.analysis_state.accepted_answers)
+    reference, = deepcopy(committed_answer_refs(loop.session_id))
     old = read_answer(loop.session_id, reference)
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
@@ -166,7 +168,7 @@ def test_prior_knowledge_review_never_authorizes_a_new_data_question(engine):
     assert second.answer not in body and len(second.reviews)==1
     assert all(r['status']!='answered' for r in loop._accepted_answer['requirement_outcomes'])
     from data_agent.agent.publication.accepted_answers import read_answer
-    reference=loop.context.analysis_state.accepted_answers[0]
+    reference=committed_answer_refs(loop.session_id)[0]
     assert read_answer(loop.session_id,reference)==old
 
 

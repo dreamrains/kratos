@@ -3,6 +3,8 @@
 Frozen means20/30 and row identities are independent test data. No matcher
 creates their expected values; no patched guard supplies an expected refusal.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.component_drafts import model_product_slots
 from hashlib import sha256
 from data_agent.tools.registry import registry
@@ -749,9 +751,9 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
         return answer, prepared
     from uuid import uuid4
     notice = runtime.commit(loop, {'role': 'assistant', 'reply_id': uuid4().hex}, body)
-    observations.save('actual-commit', notice=notice, registered_refs=loop.context.analysis_state.accepted_answers)
+    observations.save('actual-commit', notice=notice, registered_refs=committed_answer_refs(loop.session_id))
     assert notice is None, notice
-    reference = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    reference = deepcopy(committed_answer_refs(loop.session_id)[-1])
     saved = accepted_answer_owner.read_answer(loop.session_id, reference)
     raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     observations.save('durable-exact-answer', reference=reference, answer=saved,
@@ -1063,7 +1065,7 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                 state_before_admission = deepcopy(loop.context.analysis_state.answer_requirements)
                 revision_before_admission = loop.context.analysis_state.requirement_revision
                 receipts_before = deepcopy(loop.context.analysis_state.tool_receipts)
-                answers_before = deepcopy(loop.context.analysis_state.accepted_answers)
+                answers_before = deepcopy(committed_answer_refs(loop.session_id))
                 history_at_admission = load_canonical_history(loop.session_id).sha256
                 with pytest.raises(ContractError) as rejected:
                     turns.prepare_terminal_draft(loop, response)
@@ -1071,7 +1073,7 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                 expected_revision = revision_before_admission
                 assert state.answer_requirements == state_before_admission
                 assert state.requirement_revision == expected_revision
-                assert state.tool_receipts == receipts_before and state.accepted_answers == answers_before
+                assert state.tool_receipts == receipts_before and committed_answer_refs(state.session_id) == answers_before
                 assert load_canonical_history(loop.session_id).sha256 == history_at_admission
                 durable = load_analysis_state(loop.session_id, loop.context.project_name)
                 assert durable.answer_requirements == state_before_admission
@@ -1132,7 +1134,7 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
         receipt_bytes = {r['detail_ref']['path']: (cfg.sessions_resolved / loop.session_id / r['detail_ref']['path']).read_bytes()
                          for r in loop.context.analysis_state.tool_receipts}
         raw = source.read_bytes()
-        accepted_before = deepcopy(loop.context.analysis_state.accepted_answers)
+        accepted_before = deepcopy(committed_answer_refs(loop.session_id))
         marker = len(observations.events)
         try:
             source.write_bytes(raw + b'\n')
@@ -1148,7 +1150,7 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
             committed_events = observations.events[before_commit:]
             observations.save('parent-use-raw-refusal', notice=notice, events=committed_events,
                               identities=identities_before, unchanged_requirements=requirements_before)
-            assert notice is not None and loop.context.analysis_state.accepted_answers == accepted_before
+            assert notice is not None and committed_answer_refs(loop.session_id) == accepted_before
             identity_calls = [e for e in committed_events if e['stage'] == '_snapshot_current_identities-return']
             assert identity_calls and any(e['result'].get('original') == identities_before['original'] for e in identity_calls)
             use_identity_calls = [e for e in committed_events if e['stage'] == '_claim_current_identities-return'

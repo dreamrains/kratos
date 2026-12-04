@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from data_agent.tools.registry import registry
 from tests.support.source_units import unit_request as native_request,external_source_write
@@ -798,7 +800,7 @@ def test_ordinary_formal_mean_uses_actual_method_without_plan(engine, tool, orig
     raw = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'])[2]
     assert (raw['amount']['mean'] if tool == 'distribution_analysis' else raw['result_data']['formal_mean']) == 15
     assert load_execution_binding(loop.context, receipt)['method_parameters'] == registry.get(tool).effective_arguments(args)
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     assert any(c['value'] == 15 and c['basis_refs'][0]['receipt_id'] == receipt['id']
                for c in answer['source_snapshot']['claims'])
     assert '15' in answer['body'] and len(model.audit_requests) == 1
@@ -822,7 +824,7 @@ def test_only_the_requested_source_and_completed_steps_can_answer_the_original(e
     # Challenge the host with a reviewer who says the original is complete although no answer was selected.
     first, _ = run(loop, original, actions, product_filters=[], terminal_content=[], batch_actions=False)
     state = loop.context.analysis_state
-    previous, = state.accepted_answers
+    previous, = committed_answer_refs(state.session_id)
     first_answer = read_answer(loop.session_id, previous)
     path = cfg.sessions_resolved / loop.session_id / previous['path']
     previous_bytes = path.read_bytes()
@@ -840,7 +842,7 @@ def test_only_the_requested_source_and_completed_steps_can_answer_the_original(e
     last, _ = run(loop, request_text, next_actions, batch_actions=False, review_originals=[original],
                   product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': target, 'statistic': 'rows'},
                                    {'kind': 'claim', 'tool': 'distribution_analysis', 'dataset': target, 'statistic': 'mean'}])
-    finished = read_answer(loop.session_id, state.accepted_answers[-1])
+    finished = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     new = [r for r in state.tool_receipts if r['tool_name'] in {'describe_dataset', 'distribution_analysis'}][1:]
     assert [(r['tool_name'], r['arguments']['name']) for r in new] == [(tool, target) for tool, _ in next_actions]
     assert len(last.audit_requests) == 1 and any(r['status'] == 'answered' for r in finished['requirement_outcomes'])

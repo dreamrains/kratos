@@ -1,4 +1,6 @@
 """Bounded A/B/C handoff witnesses; fixed reviews do not prove natural semantics."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.component_drafts import model_product_slots
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_snapshot
@@ -92,7 +94,7 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
     loop.client = loop.auxiliary_llm_client = model
     first = observed_turn(loop,'没有数据任务，请解释回归与因果的区别。')
     assert first.content == ORIGINAL
-    original_ref, = deepcopy(loop.context.analysis_state.accepted_answers)
+    original_ref, = deepcopy(committed_answer_refs(loop.session_id))
     model.source_answer_id=original_ref['answer_id']
     original_answer=read_answer(loop.session_id,original_ref)
     assert not any(t['kind'] in {'claim','artifact','effect'} for t in original_answer['render_trace'])
@@ -109,7 +111,7 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
     assert text['part_id'] in style['support_refs']
     assert set(style['style']['source_requirement_ids']) <= set(text['requirement_ids'])
     assert style['requirement_ids'][0] in text['requirement_ids']
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert not answer['source_snapshot']['claims'] and not answer['source_snapshot']['artifacts']
     if retain:
         assert second.content == answer['body'] == REWRITE
@@ -242,7 +244,7 @@ def test_real_bound_upload_continue_keeps_history_but_no_current_execution_relat
         assert marker['state']=='current'
     assert {c['id'] for c in old['claims']} <= {c['id'] for c in now['claims']}
     _publication_owner.publication_prompt(loop)  # Next actual model request can be built, no Provider call.
-    assert 'analysis_plan' not in state.to_dict() and not state.accepted_answers
+    assert 'analysis_plan' not in state.to_dict() and not committed_answer_refs(state.session_id)
     # A request lacking the shared execution originals cannot grant a closed
     # relation, even though the actual live snapshot above is current.
     candidate = dict(now['hypotheses'][0], requirement_ids=[owner])
@@ -290,5 +292,5 @@ def test_actual_dispatch_business_and_source_proof_remain_required(engine,tmp_pa
         else:external_source_write(loop,'orders',pd.DataFrame({'amount':[999]}))
         with pytest.raises(ContractError) as refused:_hypothesis_execution_context(loop.context,candidate,claims)
         assert refused.value.code in {'hypothesis_execution_context','execution_dispatch_binding'}
-        assert not state.accepted_answers
+        assert not committed_answer_refs(state.session_id)
     finally:receipt.clear();receipt.update(before);path.write_bytes(raw)

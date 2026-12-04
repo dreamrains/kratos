@@ -741,7 +741,7 @@ def run_repl() -> None:
     CMD.register("project",cmd_project,"空间新建、列表；select 在所选空间新建会话")
 
     def can_branch():
-        from data_agent.web.run_state import RunStates,ACTIVE
+        from data_agent.session.run_state import RunStates,ACTIVE
         runs=RunStates()
         # A CLI reader must not heal or clear another runtime's in-flight file.
         try:

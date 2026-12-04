@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import native_method_call, native_method_result
 from tests.support.publication_inputs import persist_original_data
 """Native statistical methods, independent oracles, and method readiness."""
@@ -901,7 +903,7 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles_publ
         if not (metadata and fields_allowed):
             assert unit_column not in encode(public)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     assert read_answer(loop.session_id, reference) == answer

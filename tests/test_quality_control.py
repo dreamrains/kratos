@@ -1,4 +1,6 @@
 """Original quality notes use current receipts; annotations confer no fact strength."""
+
+from data_agent.session.history import committed_answer_refs
 import json
 import pandas as pd
 from tests.test_trusted_publication_semantics import engine
@@ -18,7 +20,7 @@ def test_evidence_record_accepts_speculative_confidence(engine):
     record=loop.context.analysis_state.evidence_records[-1]
     assert record['confidence']=='speculative' and record['claim']==payload['claim']
     assert record['tool_receipt_ids']==[receipt] and record['statistical_inference'] is False
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
 
 def test_evidence_record_rejects_unknown_confidence_level(engine):
@@ -27,7 +29,7 @@ def test_evidence_record_rejects_unknown_confidence_level(engine):
     payload={'claim': '收入一定下降', 'dataset': 'pay', 'method': 'guess', 'tool_calls': [], 'result_summary': '没有证据。', 'limitations': '证据不足。', 'confidence': 'certain'}
     result=json.loads(native_method_call(loop,'record_evidence_record',json.dumps(payload,ensure_ascii=False)))
     assert result['error_type']=='invalid_confidence' and 'speculative' in result['allowed']
-    assert not loop.context.analysis_state.evidence_records and not loop.context.analysis_state.accepted_answers
+    assert not loop.context.analysis_state.evidence_records and not committed_answer_refs(loop.session_id)
 
 
 def test_core_evidence_record_marks_missing_statistical_details(engine):
@@ -46,4 +48,4 @@ def test_core_evidence_record_marks_missing_statistical_details(engine):
     assert {'metrics','calculation_method','method_detail'}<=set(record['statistical_detail_gaps'])
     assert 'sample_size' not in record and 'significance' not in record
     assert record['result_summary']==payload['result_summary'] and record['tool_receipt_ids']==[receipt]
-    assert record['statistical_inference'] is False and not loop.context.analysis_state.accepted_answers
+    assert record['statistical_inference'] is False and not committed_answer_refs(loop.session_id)

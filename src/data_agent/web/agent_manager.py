@@ -25,7 +25,7 @@ class AgentManager:
         self._lock = threading.RLock()
         self._auxiliary_client_factory = auxiliary_client_factory
         self._client_factory = client_factory
-        from data_agent.web.run_state import RunStates
+        from data_agent.session.run_state import RunStates
         self.runs = RunStates()
 
     def get_or_create(
@@ -63,7 +63,7 @@ class AgentManager:
         if session_id:
             require_writable(session_id)
 
-        saved=load_session(session_id) if session_id else None
+        saved = load_session(session_id, materialize_answers=False) if session_id else None
         existing=self._loops.get(session_id) if session_id else None
         if project_name is not None:
             if not isinstance(project_name,str):raise ValueError('Project name must be a string')
@@ -99,8 +99,7 @@ class AgentManager:
 
         # Auto-restore session that exists on disk but was lost from memory
         if sid and not loop.messages:
-            from data_agent.session.history import load_session
-            sdata = load_session(sid)
+            sdata = saved
             if sdata is not None:
                 loop.messages = sdata["messages"]
                 loop._last_data_file = sdata.get("data_file") or ""

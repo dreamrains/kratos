@@ -117,10 +117,24 @@ def _session_record(session_dir: Path) -> dict[str, Any]:
 def audit_route_a_migration() -> dict[str, Any]:
     """Read-only inventory of sessions requiring Route A identity migration."""
     sessions_dir = get_config().sessions_resolved
-    records = [_session_record(path) for path in sorted(sessions_dir.iterdir()) if path.is_dir()]
+    from data_agent.session.history import history_migration_record
+    from data_agent.session.run_state import ACTIVE, read_durable_run
+
+    records = []
+    for path in sorted(sessions_dir.iterdir()):
+        if not path.is_dir() or path.name.startswith("."):
+            continue
+        record = _session_record(path)
+        record["history"] = history_migration_record(path)
+        run = read_durable_run(path.name, sessions_root=sessions_dir)
+        record["history"]["busy"] = run.get("status") in ACTIVE | {"unknown"}
+        records.append(record)
     datasets = [dataset for record in records for dataset in record["datasets"]]
     artifacts = [artifact for record in records for artifact in record["artifact_references"]]
     summary = {"sessions": len(records), "sessions_with_workspace_meta": sum(record["workspace_meta_exists"] for record in records), "datasets": len(datasets), "identities_present": sum(dataset["identity_present"] for dataset in datasets), "identities_missing": sum(not dataset["identity_present"] for dataset in datasets), "missing_original_datasets": sum(len(record["missing_original_datasets"]) for record in records), "read_only_sessions_required": sum(record["read_only_required"] for record in records), "artifact_references": len(artifacts), "missing_artifact_references": sum(not artifact["exists"] for artifact in artifacts), "invalid_json_files": sum(len(record["invalid_json"]) for record in records), "content_hashes": sum(len(record["content_hashes"]) for record in records)}
+    summary["history"] = {status: sum(record["history"]["status"] == status for record in records)
+                          for status in ("canonical", "archive", "damaged", "absent")}
+    summary["history"]["busy"] = sum(record["history"]["busy"] for record in records)
     canonical = json.dumps({"schema": MIGRATION_SCHEMA, "summary": summary, "sessions": records}, ensure_ascii=False, sort_keys=True)
     return {"schema": MIGRATION_SCHEMA, "mode": "dry_run", "summary": summary, "sessions": records, "audit_hash": f"sha256:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}"}
 

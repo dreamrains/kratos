@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from typing import NamedTuple
 
+from data_agent.session.history import committed_answer_refs
+
 from data_agent.agent.publication.contracts import ContractError, digest, encode
 from data_agent.tools.result_reference import structured_result_digest
 
@@ -286,7 +288,7 @@ def current_request_products(context, request, selected):
     state, read = context.analysis_state, context.publication_read
     if (not request or not read or state.session_id != context.session_id
             or request not in state.answer_requirements or not request.get('request_root')
-            or any(ref.get('snapshot_digest') == read.snapshot.digest for ref in state.accepted_answers)):
+            or any(ref.get('snapshot_digest') == read.snapshot.digest for ref in committed_answer_refs(state.session_id))):
         return []
     if (read.active_requirements != encode([r for r in state.answer_requirements
                                            if r.get('lifecycle_status') == 'active'])
@@ -310,7 +312,7 @@ def current_request_products(context, request, selected):
         loop = SimpleNamespace(session_id=context.session_id, context=context)
         def selection_current():
             return snapshots._same_metadata_scope(read.metadata_selection,
-                snapshots._metadata_scope_for_request(loop, load_canonical_history(state.session_id)))
+                snapshots._metadata_scope_for_request(loop, load_canonical_history(state.session_id, materialize_answers=False)))
         if not selection_current():
             return []
         verify_publication_source_trust(state, (row for row in read.rows if row['id'] in refs),

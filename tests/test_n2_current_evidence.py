@@ -1,4 +1,6 @@
 """Current evidence through the normal loop, not a model quality oracle."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import declare_review_original
@@ -78,7 +80,7 @@ def test_normal_terminal_rechecks_original_without_rebuilding_catalogue(engine, 
     monkeypatch.setattr(deliveries, 'catalogue', observe_catalogue)
     run(loop, author, [], streaming=True)
     state = loop.context.analysis_state
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     receipts = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
     sums = [r['id'] for r in receipts if r['arguments'].get('sum_columns') == ['amount']]
     assert len(sums) == 1 and sums[0] in checked
@@ -144,9 +146,9 @@ def test_unsealed_preview_reuses_projection_and_commit_checks_actual_frame(engin
     assert checks.count(receipt['id']) >= 2
     assert not projections
     if change:
-        assert not state.accepted_answers
+        assert not committed_answer_refs(state.session_id)
     else:
-        answer = accepted_answer_owner.read_answer(loop.session_id, state.accepted_answers[-1])
+        answer = accepted_answer_owner.read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
         assert '预览' in answer['body']
         assert any(c['target']['tool'] == 'preview_data' for c in answer['source_snapshot']['claims'])
 
@@ -181,7 +183,7 @@ def test_rootless_projection_cannot_publish_or_commit(engine):
     loop._accepted_answer=candidate.as_dict()
     assert 'request_origin' in runtime.commit(loop, {'role': 'assistant'}, loop._accepted_answer['body'])
     assert load_canonical_history(loop.session_id).messages == before.messages
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
 
 @pytest.mark.parametrize('bind', [True, False])
@@ -195,7 +197,7 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     declare_review_original(loop, original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')
     state = loop.context.analysis_state
-    reference = deepcopy(state.accepted_answers[-1])
+    reference = deepcopy(committed_answer_refs(state.session_id)[-1])
     old = read_answer(loop.session_id, reference)
     assert old['audit_status'] == 'reviewed' and len(first.audit_requests) == 1
     assert all((r['status'] == 'answered' for r in old['requirement_outcomes']))
@@ -207,7 +209,7 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     loop.client = loop.auxiliary_llm_client = follow
     declare_review_original(loop, original='好的，继续。')
     loop.run_turn_structured('好的，继续。')
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     assert answer['answer_id'] != old['answer_id']
     assert all((r['status'] == 'answered' for r in answer['requirement_outcomes'])), answer['issues']
     assert follow.calls == (['continue_analysis'] if bind else [])
@@ -249,7 +251,7 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
     declare_review_original(loop,original='只报告orders记录数。解释比较前应固定什么口径。')
     loop.run_turn_structured('只报告orders记录数。解释比较前应固定什么口径。')
     state = loop.context.analysis_state
-    reference = deepcopy(state.accepted_answers[-1])
+    reference = deepcopy(committed_answer_refs(state.session_id)[-1])
     original = read_answer(loop.session_id, reference)
     assert original['requirement_outcomes'][0]['status'] == 'partial'
     product, = [t['ref'] for t in original['render_trace'] if t['kind'] == 'claim'
@@ -264,7 +266,7 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
     loop.client = loop.auxiliary_llm_client = follow
     declare_review_original(loop,original='好的，继续。')
     result = loop.run_turn_structured('好的，继续。')
-    latest = read_answer(loop.session_id, state.accepted_answers[-1])
+    latest = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     assert latest['answer_id'] != original['answer_id'], result
     assert [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'] == receipts
     assert any(v.get('prior_deliveries') for v in follow.views)
@@ -301,7 +303,7 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
                             else '请只报告 orders 的记录数。')
     loop.run_turn_structured('请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。' if partial_first
                             else '请只报告 orders 的记录数。')
-    answer_a = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer_a = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     a, = published_refs(answer_a, 'claim')
     assert answer_a['requirement_outcomes'][0]['status'] == ('partial' if partial_first else 'answered')
 
@@ -317,7 +319,7 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
                             else '继续原业务，新增 amount 合计，记录数沿用前次结果。')
     loop.run_turn_structured('继续原业务，只补算尚缺的 amount 合计，保留前次记录数。' if partial_first
                             else '继续原业务，新增 amount 合计，记录数沿用前次结果。')
-    answer_b = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer_b = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     refs = set(published_refs(answer_b, 'claim'))
     assert a not in refs
     b, = [c['id'] for c in answer_b['source_snapshot']['claims']
@@ -346,7 +348,7 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
 
     loop = Context().run(cold_continue)
     state = loop.context.analysis_state
-    answer_c = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer_c = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     carried = {row['answer_id']: {ref for refs in row['products'].values() for ref in refs}
                for req in answer_c['source_snapshot']['requirements'] for row in req.get('prior_deliveries', ())}
     assert a in carried.get(answer_a['answer_id'], set())
@@ -355,7 +357,7 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
     assert not published_refs(answer_c, 'claim')
     assert tuple(r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset') == receipts
     saved, = [m for m in load_session(loop.session_id)['messages']
-              if m.get('answer_ref') == state.accepted_answers[-1]]
+              if m.get('answer_ref') == committed_answer_refs(state.session_id)[-1]]
     _cold_refresh_answer(cfg, loop.session_id, saved, answer_c)
 
 
@@ -377,11 +379,11 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
     original_refs = []
     for prompt, model in ((first_prompt, first), (other_prompt, other)):
         loop.client = loop.auxiliary_llm_client = model
-        before = len(state.accepted_answers)
+        before = len(committed_answer_refs(state.session_id))
         declare_review_original(loop,original=prompt)
         result = loop.run_turn_structured(prompt)
-        assert len(state.accepted_answers) == before + 1 and not result.execution_notice
-        original_refs.append(deepcopy(state.accepted_answers[-1]))
+        assert len(committed_answer_refs(state.session_id)) == before + 1 and not result.execution_notice
+        original_refs.append(deepcopy(committed_answer_refs(state.session_id)[-1]))
     first_ref, other_ref = original_refs
     original = read_answer(loop.session_id, first_ref)
     assert {c['value'] for c in original['source_snapshot']['claims']
@@ -437,7 +439,7 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
         def cold_run():
             manager = AgentManager(client_factory=lambda **_: model, auxiliary_client_factory=lambda: model)
             cold = manager.get_or_create(sid)
-            count = len(cold.context.analysis_state.accepted_answers)
+            count = len(committed_answer_refs(cold.session_id))
             declare_review_original(cold,original=prompt)
             events = list(cold.stream_turn(prompt))
             return cold.context.analysis_state, count, events
@@ -449,13 +451,13 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
             'authorization': model.c14, 'material': model.material, 'events': events,
         }, ensure_ascii=False), 'utf-8')
         if case == 'exact':
-            assert len(state.accepted_answers) == count + 1
+            assert len(committed_answer_refs(state.session_id)) == count + 1
             material, = model.material
             assert material['answer_id'] == first_ref['answer_id'] and material['body'] == original['body']
-            answer = read_answer(sid, state.accepted_answers[-1])
+            answer = read_answer(sid, committed_answer_refs(state.session_id)[-1])
             assert set(published_refs(answer, 'claim')) == set(published_refs(original, 'claim'))
         else:
-            assert not model.material and len(state.accepted_answers) == count
+            assert not model.material and len(committed_answer_refs(state.session_id)) == count
             assert any(event.get('code') == 'execution_reference_unresolved' for event in events)
         assert (cfg.sessions_resolved / sid / first_ref['path']).read_bytes() == source_bytes
 
@@ -472,7 +474,7 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
     declare_review_original(loop,original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')
     state = loop.context.analysis_state
-    reference = deepcopy(state.accepted_answers[-1])
+    reference = deepcopy(committed_answer_refs(state.session_id)[-1])
     old = read_answer(loop.session_id, reference)
     receipts = deepcopy(state.tool_receipts)
     class Rewrite(NativeRewriteModel):
@@ -540,7 +542,7 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
     loop.run_turn_structured('以简明方式保留原结果、单位和来源。')
     assert not commit_projections
     assert selected_baselines[-2:] == ['selection', 'reuse']
-    current = read_answer(loop.session_id, state.accepted_answers[-1])
+    current = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     assert current['answer_id'] != old['answer_id']
     assert all(o['status']=='answered' for o in current['requirement_outcomes']), current['issues']
     assert set(published_refs(current,'claim')) == set(published_refs(old,'claim'))
@@ -566,7 +568,7 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
     declare_review_original(loop,original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')
     state = loop.context.analysis_state
-    reference = deepcopy(state.accepted_answers[-1])
+    reference = deepcopy(committed_answer_refs(state.session_id)[-1])
     old = read_answer(loop.session_id, reference)
     receipt, = [r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
     path, sha = receipt['detail_ref']['path'], receipt['detail_ref']['sha256'].removeprefix('sha256:')
@@ -607,7 +609,7 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original='请解释原amount合计的来源，不重新计算。')
     loop.run_turn_structured('请解释原amount合计的来源，不重新计算。')
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert answer['answer_id'] != old['answer_id']
     assert len([r for r in state.tool_receipts if r['tool_name']=='read_file']) == (2 if complete else 1)
     assert len([r for r in state.tool_receipts if r['tool_name']=='describe_dataset'])==1
@@ -722,14 +724,14 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             assert not any((row.get('reply_artifacts') for row in results))
             from data_agent.agent.publication.products import collect_products
             running_charts.extend(collect_products(state, loop.session_id)[1])
-            assert len(running_charts) == 6 and (not state.accepted_answers)
+            assert len(running_charts) == 6 and (not committed_answer_refs(state.session_id))
         return original_prepare()
     monkeypatch.setattr(loop, '_prepare_provider_request', prepare)
     declare_review_original(loop, original=matrix['prompts'][0])
     events = list(loop.stream_turn(matrix['prompts'][0], turn_context=turn_context))
     assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
     state = loop.context.analysis_state
-    reference = deepcopy(state.accepted_answers[-1])
+    reference = deepcopy(committed_answer_refs(state.session_id)[-1])
     old = read_answer(loop.session_id, reference)
     assert all((r['status'] == 'answered' for r in old['requirement_outcomes'])) if chart_purpose == 'evidence' else any((r['status'] != 'answered' for r in old['requirement_outcomes'])), old['issues']
     assert old['audit_status'] == 'reviewed' and len(first.audit_requests) == 1
@@ -815,7 +817,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     loop.client = loop.auxiliary_llm_client = follow
     declare_review_original(loop, original=matrix['prompts'][1])
     loop.run_turn_structured(matrix['prompts'][1])
-    latest = read_answer(loop.session_id, state.accepted_answers[-1])
+    latest = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     assert all((r['status'] == 'answered' for r in latest['requirement_outcomes'])) if chart_purpose == 'evidence' else any((r['status'] != 'answered' for r in latest['requirement_outcomes'])), latest['issues']
     assert follow.calls == ['continue_analysis']
     assert state.tool_receipts[:len(receipts)] == receipts

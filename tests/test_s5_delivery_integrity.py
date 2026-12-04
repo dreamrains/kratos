@@ -1,4 +1,6 @@
 """Real diagnostic failures replayed across their actual host owners."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.component_drafts import component_snapshot
@@ -87,7 +89,9 @@ def test_failed_turn_keeps_original_details_without_sse_history_or_export_leak(e
     # producer cannot turn an extra execution field into a new public contract.
     progress=dict(progress,arguments=arguments)
     eq = EventQueue()
-    _feed_events(eq, loop, "failed_original", iter([progress,{"type": "error", "message": detail}]))
+    execution = loop.begin_execution()
+    events = execution.stream(iter([progress, {"type": "error", "message": detail}]))
+    _feed_events(eq, loop, execution.turn_id, events, execution.runs)
     wire = "".join(eq.iter())
     saved = load_session(loop.session_id)
     assert "Internal guard details" not in wire and '"status": "failed"' in wire
@@ -296,7 +300,7 @@ def test_current_upload_alias_and_original_requirement_share_one_transaction_ide
         assert root['source_data_identities']['experiment']==loaded['data_identities']['experiment']
         issues=[m['tool_issue'] for m in manager.get(sid).messages if m.get('tool_issue')]
         assert issues
-        assert not state.accepted_answers and not any(m.get('answer_ref') for m in saved['messages'])
+        assert not committed_answer_refs(state.session_id) and not any(m.get('answer_ref') for m in saved['messages'])
         assert [v['status'] for k,v in rows if k=='turn_end']==['failed']
         return
     assert state.answer_requirements[0]['business_scope']=={'datasets':['experiment']}
@@ -428,7 +432,7 @@ def test_managed_auxiliary_failure_closes_actual_app_turn_before_dispatch(http_e
         refreshed = http.get("/api/sessions/closed_auxiliary").get_json()
     assert calls == ["main_proposal", "local_auxiliary_transport"]
     state = manager.get("closed_auxiliary").context.analysis_state
-    assert not state.tool_receipts and not state.accepted_answers
+    assert not state.tool_receipts and not committed_answer_refs(state.session_id)
     assert confirmation_runtime.confirmation_service(manager.get("closed_auxiliary")).checkpoint("closed_auxiliary") is None
     assert '"status": "failed"' in wire
     assert "closed mock transport failure" not in wire + json.dumps(refreshed)
@@ -454,7 +458,7 @@ def test_ordinary_known_rows_remain_partial_without_discharge_of_unexecuted_repo
     state=loop.context.analysis_state
     assert not hasattr(state,'analysis_plan')
     assert all(r['tool_name']!='start_analysis' for r in state.tool_receipts)
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert answer['requirement_outcomes'][0]['status']=='partial'
     kept={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
     assert any(c['id'] in kept and c['value']==12 and c['target'].get('statistic')=='rows' for c in answer['source_snapshot']['claims'])

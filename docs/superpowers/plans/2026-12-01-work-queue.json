@@ -5,13 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q17-PERSIST",
-      "serves": "会话持久化、原附录 B.2、M03—M06",
-      "action": "按已确认的持久化执行规格承接交付结果和运行状态，迁移正常、回退及历史消费者；迁移后联验真实用户链",
-      "entry": "[持久化包交接](#q17-session-persistence)、[执行规格](../specs/2026-12-04-q17-session-persistence-execution-design.md)",
-      "criterion": "短事务、唯一身份、冷读、分支、撤权及旧写者退出有直接证据；同一候选在最终接口联合验原问、图／数据下载、确认恢复和续问，各层证据分别签收"
-    },
-    {
       "id": "Q17-D6",
       "serves": "原场景与独有见证、附录 B.0",
       "action": "核承接入口并一次性退出被替代旧测试的默认收集",
@@ -175,6 +168,11 @@
       "id": "Q17-DELIVERY",
       "what": "现行正式提交接口的本地出口已核。结果身份、渲染去重、一次审核与三条止损路径、执行与 Web 链接归属已迁移。成文前自然早停具名仍待直接证据，最终接口联验归 Q17-PERSIST。",
       "evidence": "现行 Loop、正常 HTTP、封存原件与同会话 Edge，见[执行归档](../../audit/2026-12-01-plan-section7-execution-history.md#q17-delivery-现行提交接口的本地出口2026-12-04)"
+    },
+    {
+      "id": "Q17-PERSIST",
+      "what": "会话运行属主与 SQLite 正式答复、规范引用和冷读已迁移。原问、确认恢复及续问经最终接口联验，旧答案索引退役。",
+      "evidence": "提交前后硬退出、固定传输原件、分支撤权与同会话 Edge 图／CSV，见[执行归档](../../audit/2026-12-01-plan-section7-execution-history.md#q17-persist-会话持久化接口联验2026-12-04)"
     }
   ]
 }

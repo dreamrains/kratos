@@ -1,4 +1,6 @@
 """Observe the actual chart manifest and file at the ordinary HTTP commit boundary."""
+
+from data_agent.session.history import committed_answer_refs
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
@@ -59,7 +61,7 @@ def _chart_turn(engine, monkeypatch, tmp_path, change):
         send(http, setup, [ticket.json])
         loop = manager.get(sid)
         state = loop.context.analysis_state
-        previous = deepcopy(state.accepted_answers)
+        previous = deepcopy(committed_answer_refs(state.session_id))
         chart = ("create_chart", {"data": "orders", "chart_type": "bar", "x_col": "day",
                                   "y_col": "amount", "title": "Original amount chart",
                                   "purpose":"evidence", "evidence_ids":"$source_count"})
@@ -76,7 +78,7 @@ def _chart_turn(engine, monkeypatch, tmp_path, change):
         def observe_commit(active, message, text, **kwargs):
             candidate = active._accepted_answer
             if active is loop and not seen and candidate and candidate["source_snapshot"]["artifacts"]:
-                assert state.accepted_answers == previous
+                assert committed_answer_refs(state.session_id) == previous
                 root = cfg.sessions_resolved / sid
                 artifact, = candidate["source_snapshot"]["artifacts"]
                 reference, = [item for item in list_artifacts(sid) if item["id"] == artifact["id"]]
@@ -97,7 +99,7 @@ def _chart_turn(engine, monkeypatch, tmp_path, change):
                 calls = _observe_real_resolver(monkeypatch)
                 actual = _owner_data_agent_agent_publication_products.collect_products(state, sid, receipt_ids=receipt_ids)
                 seen.append((reference, expected, actual, calls[:], touched))
-                assert state.accepted_answers == previous
+                assert committed_answer_refs(state.session_id) == previous
             return original_commit(active, message, text, **kwargs)
 
         monkeypatch.setattr(runtime, "_commit", observe_commit)

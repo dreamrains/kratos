@@ -1048,7 +1048,7 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
     import io
     from scripts.testing.run_p08_real_matrix import _write_fixtures
     from data_agent.web.app import create_app
-    from data_agent.web.run_state import RunStates
+    from data_agent.session.run_state import RunStates
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=http_engine
@@ -1476,7 +1476,7 @@ def test_ambiguous_selected_objects_preserve_original_demand_without_formula_aut
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.web.app import create_app
-    from data_agent.web.run_state import RunStates
+    from data_agent.session.run_state import RunStates
     from tests.support.publication_inputs import load_original_input
     loop,cfg=engine
     text="分别替换两个对象并计算账面净收益"

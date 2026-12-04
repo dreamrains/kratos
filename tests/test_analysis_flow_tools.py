@@ -1,4 +1,6 @@
 """Research records enter current admission; their prose never proves statistics."""
+
+from data_agent.session.history import committed_answer_refs
 import json
 
 import pandas as pd
@@ -148,7 +150,7 @@ class TestRecordEvidenceRecord:
         saved = state.evidence_records[-1]
         assert saved['claim'] == 'Revenue increased by 15%'  # Preserved annotation.
         assert saved['tool_receipt_ids'] == [record_engine[2]] and saved['sample_size'] == 12
-        assert not state.accepted_answers
+        assert not committed_answer_refs(state.session_id)
 
     def test_invalid_confidence(self, record_engine, route):
         result = _record(record_engine, route, _evidence(confidence='super_high', tool_calls=[]))
@@ -188,7 +190,7 @@ class TestRecordEvidenceRecord:
         result = _record(record_engine, route, _evidence(**annotation))
         assert result['error_type'] == code
         state = record_engine[0].context.analysis_state
-        assert not state.evidence_records and not state.hypothesis_sets and not state.accepted_answers
+        assert not state.evidence_records and not state.hypothesis_sets and not committed_answer_refs(state.session_id)
         if code == 'unbound_tool_receipt':
             assert set(result['missing_tool_receipts']) == {'run_python', 'create_chart'}
 
@@ -232,7 +234,7 @@ class TestRecordEvidenceRecord:
         assert 'error' not in _record(record_engine, route, _evidence(competing_hypotheses=annotation))
         state = record_engine[0].context.analysis_state
         assert state.evidence_records[-1]['competing_hypotheses'] == annotation
-        assert not state.hypothesis_sets and not state.accepted_answers
+        assert not state.hypothesis_sets and not committed_answer_refs(state.session_id)
 
 
 class TestCompetingHypothesesSchema:
@@ -268,14 +270,14 @@ class TestCompetingHypothesesSchema:
         assert 'error' not in self._record(engine, route, proposal)
         state = engine[0].context.analysis_state
         assert state.evidence_records[-1]['competing_hypotheses'] == proposal
-        assert not state.hypothesis_sets and not state.accepted_answers
+        assert not state.hypothesis_sets and not committed_answer_refs(state.session_id)
 
     def test_freeform_annotation_has_no_hypothesis_authority(self, engine, route):
         proposal = [{'hypothesis': 'seasonality', 'excluded': True}]
         assert 'error' not in self._record(engine, route, proposal)
         state = engine[0].context.analysis_state
         assert state.evidence_records[-1]['competing_hypotheses'] == proposal
-        assert not state.hypothesis_sets and not state.accepted_answers
+        assert not state.hypothesis_sets and not committed_answer_refs(state.session_id)
 
 
 @pytest.mark.parametrize('operation',['group_aggregate','resample','pivot'])
@@ -316,4 +318,4 @@ def test_aggregate_output_rows_do_not_become_statistical_sample_size(engine,rout
             'missing_date_rows':0,'invalid_date_rows':0,
             'method':{'date_column':'day','frequency':'ME','aggregation':{'amount':'sum'}}}
     assert saved['computed_statistics_sources'][0]['receipt_id']==receipt['id']
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)

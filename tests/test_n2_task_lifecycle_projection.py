@@ -1,4 +1,6 @@
 """Durable run state and actual progress, independent of answer validity."""
+
+from data_agent.session.history import committed_answer_refs
 import json
 
 import pytest
@@ -9,7 +11,7 @@ from tests.test_shared_contract_normal_chains import engine as http_engine
 
 @pytest.mark.parametrize('terminal',['failed','cancelled','unknown'])
 def test_owned_run_termination_survives_cold_read_without_creating_an_answer(engine,terminal,tmp_path):
-    from data_agent.web.run_state import RunStates
+    from data_agent.session.run_state import RunStates
     loop,cfg=engine
     sid=loop.session_id
     live=RunStates();live.begin(sid,'turn_owned');live.begin('another_session','turn_other')
@@ -30,8 +32,8 @@ def test_owned_run_termination_survives_cold_read_without_creating_an_answer(eng
         live.finish(sid,'turn_owned',terminal)
         assert RunStates().snapshot(sid)['status']==terminal
     assert live.snapshot('another_session')['status']=='running'
-    assert not loop.context.analysis_state.accepted_answers
-    from data_agent.web.run_state import read_durable_run
+    assert not committed_answer_refs(loop.session_id)
+    from data_agent.session.run_state import read_durable_run
     assert read_durable_run(sid)['status'] == terminal
 
 

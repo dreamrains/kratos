@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 import json
 
 
@@ -187,4 +189,4 @@ class TestCSeriesCalibration:
         assert next(c['value'] for c in facts if c['target'].get('statistic')=='sum' and c['target'].get('metric')=='amount')==180
         assert all(c['label']!=evidence['claim'] for c in facts)
         assert not any(r['tool_name']=='causal_analysis' for r in loop.context.analysis_state.tool_receipts)
-        assert not loop.context.analysis_state.accepted_answers
+        assert not committed_answer_refs(loop.session_id)

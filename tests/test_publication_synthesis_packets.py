@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 """Publication packet facts, omissions, original receipts, and rendered receipt summaries."""
 from tests.support.publication_runtime import declare_review_original
@@ -79,7 +81,7 @@ def test_combined_period_scope_is_retained_in_the_bounded_fact_budget(engine,mon
     loop,cfg,rid,result=_v2_full_period(engine,overlap=overlap,allow_error=bool(fault))
     if fault:
         assert not rid and result['code']=='receipt_persistence'
-        assert not loop.context.analysis_state.accepted_answers
+        assert not committed_answer_refs(loop.session_id)
         originals=[]
         for path in (cfg.sessions_resolved/loop.session_id/'tool_outputs').glob('result-*_detail.json'):
             payload=json.loads(path.read_bytes())
@@ -137,7 +139,7 @@ def test_loop_persists_packet_without_exposing_receipts_after_finalization(engin
     answer = read_answer(loop.session_id, message['answer_ref'])
     assert body == answer['body'] == message['content'] and '12' in body
     assert '本轮计算收据' not in body and 'snapshot_digest' not in body
-    assert len(loop.context.analysis_state.accepted_answers) == 1
+    assert len(committed_answer_refs(loop.session_id)) == 1
 
 
 def test_packet_digest_changes_when_validation_or_result_content_changes(engine):
@@ -209,7 +211,7 @@ def test_packet_uses_only_current_turn_receipts_and_state_roundtrip_preserves_it
     body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
     assert persist_component_answer(loop,{"role":"assistant"},body) is None
     restored=AnalysisSessionState.from_dict(loop.context.analysis_state.to_dict(),loop.session_id)
-    assert restored.accepted_answers==loop.context.analysis_state.accepted_answers
+    assert committed_answer_refs(restored.session_id)==committed_answer_refs(loop.session_id)
 
 
 # ── P4 (D03): evidence coverage and recoverable packet selection (E01–E05, E09–E10) ──

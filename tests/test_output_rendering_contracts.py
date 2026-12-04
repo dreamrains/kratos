@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 from tests.support.rendered_text import span_text
 from data_agent.tools.registry import registry
@@ -718,4 +720,4 @@ def test_describe_bad_observation_producer_keeps_original_but_cannot_supply_publ
         products=native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)
         (tmp_path/'unexpected-qualified-date-products.original.json').write_text(json.dumps(products,ensure_ascii=False),encoding='utf-8')
     assert failures and all('日期观测' in error for error in failures)
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)

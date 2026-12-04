@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 """Current no-data recovery and durable confirmation resume hints."""
 from tests.support.publication_runtime import declare_review_original
@@ -33,7 +35,7 @@ class TestP08NoDataRecovery:
         declare_review_original(loop,original=original)
         events=list(loop.stream_turn(original))
         assert not [e for e in events if e['type'] in {'error','suspended'}],events
-        answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
         assert '缺少数据' in answer['body'] or '没有可分析的数据' in answer['body']
         assert '请上传 missing_orders' in answer['body']
         assert '路线菜单' not in answer['body']

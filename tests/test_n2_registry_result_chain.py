@@ -3,6 +3,8 @@
 Fixed authors test the offered contracts and actual execution/consumers. They
 do not establish natural discovery or independent semantic-review quality.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import hashlib
@@ -208,7 +210,7 @@ def test_r4_window_contract_through_http_execution_publication_and_cold_consumer
             assert not any(r['tool_name']=='run_python' for r in loop.context.analysis_state.tool_receipts)
             if mode=='read_set':
                 assert any(kind=='turn_end' and data['status']=='failed' for kind,data in events)
-                assert not loop.context.analysis_state.accepted_answers
+                assert not committed_answer_refs(loop.session_id)
             (tmp_path/'illegal.json').write_text(json.dumps(dict(events=events,messages=messages),ensure_ascii=False),'utf-8')
             return
         _,saved,answer=_answer(http,manager,sid,events)

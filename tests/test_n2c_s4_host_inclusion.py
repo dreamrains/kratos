@@ -5,6 +5,8 @@ the two-window difference, so the early body projection and the formal
 draft must both include that one verified comparison product and nothing else.
 Optional statistics stay unselected unless the author asks for them.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 import json
 from pathlib import Path
@@ -52,7 +54,7 @@ def run_difference(loop):
     reviewer.review_texts.update(['两窗口比较为描述性观察，不证明因果。'])
     declare_review_original(loop,original=PROMPT,proposals=start[1]['obligations'])
     loop.run_turn_structured(PROMPT)
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     return main, reviewer, answer
 
 
@@ -107,7 +109,7 @@ def test_sole_difference_defaults_follow_the_effective_affirmative_directive(eng
     loop.auxiliary_llm_client.review_originals.add(quote+'，'+directive)
     declare_review_original(loop,original=quote+'，'+directive,proposals=main.actions[0][1]['obligations'])
     loop.run_turn_structured(quote+'，'+directive)
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     defaults=[p for p in main.offered.values() if p['included_by_default']]
     assert bool(defaults) is required
     accepted=published_refs(answer,'claim')

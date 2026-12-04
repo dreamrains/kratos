@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from data_agent.agent.publication.answer_references import expand_reference_tables
 """D: source delivery and execution are distinct; real guards remain owners."""
@@ -140,7 +142,7 @@ def test_normal_entry_source_mismatch_never_reads_or_rebinds_old_answer(engine, 
     assert loop.context.analysis_state.tool_receipts == before
     issues=[m['tool_issue'] for m in loop.messages if m.get('name')=='read_file' and m.get('tool_issue')]
     assert len(issues)==1 and issues[0]['code']==('answer_baseline' if fault=='foreign_slot' else 'answer_source_identity')
-    current_ref = loop.context.analysis_state.accepted_answers[-1]
+    current_ref = committed_answer_refs(loop.session_id)[-1]
     if current_ref != ref:
         # A local correct_proposal refusal can still close with an honest
         # partial answer. Saving a partial is distinct from accepting a source.
@@ -166,7 +168,7 @@ def test_source_view_uses_saved_quantity_identity_and_never_internal_read_claims
     run(loop,'报告 orders 的 amount 均值和中位数，并保留原来源。',
         [('describe_dataset',{'name':'orders','record_count':False,'sum_columns':None})],
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','metric':'amount','statistic':statistic} for statistic in ('mean','50%')])
-    old=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    old=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     view, catalog = build_view(old, 'turn')
     assert view['body'] == old['body'] and view['content_sha256'] == old['content_sha256']
     mean, = [c for c in view['claims'] if c['target'].get('statistic') == 'mean']
@@ -233,7 +235,7 @@ def test_normal_source_batch_over_eight_pages_reaches_the_author_before_compacti
     turn_context=stage_bound_uploads(loop,bind_uploads_to_session(loop.session_id,[ticket]))
     events=list(loop.stream_turn(original,turn_context=turn_context))
     assert max(model.batch_page_counts)==27, model.batch_page_counts
-    latest = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    latest = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert all(o['status']=='answered' for o in latest['requirement_outcomes']),events
     assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='read_file'])==27
     stored = cfg.sessions_resolved / loop.session_id / 'uploads' / ticket['upload_id'] / ticket['filename']
@@ -257,7 +259,7 @@ def test_current_sdk_rewrite_material_keeps_exact_original_and_selected_scope(en
     declare_review_original(model, original=original)
     loop.client=fixed_client(model,sdk);loop.auxiliary_llm_client=fixed_client(model,sdk)
     result = observed_turn(loop, '保留原口径与结果，将会话答复改写为简述，不新增计算。')
-    latest_ref = loop.context.analysis_state.accepted_answers[-1]
+    latest_ref = committed_answer_refs(loop.session_id)[-1]
     latest = read_answer(loop.session_id, latest_ref)
     assert latest_ref != ref and all(o['status'] == 'answered' for o in latest['requirement_outcomes']), result
     assert any(r.get('answer_style',{}).get('scope')==read_scope for r in latest['source_snapshot']['requirements'])
@@ -324,7 +326,7 @@ def test_late_local_refusal_leaves_no_persisted_or_live_rewrite_relationship(eng
     for stored in (state.answer_requirements, disk()['answer_requirements']):
         assert not any(r.get('source_answer_id') for r in stored)
         assert not any(r.get('presentation_role') == 'style' for r in stored)
-    assert state.accepted_answers[-1] == ref
+    assert committed_answer_refs(state.session_id)[-1] == ref
     assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw
 
 
@@ -338,7 +340,7 @@ def test_host_only_original_product_representation_keeps_the_existing_no_new_pro
     declare_review_original(model, original=original)
     loop.client = loop.auxiliary_llm_client = model
     result = observed_turn(loop, '仅重述刚才原答的既有产品，不新增正文或计算。')
-    latest = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    latest = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert latest['answer_id'] != old['answer_id'] and '180' in latest['body'], result
     assert all(o['status'] == 'answered' for o in latest['requirement_outcomes'])
     # Nothing was computed again: the only new receipt is the complete read of the old answer.
@@ -368,7 +370,7 @@ def test_exact_original_rewrite_excludes_a_later_unpublished_python_result(engin
     assert loop.context.analysis_state.active_business_requirement_id==owner
     detail=json.loads((cfg.sessions_resolved/loop.session_id/produced['detail_ref']['path']).read_bytes())
     assert detail['result_data']=={'mean':15.0}
-    intermediate=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    intermediate=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert produced['id'] not in {b['receipt_id'] for c in intermediate['source_snapshot']['claims']
         if c['id'] in published_refs(intermediate,'claim') for b in c['basis_refs']}
     before=[r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name']!='read_file']
@@ -376,7 +378,7 @@ def test_exact_original_rewrite_excludes_a_later_unpublished_python_result(engin
     loop.client=loop.auxiliary_llm_client=author
     message_count=len(loop.messages)
     result=observed_turn(loop,'按原口径简述原答，保留原结果与来源，不新增计算。')
-    latest=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    latest=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert all(o['status']=='answered' for o in latest['requirement_outcomes']),result
     assert author.source_material['body']==old['body']
     assert author.submitted_text in latest['body']
@@ -442,7 +444,7 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
     loop._publication_service = service
     loop._accepted_answer = answer
     assert commit(loop, {'role': 'assistant', 'reply_id': uuid4().hex}, answer['body']) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     assert marker in raw.decode('utf-8') and read_answer(loop.session_id, reference) == answer
@@ -591,7 +593,7 @@ def test_exact_program_result_view_does_not_publish_its_private_execution_parame
     body, error = component_candidate(loop, snapshot=snapshot, sections=[{'requirement_ids': [root['id']], 'parts': [{'kind': 'claim', 'ref': total['id']}, {'kind': 'text', 'purpose': 'interpretation', 'claim_refs': [total['id']], 'text': method_text}]}], selected={('claim', total['id']): [root['id']]})
     assert error is None and '150' in body and (marker not in body) and (method_text in body)
     assert persist_component_answer(loop, {'role': 'assistant'}, body) is None
-    ref = loop.context.analysis_state.accepted_answers[-1]
+    ref = committed_answer_refs(loop.session_id)[-1]
     answer = read_answer(loop.session_id, ref)
     original_path = cfg.sessions_resolved / loop.session_id / ref['path']
     original_raw = original_path.read_bytes()
@@ -745,13 +747,13 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
             if fault == 'dispatch_sha':
                 dispatch.write_bytes(dispatch_bytes)
         assert history.load_canonical_history(loop.session_id) == before
-        assert not loop.context.analysis_state.accepted_answers and (not any((row.get('answer_ref') for row in loop.messages)))
+        assert not committed_answer_refs(loop.session_id) and (not any((row.get('answer_ref') for row in loop.messages)))
         from data_agent.session.public_messages import public_messages
         assert marker not in encode(public_messages(loop.messages, loop.session_id))
         assert detail.read_bytes() == private_bytes and dispatch.read_bytes() == dispatch_bytes
         return
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     answer = read_answer(loop.session_id, reference)
     stored = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     public, catalog = build_view(answer, 'turn')
@@ -804,8 +806,8 @@ def test_raw_program_output_publishes_with_one_review_and_one_execution(engine):
                         {'orders': {'row_scopes': []}}],
         product_filters=[{'kind': 'effect', 'action': 'run_python'}],
         terminal_content=[{'purpose': 'interpretation', 'text': method}])
-    assert loop.context.analysis_state.accepted_answers, (result, loop.messages[-4:])
-    reference = loop.context.analysis_state.accepted_answers[0]
+    assert committed_answer_refs(loop.session_id), (result, loop.messages[-4:])
+    reference = committed_answer_refs(loop.session_id)[0]
     answer = read_answer(loop.session_id, reference)
     # Raw program output is an effect product with its execution data, never a dataset measurement.
     assert 'Python程序输出：{"total":180.0}' in visible_text(answer['body']) and method in answer['body']
@@ -818,7 +820,7 @@ def test_raw_program_output_publishes_with_one_review_and_one_execution(engine):
     public, _ = build_view(answer, 'turn')
     assert not public['claims'] and '180.0' in public['body']
     receipts = [row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'run_python']
-    assert len(receipts) == 1 and len(loop.context.analysis_state.accepted_answers) == 1
+    assert len(receipts) == 1 and len(committed_answer_refs(loop.session_id)) == 1
     saved = load_session(loop.session_id)
     reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
     assert '180.0' in answer['body']

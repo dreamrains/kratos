@@ -6,6 +6,8 @@ requests and responses; they import this module for all actual checks.
 """
 from __future__ import annotations
 
+from data_agent.session.history import committed_answer_refs
+
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -333,7 +335,7 @@ def _object_permission(context):
 def _object_root(context):
     from data_agent.agent.request_context import current_request_root
     from data_agent.session.history import load_canonical_history
-    history = load_canonical_history(context.session_id)
+    history = load_canonical_history(context.session_id, materialize_answers=False)
     root = current_request_root(context.analysis_state, history.messages)
     if root is None:
         raise _object_contract("upload_object_origin", "附件对象选择没有唯一当前原请求。")
@@ -676,7 +678,7 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
 
         origins = CanonicalAnswerOrigins(state, read_original_answer,
             sessions_root=get_config().sessions_resolved)
-        if len(origins.references) != len(state.accepted_answers):
+        if len(origins.references) != len(committed_answer_refs(state.session_id)):
             return None
         answers = {}
         for association in origins.scan(expanded, request_sources=request_sources, strict=True):

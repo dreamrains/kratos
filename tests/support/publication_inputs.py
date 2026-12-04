@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from data_agent.llm.client import ToolCall
 """Explicit inputs for publication component tests, never a request interpreter.
 
@@ -35,7 +37,7 @@ def persist_original_data(loop,name,frame):
         # A cold restore is intentionally forbidden from replacing live data.
         # Before the first request the test author can construct the owned
         # input namespace; later version changes must enter a new real request.
-        assert not loop.messages and not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers, 'Use changed_original_data for a subsequent source version'
+        assert not loop.messages and not loop.context.analysis_state.tool_receipts and not committed_answer_refs(loop.session_id), 'Use changed_original_data for a subsequent source version'
     external_source_write(loop, name, frame)
     if existing or not loop.messages:
         loop._reset_turn_tracking()

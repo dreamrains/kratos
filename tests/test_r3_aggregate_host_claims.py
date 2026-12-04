@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.source_units import external_source_write
 from tests.support.plan_inputs import declared_unit_deliveries
 from tests.support.publication_inputs import persist_original_data
@@ -173,7 +175,7 @@ def test_aggregate_source_date_span_is_bound_to_current_source_version(engine):
         result=observed_turn(loop,original)
     assert len(commits)==1 and commits[0]['error'],result
     assert commits[0]['before'].messages==commits[0]['after'].messages
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
     assert not any(message.get('answer_ref') for message in load_session(loop.session_id)['messages'])
     from tests.support.publication_inputs import read_original_frame
     assert read_original_frame(loop,'sales')['date'].min()==pd.Timestamp('2026-08-31')
@@ -193,7 +195,7 @@ def test_current_presentation_request_changes_only_the_verified_aggregate_claim(
     model.review_originals.update(r['source_request'] for r in original['source_snapshot']['requirements'])
     loop.client=loop.auxiliary_llm_client=model
     result=observed_turn(loop,"请改成业务负责人表达，保留同一事实。")
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1]);body=answer['body']
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1]);body=answer['body']
     assert text in body and has_number(body, 'amount_sum', 20.0) and "投放" not in body
     assert all(o['status']=='answered' for o in answer['requirement_outcomes']),result
     assert len(model.audit_requests)==1
@@ -367,7 +369,7 @@ def test_presentation_continuation_requires_published_same_plan_and_source(engin
         with use_agent_context(loop.context),pytest.raises((ContractError,ValueError,OSError)):
             _owner_data_agent_agent_publication_answer_source._baseline_product_views(loop,ref)
         assert loop.context.analysis_state.tool_receipts==receipts
-        assert len(loop.context.analysis_state.accepted_answers)==1
+        assert len(committed_answer_refs(loop.session_id))==1
         return
     model=NativeRewriteModel('analyst')
     model.terminal_content=[{'purpose':'interpretation','text':'金额和记录计数属于不同口径；当前观测仍不能确定未来行动阈值。'}]
@@ -392,9 +394,9 @@ def test_presentation_continuation_requires_published_same_plan_and_source(engin
     _assert_original_reads(loop, expected_receipts, ref)
     assert read_answer(loop.session_id,ref)==original and (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
     if fault=='dispatch_changed_during_commit':
-        assert attempted and len(loop.context.analysis_state.accepted_answers)==1,result
+        assert attempted and len(committed_answer_refs(loop.session_id))==1,result
     else:
-        answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
         assert has_number(answer['body'],'amount_sum',20.0) and len(model.audit_requests)==1,result
         assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
         assert set(published_refs(answer,'claim'))==set(published_refs(original,'claim'))
@@ -519,7 +521,7 @@ def _current_grouped(engine,tmp_path):
     claims=answer['source_snapshot']['claims']
     assert any(c['value'].get('rows')==4 for c in claims if isinstance(c['value'],dict))
     assert any(c['value']==2 and c['scope']['dataset']=='by_channel' for c in claims)
-    _,cfg=engine;ref=loop.context.analysis_state.accepted_answers[-1]
+    _,cfg=engine;ref=committed_answer_refs(loop.session_id)[-1]
     return loop,cfg,answer,ref,(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
 
 

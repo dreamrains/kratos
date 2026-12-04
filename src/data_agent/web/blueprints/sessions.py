@@ -31,7 +31,7 @@ def get_sessions():
 @sessions_bp.get("/sessions/<session_id>")
 def get_session(session_id: str):
     try:
-        data = load_session(session_id)
+        data = load_session(session_id, materialize_answers=False)
     except (ValueError, OSError, KeyError, TypeError):
         return jsonify({"error": "正式答复的正文或身份暂不可核，未展示该会话。"}), 409
     if not data:
@@ -104,15 +104,13 @@ def get_session(session_id: str):
 def get_reply_evidence(session_id: str, reply_id: str):
     """The exact original reply's formal evidence, including cold history."""
     from pathlib import Path
-    from data_agent.session.history import load_session
+    from data_agent.session.history import load_reply_records
     from data_agent.session.public_messages import accepted_reply_evidence
     from data_agent.agent.publication.contracts import digest,encode
     if session_id in {'.','..'} or Path(session_id).name!=session_id or '\\' in session_id:
         return jsonify({'error':'Invalid session identity'}),400
     try:
-        stored=load_session(session_id)
-        if not stored:return jsonify({'error':'Session not found'}),404
-        view,original_sha=accepted_reply_evidence(stored['messages'],session_id,reply_id)
+        view,original_sha=accepted_reply_evidence(load_reply_records(session_id, reply_id),session_id,reply_id)
     except LookupError:return jsonify({'error':'Accepted reply not found'}),404
     except (ValueError,OSError,KeyError,TypeError):
         return jsonify({'error':'Saved evidence identity or original bytes are unavailable'}),409
@@ -143,7 +141,7 @@ def remove_session(session_id: str):
 @sessions_bp.post("/sessions/<session_id>/datasets/<name>/revoke")
 def remove_dataset_access(session_id: str, name: str):
     from data_agent.session.source_revocation import revoke_dataset_version
-    from data_agent.web.run_state import SessionBusy
+    from data_agent.session.run_state import SessionBusy
 
     version_id = (request.get_json(silent=True) or {}).get("version_id")
     if not isinstance(version_id, str) or not version_id:
@@ -189,7 +187,7 @@ def create_branch(session_id: str):
                             "message": "会话仍在执行、停止中或运行状态未确定，未创建分支。"}), 409
     result = branch_session(session_id, name, through_round=through_round)
     if not result.get("success"):
-        return jsonify(result), 400
+        return jsonify(result), 409 if result.get("error_type") == "session_busy" else 400
     return jsonify(result)
 
 

@@ -1,4 +1,6 @@
 """Original file and SQL sources, bound delivery, replacement, and restart."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.scope_probe import require_session_scope
 from tests.support.component_drafts import model_product_slots
 from data_agent.tools.registry import registry
@@ -142,7 +144,7 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
                 assert fault_invocations, 'The intended ingestion failure must reach its real owner.'
                 host = manager.get(sid)
                 state = host.context.analysis_state
-                assert state.accepted_answers == [prior_saved['answer_ref']]
+                assert committed_answer_refs(state.session_id) == [prior_saved['answer_ref']]
                 assert not any((r['tool_name'] == 'reload_data' for r in state.tool_receipts))
                 from contextvars import Context
                 from data_agent.agent.context import use_agent_context
@@ -218,8 +220,8 @@ def test_pending_multisource_replacement_only_requires_load_for_attempted_source
     loop.client = loop.auxiliary_llm_client = initial
     declare_review_original(loop,original="统计两表记录数")
     first = loop.run_turn_structured("统计两表记录数")
-    assert first.content and len(state.accepted_answers) == 1
-    prior_ref = deepcopy(state.accepted_answers[0]); prior_answer = read_answer(loop.session_id, prior_ref)
+    assert first.content and len(committed_answer_refs(state.session_id)) == 1
+    prior_ref = deepcopy(committed_answer_refs(state.session_id)[0]); prior_answer = read_answer(loop.session_id, prior_ref)
     prior_path = cfg.sessions_resolved / loop.session_id / prior_ref["path"]; prior_bytes = prior_path.read_bytes()
     prior_claims = [c for c in prior_answer["source_snapshot"]["claims"] if c["id"] in published_refs(prior_answer, "claim")]
     assert {(c["target"]["dataset"], c["value"]) for c in prior_claims} == {("orders", 12), ("stable", 2)}
@@ -242,8 +244,8 @@ def test_pending_multisource_replacement_only_requires_load_for_attempted_source
     loop.client = loop.auxiliary_llm_client = replacement
     declare_review_original(loop,original=content)
     final = loop.run_turn_structured(content)
-    assert final.content and len(state.accepted_answers) == 2
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert final.content and len(committed_answer_refs(state.session_id)) == 2
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     selected = [c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer, "claim")]
     assert {(c["target"]["dataset"], c["value"]) for c in selected} == {("orders", 1), ("stable", 2)}
     assert all(o["status"] == "answered" for o in answer["requirement_outcomes"])
@@ -346,14 +348,14 @@ def test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement(detached_e
         assert receipt['execution_binding_ref'] and receipt['request_requirement_id'] in receipt['requirement_ids']
         if case == 'collision':
             prior = deepcopy(answer)
-            accepted = deepcopy(manager.get(sid).context.analysis_state.accepted_answers)
+            accepted = deepcopy(committed_answer_refs(manager.get(sid).session_id))
             model = _NativeProductModel('尝试重新载入同名SQL对象，不得覆盖既有来源。', None, 'load_sql', {'name': 'experiment', 'connection_string': connection, 'query': query}, [], expected_root_kind='operation')
             manager.get(sid).client = manager.get(sid).auxiliary_llm_client = model
             response = http.post('/api/chat', json={'session_id': sid, 'message': model.content})
             failed = read_sse_events(response)
             assert [d['status'] for e, d in failed if e == 'turn_end'] == ['failed'], failed
             assert read_answer(sid, saved['answer_ref']) == prior
-            assert manager.get(sid).context.analysis_state.accepted_answers == accepted
+            assert committed_answer_refs(manager.get(sid).session_id) == accepted
             with use_agent_context(manager.get(sid).context):
                 assert ws._publication_data_identity('experiment') == original_identity
                 assert not ws._publication_data_identity('experiment__history')
@@ -394,7 +396,7 @@ def test_normal_app_sql_read_only_refusal_has_exact_visible_reason(http_engine, 
         events = read_sse_events(response)
         ends = [d for e, d in events if e == 'turn_end']
         assert len(ends) == 1 and ends[0]['status'] == 'failed', events
-        assert not manager.get(sid).context.analysis_state.accepted_answers
+        assert not committed_answer_refs(manager.get(sid).session_id)
         assert 'secret' not in ends[0]['execution_notice']
         assert [n for n in model.calls if n != 'tool_search'] == ['load_sql']
         diagnostic = '\n'.join((m.get('content', '') for m in manager.get(sid).messages if m.get('role') == 'tool'))
@@ -486,7 +488,7 @@ def test_normal_app_sql_persistence_failure_has_no_ghost_dataset_after_restart(d
         events = read_sse_events(response)
         ends = [d for e, d in events if e == 'turn_end']
         assert len(ends) == 1 and ends[0]['status'] == 'failed', events
-        assert not manager.get(sid).context.analysis_state.accepted_answers
+        assert not committed_answer_refs(manager.get(sid).session_id)
         assert 'secret' not in ends[0]['execution_notice']
         assert [n for n in model.calls if n != 'tool_search'] == ['load_sql']
         assert attempted

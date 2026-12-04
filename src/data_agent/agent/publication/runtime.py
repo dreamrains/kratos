@@ -10,7 +10,7 @@ from time import monotonic
 
 from data_agent.config import get_config
 
-from data_agent.session.history import load_canonical_history
+from data_agent.session.history import committed_answer_refs, load_canonical_history
 from data_agent.session.public_messages import _expanded_public_history
 from data_agent.agent.publication.contracts import ContractError, PreparedDraft, continuation_requirement_identity, encode, digest, SCHEMA, strict_loads, prior_delivery_records
 from data_agent.agent.publication.renderer import accepted_render_rows, rendered_text
@@ -129,7 +129,7 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
     if current_request and current_request.get('business_continuation'):
         context['business_continuation'] = {key:deepcopy(value)
             for key,value in current_request['business_continuation'].items()}
-    registered = {ref['answer_id']: ref for ref in loop.context.analysis_state.accepted_answers}
+    registered = {ref['answer_id']: ref for ref in committed_answer_refs(loop.session_id)}
     baseline_views = {aid: {'answer_ref': registered[aid]} for aid in context['answer_slots'].values()}
     admissions = read.admissions
     eligible = {kind: set() for kind in available}
@@ -247,13 +247,22 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
             reply, = replies
             try:
                 _validate_reply_reference(reply)
-            except ValueError:
+                expected_sha = registered[aid]["content_sha256"]
+                supplied = [i for i, message in enumerate(provider_messages)
+                            if message.get("role") == "assistant" and isinstance(message.get("content"), str)
+                            and digest(message["content"]) == expected_sha]
+                if len(supplied) == 1:
+                    body = {"body_in_history": supplied[0]}
+                else:
+                    from data_agent.session.public_messages import read_accepted_reply
+
+                    original = read.answer_reads and accepted_answers.read_answer(
+                        loop.session_id, registered[aid], reads=read.answer_reads)
+                    body = {"body": read_accepted_reply(reply, loop.session_id, answer=original)["body"]}
+            except (ValueError, OSError, KeyError, TypeError):
                 continue
-            supplied = [i for i,m in enumerate(provider_messages)
-                        if m.get('role') == 'assistant' and m.get('content') == reply['content']]
-            body = ({'body_in_history': supplied[0]} if len(supplied) == 1 else {'body': reply['content']})
-            context['answer_materials'][slot] = {'answer_id': aid, **body,
-                'body_sha256': registered[aid]['content_sha256'], 'context_only': True}
+            context["answer_materials"][slot] = {"answer_id": aid, **body,
+                "body_sha256": expected_sha, "context_only": True}
             continue
         original = accepted_answers.read_answer(loop.session_id, registered[aid], reads=read.answer_reads)
         material, catalog = build_view(original, 'turn',method_members=snapshot._method_members, reads=read.answer_reads)
@@ -933,10 +942,10 @@ def publish_stopped_turn(loop, code, *, tool_name=None):
         reviewed = getattr(loop, '_reviewed_delivery', None)
         committed = getattr(loop, '_accepted_answer', None)
         if committed and committed['turn_id'] == loop._publication_turn_id:
-            saved = next((m['answer_ref'] for m in loop.messages
-                          if m.get('answer_id') == committed['answer_id'] and m.get('answer_ref')), None)
-            if saved is not None:
-                answer = accepted_answers.read_answer(loop.session_id, saved)
+            saved = [ref for ref in committed_answer_refs(loop.session_id)
+                     if ref["answer_id"] == committed["answer_id"]]
+            if len(saved) == 1:
+                answer = accepted_answers.read_answer(loop.session_id, saved[0])
                 return accepted_answers.public_answer_access(answer)[0]
         if reviewed and reviewed['turn_id'] != loop._publication_turn_id:
             reviewed = None
@@ -1022,7 +1031,7 @@ def retain_verified_results(loop, reason, *, frame=None):
         history = None
         if frame is not None and read is not None and read.history.sha256 == frame.history_digest:
             loop._auto_save()
-            history = load_canonical_history(loop.session_id)
+            history = load_canonical_history(loop.session_id, materialize_answers=False)
         # An unchanged canonical journal can retain the issued product owners.
         # Tool errors or an authorization transition use the new request facts.
         snapshot = (_owned_snapshots.recheck_publication(loop, read, history) if history is not None
@@ -1061,12 +1070,12 @@ def _commit(loop,assistant_msg,final_text, *, stop=None):
     try:
         snapshot = service.snapshot
         host = snapshot.as_dict()
-        previous=[m for m in loop.messages if m.get("answer_id")==answer["answer_id"]]
+        previous = [ref for ref in committed_answer_refs(loop.session_id) if ref["answer_id"] == answer["answer_id"]]
         if previous:
-            if len(previous)!=1 or accepted_answers.read_answer(loop.session_id,previous[0]["answer_ref"])["body"]!=final_text:
+            if len(previous) != 1 or accepted_answers.read_answer(loop.session_id, previous[0])["body"] != final_text:
                 raise ContractError("answer_replay", "答案重复提交身份冲突。")
             return None
-        current=load_canonical_history(loop.session_id)
+        current=load_canonical_history(loop.session_id, materialize_answers=False)
         read = loop._publication_runtime
         if read.snapshot.digest != snapshot.digest:
             raise ContractError('publication_snapshot', '终局没有同一原发布快照。')
@@ -1104,21 +1113,16 @@ def _commit(loop,assistant_msg,final_text, *, stop=None):
         if host["mode"]=="consultation" and not host["uses_result_context"]:
             assistant_msg["context_kind"]="knowledge"
         metadata = loop._build_session_meta()
-        attempt = getattr(loop, '_web_publication_attempt', None)
-        commit_options = {'interrupt_event': loop._interrupt_event}
-        if attempt:
-            from datetime import datetime, timezone
+        execution = getattr(loop, "_execution_attempt", None)
+        commit_options = {"interrupt_event": loop._interrupt_event}
+        if execution is not None:
             stopped = {}
             if stop:
                 from data_agent.session.public_messages import stopped_delivery_notice
-                complete = all(row['status'] in {'answered', 'withdrawn'} for row in answer['requirement_outcomes'])
-                stopped = {'execution_stopped': True,
-                           'notice': stopped_delivery_notice(stop['code'], tool_name=stop.get('tool_name'), complete=complete)}
-            commit_options['completed_run'] = {
-                'session_id': loop.session_id, 'turn_id': attempt,
-                'answer_id': answer['answer_id'], 'status': 'completed',
-                'updated_at': datetime.now(timezone.utc).isoformat(), **stopped,
-            }
+                complete = all(row["status"] in {"answered", "withdrawn"} for row in answer["requirement_outcomes"])
+                stopped = {"execution_stopped": True,
+                           "notice": stopped_delivery_notice(stop["code"], tool_name=stop.get("tool_name"), complete=complete)}
+            commit_options["completed_run"] = execution.completed_state(answer["answer_id"], **stopped)
         committed=commit_accepted_answer(loop.session_id,loop.messages,assistant_msg,loop.context.analysis_state,answer,current,metadata,
             **commit_options)
         loop.messages[:]=committed
@@ -1158,7 +1162,7 @@ def require_writable(session_id):
     from data_agent.session.history import load_session, session_is_deleted
     if session_is_deleted(session_id):
         raise ReadOnlySessionError("会话已删除，请新建会话开始分析。")
-    stored=load_session(session_id)
+    stored = load_session(session_id, materialize_answers=False)
     if is_read_only_session(stored):
         raise ReadOnlySessionError("旧会话仅供查阅，请新建会话开始分析。")
     # The same writable-session owner checks an existing state before either
@@ -1176,7 +1180,7 @@ def resumed_answer(loop,confirmation_id):
     if record is None:
         return None
     current = confirmation_reference(record) if records.integrity_status == 'ok' else None
-    messages = _expanded_public_history(load_canonical_history(loop.session_id).messages, loop.session_id)
+    messages = _expanded_public_history(load_canonical_history(loop.session_id, materialize_answers=False).messages, loop.session_id)
     query = _owned_answer_source._answer_origins(loop, confirmations=records)
     turn_id = record.continuation_context.get('turn_id')
     request_id = (record.continuation_context.get('request_id')

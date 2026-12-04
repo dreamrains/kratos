@@ -174,7 +174,7 @@ def verify_record_request_origin(context, receipt, before):
     from data_agent.agent.request_context import canonical_request_sources
     from data_agent.agent.publication.contracts import digest
     reference = before['source_message_ref']
-    origin = canonical_request_sources(load_canonical_history(context.session_id), [reference], context.session_id)[reference]
+    origin = canonical_request_sources(load_canonical_history(context.session_id, materialize_answers=False), [reference], context.session_id)[reference]
     if digest(origin) != before.get('source_request_sha256') or not any(
             row['id'] in receipt.get('requirement_ids', []) and row.get('source_message_ref') == reference
             for row in context.analysis_state.answer_requirements):

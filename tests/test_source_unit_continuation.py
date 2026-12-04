@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.plan_inputs import declared_unit_deliveries
 from tests.support.source_units import unit_request
 from tests.support.source_units import source_unit_disclosures
@@ -54,7 +56,7 @@ def test_ac25_current_unit_delivery_and_original_bytes_survive_normal_reuse(engi
     loop.client=loop.auxiliary_llm_client=model
     first=observed_turn(loop,original)
     assert '30.0 CNY' in first.content
-    reference=loop.context.analysis_state.accepted_answers[-1]
+    reference=committed_answer_refs(loop.session_id)[-1]
     old=read_answer(loop.session_id,reference)
     originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json')
         if p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
@@ -76,7 +78,7 @@ def test_ac25_current_unit_delivery_and_original_bytes_survive_normal_reuse(engi
     followup.authorization_answer_refs=[{'answer_ref':reference['answer_id'],'product_refs':sorted(published_refs(old,'claim'))}]
     loop.client=loop.auxiliary_llm_client=followup
     result=observed_turn(loop,followup_text)
-    current=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    current=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert result.content==current['body']
     assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset'])==receipts
     assert 'continue_analysis' in followup.calls

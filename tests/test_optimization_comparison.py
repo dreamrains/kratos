@@ -17,6 +17,8 @@
 """
 
 from __future__ import annotations
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import _NativeProductModel
 
 import json
@@ -819,7 +821,7 @@ class TestAnalysisQualityTools:
         assert saved['result_summary']==evidence['result_summary'] and saved['limitations']==evidence['limitations']
         assert saved['reported_statistical_details']['sample_size']==15 and saved['sample_size']==15
         assert saved['tool_receipt_ids']==[rid] and not saved['statistical_inference']
-        assert 'confidence_auto_downgraded' not in saved and not loop.context.analysis_state.accepted_answers
+        assert 'confidence_auto_downgraded' not in saved and not committed_answer_refs(loop.session_id)
 
     def test_evidence_must_have_limitations(self,quality_env):
         """Empty model limitations do not authorize a 30% claim or select a receipt."""
@@ -838,7 +840,7 @@ class TestAnalysisQualityTools:
         assert saved['limitations']==[] and saved['result_summary']=='增加了30%'
         assert saved['metrics']['describe_dataset']['limitations']==actual['limitations']
         assert saved['sample_size']==3 and saved['tool_receipt_ids']==[rid]
-        assert not loop.context.analysis_state.accepted_answers
+        assert not committed_answer_refs(loop.session_id)
 
 
 if __name__ == "__main__":

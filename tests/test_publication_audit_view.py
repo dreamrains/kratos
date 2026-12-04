@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 from tests.support.rendered_text import span_text
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -96,7 +98,7 @@ def test_audit_view_locates_latest_reused_answer_without_changing_publication(en
     assert persist_component_answer(loop,{"role":"assistant"},body) is None
     accepted=read_answer(loop.session_id,ref)
     assert accepted["body"]==body and load_canonical_history(loop.session_id)==before
-    assert loop.context.analysis_state.accepted_answers==[ref] and len(loop.client.calls)==1
+    assert committed_answer_refs(loop.session_id)==[ref] and len(loop.client.calls)==1
     assert accepted["source_snapshot"]["claims"]==host.as_dict()["claims"]
     for row in accepted["render_trace"]:
         if span_text(accepted, row) is not None:assert body[row["start"]:row["end"]]==span_text(accepted, row)
@@ -149,7 +151,7 @@ def test_nested_describe_summary_and_withheld_draft_enter_existing_audit_view(en
     expected=[c for c in host.as_dict()['claims'] if c['label'] in {'记录数','观测日期含首尾日数','amount：sum'}]
     assert sorted(host_audit['claims'],key=lambda c:c['id'])==sorted(expected,key=lambda c:c['id'])
     assert bad not in body and has_number(body, '观测日期含首尾日数', 12)
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
     rows=_archives(loop,cfg);assert any(r["raw_draft"]==raw and r["draft_digest"]==digest(raw) for r in rows)
 
 
@@ -158,7 +160,7 @@ def test_prepublication_view_uses_same_trace_without_persisting_candidate(engine
     loop.client=AuditClient(["accept","reject"])
     raw=_raw(host,"当前正确描述已保留。","这个解释仍需核对。")
     body,error=component_candidate(loop,snapshot=_explanation_snapshot(loop),sections=_component_json.loads(raw).get('sections', []));assert error is None
-    assert load_canonical_history(loop.session_id)==before and not loop.context.analysis_state.accepted_answers
+    assert load_canonical_history(loop.session_id)==before and not committed_answer_refs(loop.session_id)
     audited=loop.client.calls[0]
     assert host_reviews[0]["snapshot_digest"]==host.digest and host_reviews[0]["draft_digest"]==digest(raw)
     assert [p["text"] for p in audited["parts"].values() if p["kind"]=="text"]==["当前正确描述已保留。","这个解释仍需核对。"]
@@ -215,7 +217,7 @@ def test_trial_runtime_requests_one_revision_then_locally_limits_final_sentence(
     assert error is None and "当前记录的描述不证明原因。" in body and "全部增量" not in body and "12" in body
     assert loop.client.count==1 and component_candidate(loop,snapshot=host,sections=_component_json.loads(raw).get('sections', []))==(body,None) and loop.client.count==1
     assert any(t["disposition"]=="reject" for t in loop._accepted_answer["render_trace"])
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
 
 def test_trial_review_locates_plain_open_answer_without_typed_blocks(engine):
@@ -286,7 +288,7 @@ def test_one_shot_shadow_dispatch_is_bounded_and_keeps_publication_unchanged(eng
         if fault=="unknown_fields":value["decisions"]["part_0"]["value"]=999
         return bind(payload,value)
     service=PublicationService(host,auditor=audit);answer=compose_component(service, sections=_component_json.loads(raw).get('sections', [])).as_dict()
-    assert len(calls)==1 and host.as_dict()==original and not loop.context.analysis_state.accepted_answers
+    assert len(calls)==1 and host.as_dict()==original and not committed_answer_refs(loop.session_id)
     assert has_number(answer["body"], 'amount：sum', 120)
     assert answer["audit_status"]==("reviewed" if fault in {None,"whitespace"} else "incomplete" if fault in {"foreign_part","foreign_evidence","unknown_fields"} else "unavailable")
     assert compose_component(service, sections=_component_json.loads(raw).get('sections', [])).as_dict()==answer and len(calls)==1
@@ -328,4 +330,4 @@ def test_withheld_action_draft_is_locatable_but_has_no_publication_authority(eng
     assert "下一窗口两个条件均满足才可小试" not in body and has_number(body, 'net_contribution：后期', 595)
     assert any(r["raw_draft"]==candidate and r["draft_digest"]==digest(candidate) for r in _archives(loop,cfg))
     assert loop._accepted_answer["requirement_outcomes"][-1]["status"]=="partial"
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)

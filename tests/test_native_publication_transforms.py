@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.native_publication_cases import declared_product_ids
 from tests.support.publication_runtime import native_method_call, native_method_result
 from tests.support.publication_inputs import persist_original_data,read_original_frame
@@ -143,7 +145,7 @@ def test_cleaning_partial_prior_answer_reuse_keeps_missing_gap(engine,tmp_path):
     model=_NativeProductModel('加载附件将其命名为orders；对所选全部列按均值清洗并保留新表。',
         'orders','clean_data',args,[_operation_spec('clean_data',args,['orders'])])
     loop,original=_joint_http_answer(engine,tmp_path,model,['orders'],[pd.DataFrame({'amount':[1.,None],'text':['a',None]})],'partial_cleaning')
-    _,cfg=engine;ref=loop.context.analysis_state.accepted_answers[-1]
+    _,cfg=engine;ref=committed_answer_refs(loop.session_id)[-1]
     raw=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
     eid,=published_refs(original,'effect')
     effect,=[e for e in original['source_snapshot']['effects'] if e['id']==eid]
@@ -158,7 +160,7 @@ def test_cleaning_partial_prior_answer_reuse_keeps_missing_gap(engine,tmp_path):
     receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     rewrite=NativeRewriteModel();loop.client=loop.auxiliary_llm_client=rewrite
     result=observed_turn(loop,'展示并解释刚才清洗的新表，保留未完成项。')
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert published_refs(answer,'effect')==[eid],result
     assert next(e for e in answer['source_snapshot']['effects'] if e['id']==eid)==effect
     assert 'text' in answer['body'] and '部分完成' in answer['body']
@@ -879,7 +881,7 @@ def test_selected_filter_effect_does_not_publish_private_predicate_arguments(cor
     body, error = runtime.publish(loop, native_terminal_draft(loop, product_refs=[('effect', effect['id'])]))
     assert error is None and '操作完成' in body and ('filter' in body) and ('filtered_orders' in visible_text(body)) and (marker not in body)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     original_answer = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     assert marker in original_answer.decode('utf-8')
     answer = read_answer(loop.session_id, reference)
@@ -976,7 +978,7 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     else:
         assert len(reviewer.audit_requests) == (0 if case == 'unavailable' else 1)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     answer = read_answer(loop.session_id, reference)
     assert next((row for row in answer['source_snapshot']['effects'] if row['id'] == effect['id']))['details']['missing_handling']['remaining'] == 1
@@ -1113,7 +1115,7 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     if route != 'registry':
         return
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     assert read_answer(loop.session_id, reference) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
@@ -1273,7 +1275,7 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
         assert body.count(span_text(retained, shared)) == 1 and all((text in body for text in texts))
     assert 'Alice_private_sample' not in body and (not any((has_numeric_literal(body, n) for n in (100, 200, 999))))
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     answer = read_answer(loop.session_id, reference)
@@ -1413,7 +1415,7 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
     assert ('输入行数' in public['body']) is metadata
     assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'transform_data']) == 1
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     assert read_answer(loop.session_id, reference) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
     saved = load_session(loop.session_id)
@@ -1513,7 +1515,7 @@ def test_real_filtered_child_count_does_not_publish_its_private_predicate_as_sco
     if route != 'registry':
         return
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    ref = loop.context.analysis_state.accepted_answers[-1]
+    ref = committed_answer_refs(loop.session_id)[-1]
     raw = (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes()
     assert read_answer(loop.session_id, ref) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, ref), 'turn'))[0] == public
@@ -1799,7 +1801,7 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
     assert marker not in encode(public) and '2099-01-01' not in encode(public) and ('PRIVATE_RECORD_' not in encode(public))
     pd.testing.assert_frame_equal(read_original_frame(loop, 'orders'), original_frame)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     assert read_answer(loop.session_id, reference) == answer
@@ -1935,7 +1937,7 @@ def test_transform_configuration_uses_real_field_origins_without_exposing_privat
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and private not in body
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     paths = accepted_product_detail_paths(answer, 'claim', count['id'])
     base = ['target', 'transform_method', 'configuration']
     if case == 'private_sort_field':
@@ -2048,7 +2050,7 @@ def test_transform_from_daily_child_keeps_original_clock_for_count_and_configura
     assert ([*prefix, 'by', 0] in accepted_product_detail_paths(answer, 'claim', count['id'])) is allowed
     public = build_view(answer, 'turn')[0]
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     assert read_answer(loop.session_id, reference) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public

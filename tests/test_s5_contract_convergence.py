@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.component_drafts import model_product_slots
 from data_agent.agent.publication.snapshots import snapshot_for_turn
 """diag07 unedited arguments and cross-interface responsibility boundaries."""
@@ -42,7 +44,7 @@ def test_diag07_original_terminal_cannot_bind_old_goal_or_claim_ids_to_current_p
     assert candidate['submission_trace']['raw_arguments']==raw
     assert candidate['issues']
     assert loop.context.analysis_state.tool_receipts==receipts
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
     assert all(p['kind']!='text' for s in candidate['sections'] for p in s['parts'])
 
 

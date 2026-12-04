@@ -7,6 +7,8 @@ from a host ledger or a model's own numbers.
 """
 from __future__ import annotations
 
+from data_agent.session.history import committed_answer_refs
+
 import hashlib
 import io
 import json
@@ -180,7 +182,7 @@ def test_first_round_loads_the_request_ticket_without_any_authorization_call(sto
     # Independent oracle: twelve rows of ten are written above.
     amount = next(row for row in described["field_statistics"] if row["name"] == "amount")
     assert described["shape"]["rows"] == 12 and amount["stats"]["sum"] == 120, described
-    assert len(loop.context.analysis_state.accepted_answers) == 1
+    assert len(committed_answer_refs(loop.session_id)) == 1
 
 
 def test_later_turn_sees_unloaded_historical_tickets_and_loads_one_without_uploading_again(storage):
@@ -226,7 +228,7 @@ def test_later_turn_sees_unloaded_historical_tickets_and_loads_one_without_uploa
         {"source": "upload:" + first_ticket["upload_id"], "name": "a"},
         {"source": "upload:" + later_ticket["upload_id"], "name": "b"}]
     assert sorted(loop.context.workspace.list_datasets()) == sorted(["a", "a__raw", "b", "b__raw"])
-    assert len(loop.context.analysis_state.accepted_answers) == 2
+    assert len(committed_answer_refs(loop.session_id)) == 2
 
 
 def test_model_chosen_alias_is_granted_even_when_it_differs_from_the_suggested_name(storage):

@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 """Original replenishment numbers and missing-member isolation on actual receipts."""
 import pandas as pd
@@ -42,7 +44,7 @@ def test_actual_replenishment_keeps_24_row_mean_and_does_not_publish_itself(engi
     host=component_snapshot(loop).as_dict()
     req=next(r for r in host['requirements'] if r['id']==root['id'])
     assert any(c['value']==12.5 and c['id'] in req['claim_ids'] for c in host['claims'])
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
     assert not hasattr(loop.context.analysis_state,'analysis_plan')
 
 
@@ -63,4 +65,4 @@ def test_replenishment_failure_isolates_only_the_missing_claim(engine):
     assert any(d['datasets']==['retention'] and d['status']=='not_computed' for d in req['pending_deliveries'])
     assert not any(d['datasets']==['orders'] and d['kind']=='measurement' for d in req['pending_deliveries'])
     assert {c['scope']['dataset'] for c in host['claims']}=={'orders'}
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)

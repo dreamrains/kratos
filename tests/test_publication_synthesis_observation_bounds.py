@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.audit_return import submitted_text_part
 from tests.support.publication_inputs import persist_original_data
 """Observed and unobserved windows, scenario estimates, and inference limits."""
@@ -105,7 +107,7 @@ def d30_rule_hosts(tmp_path_factory):
                         result=(component_snapshot(loop),None)
                     else:result=_confirmed_observations(pair,'observed_A',VALUES)
                 assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='curve_fitting'])==1
-                assert not loop.context.analysis_state.accepted_answers
+                assert not committed_answer_refs(loop.session_id)
                 return result
             try:hosts[source]=isolated.run(prepare)
             finally:isolated.run(next,setup,None)

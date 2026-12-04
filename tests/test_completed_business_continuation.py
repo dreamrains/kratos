@@ -3,6 +3,8 @@
 The normal AgentLoop, native tools, audit, save and cold read are exercised.
 Fixed reviewers supply semantics; these tests do not claim Provider evidence.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
@@ -176,7 +178,7 @@ def completed_original(loop, cfg, *, sdk_requests=None):
     run(loop, original, [('start_analysis', {'datasets': ['orders']}),
                          ('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']})],
         batch_actions=True,sdk_requests=sdk_requests,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum','metric':'amount'}])
-    reference = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    reference = deepcopy(committed_answer_refs(loop.session_id)[-1])
     answer = read_answer(loop.session_id, reference)
     owner = loop.context.analysis_state.active_business_requirement_id
     outcome = next(o for o in answer['requirement_outcomes'] if o['requirement_id'] == owner)
@@ -243,11 +245,11 @@ def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_re
     assert not any('repair_of' in str(message.get('tool_calls', [])) for message in loop.messages)
     from data_agent.agent.request_context import answer_request_text
     assert answer_request_text(model.main_views[-1], model.main_messages[-1]) == current
-    saved_now = read_answer(loop.session_id, state.accepted_answers[-1])
+    saved_now = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     owner_row = next((r for r in saved_now['source_snapshot']['requirements'] if r['id'] == owner))
     assert any((row['answer_ref']['answer_id'] == old['answer_id'] for row in owner_row.get('prior_deliveries') or ())), owner_row
     assert next((o for o in saved_now['requirement_outcomes'] if o['requirement_id'] == owner))['status'] == 'answered'
-    latest = read_answer(loop.session_id, state.accepted_answers[-1])
+    latest = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     (tmp_path / 'continuation-original.json').write_text(json.dumps({'original': old, 'current': current, 'main_views': model.main_views, 'host_reviews': model.host_review_requests, 'model_reviews': model.audit_requests, 'answer': latest}, ensure_ascii=False, indent=2), encoding='utf-8')
     assert latest['answer_id'] != old['answer_id']
     old_outcome = next((o for o in old['requirement_outcomes'] if o['requirement_id'] == owner))
@@ -394,13 +396,13 @@ def test_partial_original_cannot_be_completed_by_content_only_continue(engine):
     loop.client = loop.auxiliary_llm_client = first
     observed_turn(loop,PARTIAL_REQUEST)
     state = loop.context.analysis_state
-    old = read_answer(loop.session_id,state.accepted_answers[-1])
+    old = read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     owner = state.active_business_requirement_id
     assert next(o for o in old['requirement_outcomes'] if o['requirement_id']==owner)['status'] != 'answered'
     follow = ContentOnlyContinuation('本轮没有补算原缺少的合计。', pending_original=True)
     loop.client = loop.auxiliary_llm_client = follow
     observed_turn(loop,'好的，继续。')
-    answer = read_answer(loop.session_id,state.accepted_answers[-1])
+    answer = read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert answer['answer_id'] != old['answer_id'] and len(follow.audit_requests)==1
     assert any(owner in p['requirement_ids'] for p in follow.host_review_requests[0]['parts'] if p['kind']=='request')
     assert 'inherited_answer' not in next(r for r in answer['source_snapshot']['requirements'] if r['id']==owner)
@@ -477,10 +479,10 @@ def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor
         model = ContentOnlyContinuation('原合计为180；本轮只复述原结果，不新增计算。')
         model.review_originals.update(prompts)
         loop.client = loop.auxiliary_llm_client = fixed_client(model, sdk_requests)
-        prior_count = len(loop.context.analysis_state.accepted_answers)
+        prior_count = len(committed_answer_refs(loop.session_id))
         result = observed_turn(loop,prompt)
-        assert len(loop.context.analysis_state.accepted_answers) == prior_count + 1, result
-        answer = read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        assert len(committed_answer_refs(loop.session_id)) == prior_count + 1, result
+        answer = read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
         assert any(row['kind'] == 'continuation' and row.get('reply_id') == original_reply_id
                    and row.get('answer_ref') == reference for row in answer['render_trace'])
         row = next(r for r in answer['source_snapshot']['requirements'] if r['id']==owner)
@@ -495,7 +497,7 @@ def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor
     receipts_before = deepcopy(loop.context.analysis_state.tool_receipts)
     result = observed_turn(loop,'仅将刚才的复述按原口径重新表述，不新增计算。')
     assert sum(row['purpose'] == 'publication_review' for row in sdk_requests) == 4
-    rewritten = read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    rewritten = read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert rewritten['answer_id'] != answer['answer_id'] and len(model.audit_requests)==1, result
     assert model.source_material['body'].startswith(model.paragraph)
     assert model.submitted_text in rewritten['body']
@@ -588,7 +590,7 @@ def completed_confirmed_original(engine, monkeypatch):
     result = loop.resume_turn(record.confirmation_id, 'confirm_scope', expected_version=record.version,
         idempotency_key='complete_original_sum_scope')
     state = loop.context.analysis_state
-    reference = deepcopy(state.accepted_answers[-1])
+    reference = deepcopy(committed_answer_refs(state.session_id)[-1])
     answer = read_answer(loop.session_id, reference)
     owner = state.active_business_requirement_id
     assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered', result
@@ -640,7 +642,7 @@ def test_completed_original_survives_another_real_same_scope_producer(engine, mo
     loop.client = loop.auxiliary_llm_client = model
     old_receipts = {r['id'] for r in loop.context.analysis_state.tool_receipts}
     result = observed_turn(loop,'继续核对 amount 合计，并补充记录数。')
-    latest = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    latest = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     current = next(r for r in latest['source_snapshot']['requirements'] if r['id']==owner)
     assert model.calls == ['continue_analysis','describe_dataset','describe_dataset'], result
     assert any('calculation_already_delivered' in str(m.get('content', '')) for m in loop.messages if m['role']=='tool')
@@ -716,7 +718,7 @@ def test_original_median_followup_explicitly_delivers_existing_field_without_rec
     model=ContentOnlyContinuation(prose,deliver_median=True)
     loop.client=loop.auxiliary_llm_client=model
     result=observed_turn(loop,request)
-    state=loop.context.analysis_state;answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    state=loop.context.analysis_state;answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     (tmp_path/'original-median-positive.json').write_text(json.dumps({'original':old,'request':request,'main_views':model.main_views,
         'wire_reviews':model.audit_requests,'answer':answer},ensure_ascii=False,indent=2),encoding='utf-8')
     assert [r['id'] for r in state.tool_receipts if r['tool_name']=='describe_dataset']==computations

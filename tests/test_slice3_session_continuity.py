@@ -1,6 +1,8 @@
 """Original session isolation, cold recovery, compaction, and follow-up delivery."""
 
 from __future__ import annotations
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_inputs import load_original_input,read_original_frame
@@ -337,7 +339,7 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
         assert [c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in selected] == [12]
         assert any((m.get('answer_ref') == msg['answer_ref'] and m['content'] == answer['body'] for m in refresh['messages']))
         captures['followups'].append(dict(events=turn, answer_ref=msg['answer_ref'], answer=answer))
-    assert model.calls == calls and len(manager.get(sid).context.analysis_state.accepted_answers) == 24
+    assert model.calls == calls and len(committed_answer_refs(manager.get(sid).session_id)) == 24
     assert (root / first_ref['path']).read_bytes() == first_bytes and read_answer(sid, first_ref) == first
     for message, expected in [(first_msg, first), (msg, answer)]:
         restored = read_answer(sid, message['answer_ref'])
@@ -393,7 +395,7 @@ def test_original_ac04_ac05_callback_failure_cold_recovery_same_original(engine,
     before = load_canonical_history(sid)
     for _ in range(2):
         assert _publication_owner.commit(loop, dict(role='assistant'), original['body']) is None
-    assert load_canonical_history(sid) == before and len(loop.context.analysis_state.accepted_answers) == 1
+    assert load_canonical_history(sid) == before and len(committed_answer_refs(loop.session_id)) == 1
     traces = [span_text(original, t) for t in original['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted']
     assert len(traces) == 1 and original['body'].count(traces[0]) == 1
     factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
@@ -456,7 +458,7 @@ def test_original_ac04_ac05_callback_failure_cold_recovery_same_original(engine,
         assert len(ends) == 1 and ends[0]['status'] == 'failed' and (hits == [fault]), rows
         assert not [v for k, v in rows if k == 'text_delta']
         state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
-        assert state['accepted_answers'] == [ref]
+        assert 'accepted_answers' not in state and committed_answer_refs(sid) == [ref]
         cold, evidence = restore_and_read_answer()
         captures.append(dict(phase=fault, events=rows, hits=hits, cold=cold, evidence=evidence, calls=model.calls))
     model = Model('故障已解除，现在报告sales的amount合计。', continue_business=True)
@@ -469,7 +471,7 @@ def test_original_ac04_ac05_callback_failure_cold_recovery_same_original(engine,
     owner = next((m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref')))
     answer = read_answer(sid, owner['answer_ref'])
     assert answer['body'] == owner['content'] == next((v['reply_content'] for k, v in rows if k == 'turn_end'))
-    assert len(json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))['accepted_answers']) == 2
+    assert len(committed_answer_refs(sid)) == 2
     assert any((c['value'] == 60 for c in answer['source_snapshot']['claims'])) and all((v['status'] == 'answered' for v in answer['requirement_outcomes']))
     assert (root / ref['path']).read_bytes() == raw and read_answer(sid, ref) == original
     (tmp_path / 'ac04-ac05-joint.json').write_text(json.dumps(dict(captures=captures, original=original, original_ref=ref, original_sha256=__import__('hashlib').sha256(raw).hexdigest(), recovered=answer, events=rows, refresh=final, Provider=0, remote_MCP=0, visual='unassessed'), ensure_ascii=False, indent=2), encoding='utf-8')
@@ -527,7 +529,7 @@ def test_original_ac06_first_publication_observes_durable_answer_for_sync_stream
         result=real_commit(*a,**kw);saved=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'));answer=read_answer(sid,saved['answer_ref']);assert answer['body']==saved['content'];timeline.append(dict(point='durable_commit',ref=saved['answer_ref'],body=answer['body']));return result
     monkeypatch.setattr(store,'commit_accepted_answer',committed)
     def observe(text,point):
-        saved=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'));answer=read_answer(sid,saved['answer_ref']);state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));assert state['accepted_answers']==[saved['answer_ref']]
+        saved=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'));answer=read_answer(sid,saved['answer_ref']);state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));assert 'accepted_answers' not in state and committed_answer_refs(sid)==[saved['answer_ref']]
         assert text==answer['body']==saved['content'] and timeline and timeline[0]['point']=='durable_commit';timeline.append(dict(point=point,ref=saved['answer_ref'],body=text))
     rows=[];returned=None
     if streaming:
@@ -551,7 +553,7 @@ def test_original_ac06_first_publication_observes_durable_answer_for_sync_stream
     if case=='disconnect':
         assert not owners and not timeline
         actual_loop=manager.get(sid) if streaming else loop
-        assert actual_loop is not None and not actual_loop.context.analysis_state.accepted_answers
+        assert actual_loop is not None and not committed_answer_refs(actual_loop.session_id)
     else:
         assert len(owners)==1 and len(timeline)==2 and model.finals==(2 if case=='revision' else 1)
         answer=read_answer(sid,owners[0]['answer_ref']);assert answer['body']==body and '180' in body and all(v['status']=='answered' for v in answer['requirement_outcomes'])
@@ -641,7 +643,12 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_eviden
             assert values['metrics','amount','exact_aggregates',key] == expected
         assert values['metrics','amount','change_pct'] == 10
     assert read_answer(sid,owner['answer_ref'])==original and all(v['status']=='answered' for v in last['requirement_outcomes'])
-    archives=list((cfg.sessions_resolved/sid/'transcripts').glob('*.jsonl'));assert any([json.loads(line) for line in p.read_text(encoding='utf-8').splitlines()]==before.messages for p in archives)
+    from data_agent.session.history import load_model_context
+
+    model_context = load_model_context(sid)
+    assert model_context["stop"] > 0 and model_context["sha256"]
+    assert load_canonical_history(sid).messages[:before.message_count] == before.messages
+    assert not list((cfg.sessions_resolved / sid / "transcripts").glob("*.jsonl"))
     assert any(m.get('answer_ref')==message['answer_ref'] and m['content']==last['body'] for m in refresh['messages'])
     (tmp_path/'b03-continuity.json').write_text(json.dumps(dict(captures=captures,compact=compaction,cold=cold,refresh=refresh,evidence=evidence,original=original,final=last,Provider=0,remote_MCP=0,visual='unassessed',natural_semantics='fixed model/audit;unassessed'),ensure_ascii=False,indent=2),encoding='utf-8')
 

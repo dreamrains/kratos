@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 from tests.support.rendered_text import span_text
 from tests.support.publication_runtime import declare_review_original
@@ -100,7 +102,7 @@ def test_rewrite_baseline_requires_exact_offered_current_accepted_object(engine,
     frame = _actual_frame(loop)
     view = json.loads(frame.view_json)
     baseline = view['reusable_answers'][0]
-    saved = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    saved = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert set(baseline) == {'answer_id', 'session_id', 'content_sha256',
                              'source_requirement_ids', 'original_requests'}
     complete = frame.answer_baseline(loop, 'answer_0')
@@ -117,7 +119,7 @@ def test_rewrite_baseline_requires_exact_offered_current_accepted_object(engine,
     elif fault == 'other_session':
         view['reusable_answers'][0]['session_id'] = 'another-session'
     elif fault == 'tampered':
-        ref = loop.context.analysis_state.accepted_answers[0]
+        ref = committed_answer_refs(loop.session_id)[0]
         path = cfg.sessions_resolved/loop.session_id/ref['path']
         path.write_bytes(path.read_bytes()+b' ')
     elif fault == 'source_changed':
@@ -264,10 +266,10 @@ def test_diag12_upgrade_rejection_keeps_independent_valid_delivery_on_normal_loo
     loop.auxiliary_llm_client=loop.client.for_purpose()
     declare_review_original(loop,original='计算当前记录数和amount总额')
     loop.run_turn_structured('计算当前记录数和amount总额')
-    first=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    first=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     declare_review_original(loop,original='给业务负责人改写，保留数字与限制')
     loop.run_turn_structured('给业务负责人改写，保留数字与限制')
-    second=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    second=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     offers = [row for view in transport.main_views for row in view.get('reusable_answers', [])]
     assert offers and all(row['answer_id']==first['answer_id']
         and row['content_sha256']==first['content_sha256'] and 'body' not in row for row in offers)
@@ -415,7 +417,7 @@ def test_style_purposes_are_not_four_independent_content_obligations(engine,scop
     loop.client=loop.auxiliary_llm_client=model
     result=observed_turn(loop,'请用业务负责人表达重述原答。')
     assert result.content
-    current=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    current=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     style,=[r for r in loop.context.analysis_state.answer_requirements
         if r.get('presentation_role')=='style' and r.get('source_answer_id')==original['answer_id']]
     assert style['presentation_scope']==scope

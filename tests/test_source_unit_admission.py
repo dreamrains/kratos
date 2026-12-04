@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 from tests.support.source_units import unit_request
 from tests.support.source_units import source_unit_disclosures
@@ -29,7 +31,7 @@ def test_ac25_current_raw_unit_column_never_grants_verified_currency(engine,tmp_
         from data_agent.agent.publication.accepted_answers import read_answer
         _joint_trust_original(loop,'sales',frame)
         run(loop,content,[('describe_dataset',dict(name='sales',record_count=True,sum_columns=['amount']))])
-        answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
         host=answer['source_snapshot'];body=answer['body'];error=None
     else:
         persist_original_data(loop,'sales',frame)
@@ -172,7 +174,7 @@ def test_ac25_unit_authority_is_rechecked_before_commit(engine,tmp_path,change):
         observed_turn(loop,original)
     assert len(records)==1 and records[0]['error'],records
     assert records[0]['before'].messages==records[0]['after'].messages
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
     assert originals and all(path.read_bytes()==raw for path,raw in originals.items())
 
 

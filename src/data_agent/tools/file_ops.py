@@ -41,7 +41,7 @@ def _request_local_sources(context, path):
     if state is None:
         return None
     try:
-        history = load_canonical_history(context.session_id)
+        history = load_canonical_history(context.session_id, materialize_answers=False)
         root = current_request_root(state, history.messages)
     except (OSError, ValueError, KeyError, TypeError):
         return None

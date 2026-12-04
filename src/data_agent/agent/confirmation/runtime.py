@@ -696,7 +696,7 @@ def _confirmation_origin_is_present(record, session_id):
     if not source:
         return True  # A low-level DTO grants no native continuation or budget.
     try:
-        canonical_request_sources(load_canonical_history(session_id), [source], session_id)
+        canonical_request_sources(load_canonical_history(session_id, materialize_answers=False), [source], session_id)
     except (ValueError, OSError, KeyError, TypeError):
         return False
     return True
@@ -718,7 +718,7 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None):
         try:
             current = context.workspace._publication_measurement_candidate(
                 session_id=context.session_id, turn_id=record.turn_id,
-                canonical_history=load_canonical_history(context.session_id), **mapping)
+                canonical_history=load_canonical_history(context.session_id, materialize_answers=False), **mapping)
             return (current is not None and current.data_version == record.data_version
                     and context.workspace._receipt_identity_matches(
                         dataset, context.workspace._publication_data_identity(dataset))

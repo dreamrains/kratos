@@ -15,7 +15,7 @@ def request_source_view(loop, history=None):
     resolves them back to canonical offsets; the model never copies text/hash.
     """
     import re
-    history = history or load_canonical_history(loop.session_id)
+    history = history or load_canonical_history(loop.session_id, materialize_answers=False)
     request = current_request_message(loop.session_id, history.messages)
     original = request.get('content', '')
     text_sha256 = digest(original)
@@ -162,7 +162,7 @@ def prior_request_context(session_id, history, request_id, *, strict=False, expa
 def ensure_request_root(loop):
     """Retain the original request before any selected child or model call."""
     from data_agent.agent.publication.contracts import digest
-    history = load_canonical_history(loop.session_id)
+    history = load_canonical_history(loop.session_id, materialize_answers=False)
     message = current_request_message(loop.session_id, history.messages)
     if not message:
         raise ContractError('request_origin', '没有可核原请求。')
@@ -302,13 +302,13 @@ def current_request_root(state, messages):
     return roots[0]
 
 
-from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
+from data_agent.session.history import CanonicalHistorySnapshot
 from data_agent.agent.publication.contracts import ContractError
 
 def _history(snapshot):
     if (not isinstance(snapshot, CanonicalHistorySnapshot) or type(snapshot.revision) is not int
             or snapshot.revision < 0 or snapshot.message_count != len(snapshot.messages)
-            or snapshot.sha256 != _history_sha256(snapshot.messages)):
+            or not snapshot.matches_records()):
         raise ContractError("requirement_history", "需求必须来自完整且摘要匹配的规范历史。")
     return snapshot.messages
 

@@ -1,4 +1,6 @@
 """Scoped disclosures, truthful progress and historical receipt reconstruction."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 from tests.test_trusted_publication_semantics import engine
@@ -100,13 +102,13 @@ def test_long_reason_is_preserved_in_actual_saved_answer(engine):
     loop.auxiliary_llm_client.review_originals.add('报告orders记录数。')
     declare_review_original(loop,original='报告orders记录数。')
     loop.run_turn_structured('报告orders记录数。')
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
     assert any(t['kind']=='request' and t['reason']==reason for t in answer['render_trace'])
 
 
 def test_progress_recovery_is_bound_to_current_running_turn(engine):
-    from data_agent.web.run_state import RunStates
+    from data_agent.session.run_state import RunStates
     loop,_=engine;runs=RunStates();sid=loop.session_id
     runs.begin(sid,'current')
     runs.progress(sid,'other','错误归属')

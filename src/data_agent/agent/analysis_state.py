@@ -117,7 +117,7 @@ class AnalysisSessionState:
     preview_digests: list[dict[str, Any]] = field(default_factory=list)
     route_proposals: list[dict[str, Any]] = field(default_factory=list)
     verification_reports: list[dict[str, Any]] = field(default_factory=list)
-    accepted_answers: list[dict[str, Any]] = field(default_factory=list)
+
     answer_requirements: list[dict[str, Any]] = field(default_factory=list)
     active_business_requirement_id: str = ""
     requirement_revision: int = 0
@@ -155,7 +155,7 @@ class AnalysisSessionState:
             preview_digests=list(data.get("preview_digests") or []),
             route_proposals=list(data.get("route_proposals") or []),
             verification_reports=list(data.get("verification_reports") or []),
-            accepted_answers=_dict_list_or_empty(data.get("accepted_answers")),
+
             answer_requirements=_dict_list_or_empty(data.get("answer_requirements")),
             active_business_requirement_id=str(data.get("active_business_requirement_id") or ""),
             requirement_revision=int(data.get("requirement_revision") or 0),
@@ -189,7 +189,7 @@ class AnalysisSessionState:
             "preview_digests": self.preview_digests,
             "route_proposals": self.route_proposals,
             "verification_reports": self.verification_reports,
-            "accepted_answers": self.accepted_answers,
+
             "answer_requirements": self.answer_requirements,
             "active_business_requirement_id": self.active_business_requirement_id,
             "requirement_revision": self.requirement_revision,
@@ -624,7 +624,6 @@ def analysis_state_summary(state: AnalysisSessionState | None) -> str:
         f"- preview_digests: {len(state.preview_digests)}",
         f"- route_proposals: {len(state.route_proposals)}",
         f"- verification_reports: {len(state.verification_reports)}",
-        f"- accepted_answers: {len(state.accepted_answers)}",
         f"- hypothesis_sets: {len(state.hypothesis_sets)}",
         f"- pending_confirmations: {len(pending)}",
     ]

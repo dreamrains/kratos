@@ -4,7 +4,7 @@ from urllib.parse import quote, urlencode
 
 from data_agent.agent.publication.accepted_answers import public_answer_access, read_answer
 from data_agent.agent.publication.renderer import accepted_render_rows
-from data_agent.session.public_messages import accepted_artifacts, reply_original
+from data_agent.session.public_messages import accepted_artifacts, public_reply, reply_original
 
 
 def tool_delivery_summary(summary, files, session_id):
@@ -18,7 +18,7 @@ def tool_delivery_summary(summary, files, session_id):
     return '\n\n'.join([summary, *links])
 
 
-def accepted_reply_presentation(reply, session_id, public_replies):
+def accepted_reply_presentation(reply, session_id, public_replies=None):
     """Use the original access checks and the exact accepted body offsets."""
     if not (reply.get('answer_ref') or reply.get('inherited_answer_ref')):
         return [], []
@@ -46,7 +46,9 @@ def accepted_reply_presentation(reply, session_id, public_replies):
             if '](/api/files/' not in body[part['start']:part['end']]:
                 placements.append(dict(location, artifact_id=part['ref']))
         elif part['kind'] == 'continuation' and part.get('reply_id'):
-            matches = [row for row in public_replies if row.get('reply_id') == part['reply_id']
+            candidates = (public_replies if public_replies is not None else
+                          [public_reply(session_id, part["reply_id"])])
+            matches = [row for row in candidates if row.get('reply_id') == part['reply_id']
                        and (row.get('answer_ref') or row.get('inherited_answer_ref'))
                        and reply_original(row, session_id) == (owner, part.get('answer_ref'))
                        and row.get('source_access') != 'restricted']

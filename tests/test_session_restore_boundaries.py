@@ -183,7 +183,7 @@ def test_cli_rewind_keeps_confirmation_controls_with_their_original_question(eng
 @pytest.mark.parametrize('command', ['/rewind', '/branch draft'])
 def test_cli_rewind_does_not_change_a_durable_inflight_owner(engine,monkeypatch,status,command):
     import data_agent.agent.repl as repl
-    from data_agent.web.run_state import RunStates
+    from data_agent.session.run_state import RunStates
     from data_agent.session.history import save_session
     loop,cfg=engine
     save_session([{'role':'user','request_id':'a','content':'保留A'}],loop.session_id)

@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.audit_return import submitted_text_part
 from tests.support.publication_inputs import persist_original_data
 """Source provenance, bounded language, and unsupported descriptions of original data."""
@@ -338,7 +340,7 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
         assert any((row['status'] != 'answered' for row in loop._accepted_answer['requirement_outcomes']))
         assert '对齐对象已创建' in body
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     answer = read_answer(loop.session_id, reference)

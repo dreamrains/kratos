@@ -181,7 +181,7 @@ def candidate_execution_scope(state, candidate, execution_contexts):
             if len(owners) != 1:
                 raise ContractError('hypothesis_execution_context','冷读没有唯一原业务。')
             owner = owners[0]
-            history = load_canonical_history(state.session_id)
+            history = load_canonical_history(state.session_id, materialize_answers=False)
             messages = [m for m in history.messages if m.get('role') == 'user'
                         and m.get('request_id') == owner.get('source_message_ref')]
             if (len(messages) != 1 or not isinstance(owner.get('source_start'),int)

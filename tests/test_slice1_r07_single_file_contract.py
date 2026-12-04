@@ -1,6 +1,8 @@
 """Slice 1 R07: deterministic oracle and evidence-chart identity for D03."""
 
 from __future__ import annotations
+
+from data_agent.session.history import committed_answer_refs
 from data_agent.llm.client import ToolCall
 
 import json
@@ -199,4 +201,4 @@ def test_r07_evidence_chart_and_confirmed_conclusion_share_one_verified_record(t
     author, parent, receipts = _daily_execution(loop)
     note = _daily_note(loop, receipts, "ev_r07_daily_revenue_verified")
     _chart(loop,"ev_r07_daily_revenue_verified","D03 verified daily revenue trend")
-    assert loop.context.analysis_state.accepted_answers == []
+    assert committed_answer_refs(loop.session_id) == []

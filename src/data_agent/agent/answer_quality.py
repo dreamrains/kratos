@@ -6,6 +6,8 @@ scenario expectations; agent verification remains a separate observation.
 
 from __future__ import annotations
 
+from data_agent.session.history import committed_answer_refs
+
 from typing import Any
 
 
@@ -78,7 +80,7 @@ def measure_evidence(answer_text: str, state, *, answer_ref=None, oracles=(), cr
         status=report.get('overall_status')
         bucket=failed if status=='fail' else checked if status=='pass' else not_evaluated
         observation(bucket,'agent_verification',str(status or 'unknown'),report_index=index)
-    candidates=[ref for ref in getattr(state,'accepted_answers',[]) or []
+    candidates=[ref for ref in committed_answer_refs(state.session_id)
                 if ref.get('content_sha256')==digest(answer_text)]
     if answer_ref is not None:
         candidates=[ref for ref in candidates if ref==answer_ref]

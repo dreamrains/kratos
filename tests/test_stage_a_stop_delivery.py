@@ -5,6 +5,8 @@ answer back cold. Assertions cover user-visible outcomes, exact dispatch counts
 and saved structured fields; the only host wording asserted is what a user reads
 to understand a stop.
 """
+
+from data_agent.session.history import committed_answer_refs
 import json
 import re
 
@@ -649,7 +651,7 @@ def test_transport_cannot_retry_after_the_deadline(engine, monkeypatch, amounts,
                                           transport=replay, request_policy=policy), session_id=sid)
         result = loop.run_turn_structured('Explain the data.')
         assert result.content == '本轮执行时间额度已用完。'
-        assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers
+        assert not loop.context.analysis_state.tool_receipts and not committed_answer_refs(loop.session_id)
     assert starts == [(streaming, False)] and not dispatched
 
 

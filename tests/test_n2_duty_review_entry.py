@@ -5,6 +5,8 @@ settled and has no corresponding open segment must reach the single semantic
 review when actual products support it, and must stay a named gap (no review
 call) when nothing supports it.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 import json
 import pytest
@@ -68,7 +70,7 @@ def test_supported_duty_without_prose_enters_the_single_review(engine, original,
     loop.auxiliary_llm_client = reviewer
     declare_review_original(loop,original=original,proposals=SCALE_DELIVERIES)
     result = loop.run_turn_structured(original)
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert len(reviewer.wire) == 1, result
     slot_row, = [row for row in reviewer.wire[0]['parts'].values() if row.get('kind') == 'request' and row.get('purpose')!='business_obligation']
     assert slot_row['text'] == original and slot_row['products'] and not slot_row['segments']
@@ -92,7 +94,7 @@ def test_unsupported_original_is_reviewed_once_and_cannot_claim_a_result(engine)
     loop.auxiliary_llm_client = reviewer
     declare_review_original(loop,original='评估当前订单规模。')
     loop.run_turn_structured('评估当前订单规模。')
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     request, = reviewer.wire
     assert request['current_candidate']['products'] == []
     assert [p['text'] for p in request['parts'].values() if p['kind']=='request'] == ['评估当前订单规模。']

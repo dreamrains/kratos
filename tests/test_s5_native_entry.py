@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import read_original_frame
 """Native business admission across the actual model, domain and receipt boundary."""
 from tests.support.publication_runtime import declare_review_original
@@ -121,8 +123,8 @@ def test_synthetic_retired_registration_crosses_current_sdk_without_regaining_au
              if c['function']['name']=='record_analysis_plan')
     assert json.loads(raw)==submitted
     assert main_count==2 and sum(r['purpose']=='publication_review' for r in requests)==1
-    assert len(state.accepted_answers)==1
-    for ref in state.accepted_answers:
+    assert len(committed_answer_refs(state.session_id))==1
+    for ref in committed_answer_refs(state.session_id):
         answer=read_answer(loop.session_id,ref)
         assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
         assert not answer['source_snapshot']['claims']
@@ -190,8 +192,8 @@ def test_native_two_turns_use_real_producer_and_exact_answer_once(engine, stream
         return loop.run_turn_structured(text)
     run(original)
     state = loop.context.analysis_state
-    assert state.accepted_answers, loop.messages[-3:]
-    first = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert committed_answer_refs(state.session_id), loop.messages[-3:]
+    first = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     emitted = {t['ref'] for t in first['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
     values = [c['value'] for c in first['source_snapshot']['claims'] if c['id'] in emitted]
     if fault == 'omit_amount':
@@ -203,8 +205,8 @@ def test_native_two_turns_use_real_producer_and_exact_answer_once(engine, stream
     assert '12' in first['body'] and '120' in first['body']
     assert all(o['status'] == 'answered' for o in first['requirement_outcomes'])
     run('请面向业务负责人改写，保留数字和限制。')
-    assert len(state.accepted_answers) == 2, loop.messages[-3:]
-    second = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert len(committed_answer_refs(state.session_id)) == 2, loop.messages[-3:]
+    second = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     assert second['body'] != first['body'] and '120' in second['body']
     if fault == 'diag12_upgrade':
         assert any(o['status'] != 'answered' for o in second['requirement_outcomes'])
@@ -307,8 +309,8 @@ def test_original_non_describe_native_choices_reach_real_products(engine,streami
     declare_review_original(loop,original=text)
     result=list(loop.stream_turn(text)) if streaming else loop.run_turn_structured(text)
     state=loop.context.analysis_state
-    assert state.accepted_answers, result
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert committed_answer_refs(state.session_id), result
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     if tool=='list_data':
         from data_agent.agent.publication.products import collect_products
         cfg=__import__('data_agent.config',fromlist=['get_config']).get_config()
@@ -358,8 +360,8 @@ def test_native_empty_catalog_is_bound_metadata_and_does_not_fabricate_data(engi
     loop.client=model;loop.auxiliary_llm_client=model
     declare_review_original(loop,original='核当前可见数据目录；没有文件时说明缺口。')
     result=list(loop.stream_turn('核当前可见数据目录；没有文件时说明缺口。')) if streaming else loop.run_turn_structured('核当前可见数据目录；没有文件时说明缺口。')
-    assert loop.context.analysis_state.accepted_answers,result
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert committed_answer_refs(loop.session_id),result
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert all(c['scope']['dataset'] is None and c['unit'] is None for c in answer['source_snapshot']['claims'])
     claim=next(c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['datasets'])
     assert set(claim['value'])=={'visible_'+str(i) for i in range(count)}
@@ -396,10 +398,10 @@ def test_completed_requests_do_not_consume_future_execution_plan_capacity(engine
         declare_review_original(loop,original=f'第{turn+1}个独立请求，请核orders当前记录数。')
         result=loop.run_turn_structured(f'第{turn+1}个独立请求，请核orders当前记录数。')
         state=loop.context.analysis_state
-        assert len(state.accepted_answers)==turn+1,result
-        answer=read_answer(loop.session_id,state.accepted_answers[-1])
+        assert len(committed_answer_refs(state.session_id))==turn+1,result
+        answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
         assert all(r['status']=='answered' for r in answer['requirement_outcomes']), (turn,answer)
-        originals.append((state.accepted_answers[-1].copy(),answer))
+        originals.append((committed_answer_refs(state.session_id)[-1].copy(),answer))
     assert len([r for r in state.tool_receipts if r['tool_name']=='describe_dataset'])==13
     assert len({r['execution_binding_ref']['path'] for r in state.tool_receipts if r['tool_name']=='describe_dataset'})==13
     for ref,original in originals:assert read_answer(loop.session_id,ref)==original
@@ -454,8 +456,8 @@ def test_real_feedback_repair_keeps_original_header_method_and_limit_positions(e
     if streaming:list(loop.stream_turn(original))
     else:loop.run_turn_structured(original)
     state=loop.context.analysis_state
-    assert len(state.accepted_answers)==1,loop.messages[-2:]
-    ref=state.accepted_answers[0];answer=read_answer(loop.session_id,ref)
+    assert len(committed_answer_refs(state.session_id))==1,loop.messages[-2:]
+    ref=committed_answer_refs(state.session_id)[0];answer=read_answer(loop.session_id,ref)
     assert all(text in answer['body'] for text in ('Verified method', 'Verified limitation', '12', '120'))
     assert ('Verified metric' in answer['body']) == (fault == 'presentation_body')
     assert '999999' not in answer['body']
@@ -498,13 +500,13 @@ def test_real_feedback_repair_cannot_move_position_or_reuse_changed_source_or_ru
     else:loop.run_turn_structured(original)
     assert not any(m.get('context_kind') == 'terminal_feedback' for m in loop.messages)
     if drift=='move':
-        answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
         assert 'Verified metric' not in answer['body'] and '999999' not in answer['body']
         review, = transport.audit_requests
         moved, = [part for part in review['parts'].values() if part['text'] == 'Verified metric']
         assert moved['presentation_position']['role'] == 'limitation'
         assert all(value in answer['body'] for value in ('12', '120', 'Verified method', '未作业务实体去重'))
-    else:assert not loop.context.analysis_state.accepted_answers
+    else:assert not committed_answer_refs(loop.session_id)
 
 
 def test_formal_method_status_distinguishes_coverage_gaps_and_old_unproved_records(engine):
@@ -522,7 +524,7 @@ def test_formal_method_status_distinguishes_coverage_gaps_and_old_unproved_recor
     loop.client=LLMClient(model_id='private/native-offline',max_tokens=65536,transport=transport,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
     declare_review_original(loop,original=original);loop.run_turn_structured(original)
-    reference=loop.context.analysis_state.accepted_answers[-1];answer=read_answer(loop.session_id,reference)
+    reference=committed_answer_refs(loop.session_id)[-1];answer=read_answer(loop.session_id,reference)
     raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
     complete,_=build_view(answer,'turn');assert complete['method_detail_status']=='complete'
     limited=deepcopy(answer)
@@ -543,5 +545,5 @@ def test_pure_consultation_method_details_are_not_applicable(engine):
     loop,_=engine
     author=FixedAuthor('均值是合计除以非缺失数量。')
     turn(loop,'解释均值的含义，不计算当前数据。',author,False)
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert build_view(answer,'turn')[0]['method_detail_status']=='not_applicable'

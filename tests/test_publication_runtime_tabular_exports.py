@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.source_units import external_source_write
 from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_inputs import verified_dispatch_original
@@ -137,7 +139,7 @@ def test_normal_app_export_format_exact_download_sse_refresh_and_saved_identity(
         ends = [d for e, d in events if e == 'turn_end']
         if denied:
             assert len(ends) == 1 and ends[0]['status'] == 'failed', events
-            assert not loop.context.analysis_state.accepted_answers
+            assert not committed_answer_refs(loop.session_id)
             assert not list((cfg.sessions_resolved / sid / 'output').glob('export_*'))
             assert any((m.get('role') == 'tool' and ('Excel导出拒绝' if case == 'excel_bytes' else 'JSON导出拒绝') in m.get('content', '') for m in loop.messages))
             assert not any((r['tool_name'] == tool for r in loop.context.analysis_state.tool_receipts))
@@ -442,13 +444,13 @@ def test_normal_app_failed_export_keeps_old_download_after_version_change_refres
         model = _NativeProductModel('将当前experiment新版重新完整导出为指定格式文件，提供本次下载。', 'experiment', tool, args, [{'kind': 'artifact', 'scope': {'datasets': ['experiment']}}],
             product_filters=[{'kind':'artifact'}],expected_result_available=False)
         loop.client = loop.auxiliary_llm_client = model
-        accepted = deepcopy(loop.context.analysis_state.accepted_answers)
+        accepted = deepcopy(committed_answer_refs(loop.session_id))
         with monkeypatch.context() as fault:
             fired = _export_failure(fault, working, own / 'output', fmt, phase)
             response = http.post('/api/chat', json={'session_id': sid, 'message': model.content})
             events = read_sse_events(response)
         assert fired == [phase] and [d['status'] for e, d in events if e == 'turn_end'] == ['failed'], events
-        assert loop.context.analysis_state.accepted_answers == accepted
+        assert committed_answer_refs(loop.session_id) == accepted
         assert working.read_bytes() == old_working
         current_manifest = json.loads((own / 'artifacts.json').read_bytes())
         previous_manifest = json.loads(manifest)

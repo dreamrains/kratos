@@ -1454,7 +1454,7 @@ def _measurement_candidates(context, matches):
             continue
         try:
             if history is None:
-                history = load_canonical_history(session_id)
+                history = load_canonical_history(session_id, materialize_answers=False)
                 from data_agent.agent.request_requirements import confirmation_ids_for_request
                 eligible = confirmation_ids_for_request(context.analysis_state, history.messages, records.records)
             if eligible is not None and record.confirmation_id not in eligible:

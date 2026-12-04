@@ -3,6 +3,8 @@
 Fixed main/review authors are local contract witnesses, never natural sign-off.
 The sealed 1109 inputs and independent numerical oracles remain separate.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import declare_review_original
@@ -646,7 +648,7 @@ def test_original_products_reach_same_formal_object_and_cold_export(detached_eng
             files = {p.name:p.read_bytes() for p in (workspace/'charts').glob('*.html')}
             assert len(files) == 6
             assert any(o['status'] != 'answered' for o in answer['requirement_outcomes'])
-        reference = deepcopy(state.accepted_answers[-1])
+        reference = deepcopy(committed_answer_refs(state.session_id)[-1])
         prior = deepcopy(state.tool_receipts)
         sid = loop.session_id
         interlude = ReceiptAuthor([], lambda _: False, [{'purpose':'knowledge',
@@ -1137,7 +1139,7 @@ def test_commit_invalidation_preserves_actual_optional_selection_without_prior_d
         nonlocal active
         answer=loop._accepted_answer
         if answer and not changed:
-            assert not loop.context.analysis_state.accepted_answers
+            assert not committed_answer_refs(loop.session_id)
             assert len(answer['artifact_refs']) == 6
             artifact=answer['artifact_refs'][0]
             path=engine[1].sessions_resolved/loop.session_id/artifact['path']
@@ -1252,9 +1254,9 @@ def test_commit_recovery_keeps_only_current_reviewed_inline_text(engine, tmp_pat
 
     monkeypatch.setattr(runtime, '_commit', change_actual_product)
     result = loop.run_turn_structured(prompt)
-    assert loop.context.analysis_state.accepted_answers, (result.content, [
+    assert committed_answer_refs(loop.session_id), (result.content, [
         failure['exception'] for failure in main.errors], len(reviewer.wire), len(before))
-    reference, = loop.context.analysis_state.accepted_answers
+    reference, = committed_answer_refs(loop.session_id)
     answer = read_answer(loop.session_id, reference)
     assert len(before)==len(reviewer.wire)==1, (result, main.errors)
     assert answer['audit_status']=='unavailable' and not answer['artifact_refs']

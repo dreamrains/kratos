@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from copy import deepcopy
 from tests.support.rendered_text import span_text
 from tests.support.publication_inputs import verified_dispatch_original
@@ -432,7 +434,7 @@ def test_original_three_period_amount_forecast_discloses_the_missing_series(engi
     assert result["status"] == "limited" and result["reason_code"] == "insufficient_time_points"
     assert result["observation"]["time_points"] == 12 and result["backtest"] == {}
     assert "forecast" not in result
-    reference, = state.accepted_answers
+    reference, = committed_answer_refs(state.session_id)
     saved = read_answer(loop.session_id, reference)
     assert len(author.audit_requests) == 1 and saved["audit_status"] == "reviewed"
     root, = [r for r in saved["source_snapshot"]["requirements"] if r["text"] == question]
@@ -1082,7 +1084,7 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members_
     assert 'Alice' not in encode(public)
     assert len(fits) == 2
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     assert read_answer(loop.session_id, reference) == answer
@@ -1201,7 +1203,7 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
         assert all((binding['part_id'].startswith('retained:') for row in new_contexts for binding in row['scope_bindings']))
         assert not runtime._published_product_refs(retained)['claim'] and runtime._published_quantities(retained)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None and len(calls) == 2
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     answer = read_answer(loop.session_id, reference)
     if not accept_value:
@@ -1456,7 +1458,7 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     public = build_view(answer, 'turn')[0]
     assert marker not in encode(public)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     assert read_answer(loop.session_id, reference) == answer

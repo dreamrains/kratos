@@ -196,25 +196,11 @@ def is_answer_original(path):
     # when a manifest/index was lost. This is an owned storage role, not a
     # filename classifier for user uploads or independent project sources.
     if resolved.name.casefold().startswith('answer_'):return True
-    sid=relative[0];own=sessions/sid
-    from data_agent.agent.context import get_current_context
-    current=get_current_context()
-    try:
-        if current is not None and current.session_id==sid:references=current.analysis_state.accepted_answers
-        else:
-            from data_agent.agent.analysis_state import load_analysis_state
-            references=load_analysis_state(sid).accepted_answers
-        if any(isinstance(ref,dict) and isinstance(ref.get('path'),str)
-               and (own/ref['path']).resolve()==resolved for ref in references):return True
-    except (ValueError,OSError,KeyError,TypeError):pass
-    try:
-        from data_agent.session.history import list_artifacts
-        from data_agent.session.artifact_paths import resolve_reference
-        cfg=get_config()
-        return any(isinstance(row,dict) and row.get('type')=='accepted_answer' and isinstance(row.get('path'),str)
-            and resolve_reference(row['path'],project=cfg.project_resolved,sessions=sessions,session_id=sid)==resolved
-            for row in list_artifacts(sid))
-    except (ValueError,OSError,KeyError,TypeError):return False
+    sid = relative[0]
+    from data_agent.session.history import committed_answer_refs
+
+    return any((sessions / sid / ref["path"]).resolve() == resolved
+               for ref in committed_answer_refs(sid) if isinstance(ref.get("path"), str))
 
 
 def _answer_read_scope(session_id, *, loop=None, frame=None):

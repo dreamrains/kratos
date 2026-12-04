@@ -9,6 +9,8 @@ original input values, source identity, method and failure oracles remain.
 """
 
 from __future__ import annotations
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original, _NativeProductModel
 from tests.test_trusted_publication_semantics import engine
 
@@ -463,7 +465,7 @@ class TestSuspensionFlow:
                 'confirmation_type':'scope_confirmation','blocking_reason':'需要确认分析方向'})
         assert caught.value.question=='你想分析什么方向？'
         assert len(caught.value.options)==2 and caught.value.confirmation_type=='scope_confirmation'
-        assert not loop.context.analysis_state.accepted_answers
+        assert not committed_answer_refs(loop.session_id)
 
     def test_ask_multi_question_suspension(self, clean_workspace):
         """Retain both original questions and their ordered options."""
@@ -606,7 +608,7 @@ class TestAnalysisFlowArtifacts:
         assert all(saved[k]==v for k,v in evidence.items())
         assert saved['tool_receipt_ids']==[rid] and saved['sample_size']==100
         assert saved['metrics']['analyze_time_series']['statistics']==actual['statistics']
-        assert not loop.context.analysis_state.accepted_answers
+        assert not committed_answer_refs(loop.session_id)
 
     def test_evidence_confidence_calibration(self, tmp_path, clean_workspace):
         """Self-reported high/10/p<.05 cannot replace actual independent A/B evidence."""
@@ -625,7 +627,7 @@ class TestAnalysisFlowArtifacts:
         assert saved['confidence']=='high' and saved['claim']=='差异显著' and saved['result_summary']=='p<0.05'
         assert saved['reported_statistical_details']['sample_size']==10 and saved['sample_size']==12
         assert saved['significance']['test']==actual['test'] and saved['tool_receipt_ids']==[rid]
-        assert 'confidence_auto_downgraded' not in saved and not loop.context.analysis_state.accepted_answers
+        assert 'confidence_auto_downgraded' not in saved and not committed_answer_refs(loop.session_id)
 
     def test_evidence_invalid_confidence_rejected(self, tmp_path, clean_workspace):
         """无效置信度被拒绝。"""

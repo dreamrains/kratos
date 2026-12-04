@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
@@ -88,7 +90,7 @@ def test_business_completion_consumes_actual_owned_current_effect(engine,fault,h
     # in Publisher either. Reuse the genuine producer snapshot, not old diag20.
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.service import PublicationService
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     document=deepcopy(answer['source_snapshot'])
     root=next(r for r in document['requirements'] if r.get('required_business_effects'))
     root['required_business_effects']=deepcopy(requirement['required_business_effects'])
@@ -138,7 +140,7 @@ def test_read_new_source_then_replace_keeps_original_current_business(engine):
                          {'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum'}],
         review_originals=('独立业务B计算orders总额。',))
     owner=state.active_business_requirement_id
-    prior_answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    prior_answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     path=cfg.workspace_resolved/'new.csv';path.parent.mkdir(parents=True,exist_ok=True)
     pd.DataFrame({'amount':[10,10,10]}).to_csv(path,index=False)
     from tests.test_n2_multiturn_context import ReturnAuthor
@@ -163,12 +165,12 @@ def test_read_new_source_then_replace_keeps_original_current_business(engine):
     changed=next(r for r in state.answer_requirements if r['id']==owner)
     assert changed.get('business_changes'),result
     assert all(next(r for r in state.answer_requirements if r['id']==old['id'])==old for old in other)
-    assert len(state.accepted_answers)==3,result
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert len(committed_answer_refs(state.session_id))==3,result
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert all(o['status'] in {'answered','withdrawn'} for o in answer['requirement_outcomes']),answer['requirement_outcomes']
     history=model.audit_requests[-1]['historical_delivery']
     assert not history, 'The replaced old source is readable history, not current review evidence.'
-    assert read_answer(loop.session_id,state.accepted_answers[-2])==prior_answer
+    assert read_answer(loop.session_id,committed_answer_refs(state.session_id)[-2])==prior_answer
     assert prior_answer['source_snapshot']['data_identities']!=answer['source_snapshot']['data_identities']
     from data_agent.agent.execution_control import BudgetExceeded
     previews=[r for r in state.tool_receipts if r['tool_name']=='preview_data' and r['arguments']['name']=='orders_v2']
@@ -241,11 +243,11 @@ def test_current_original_m04_missing_source_transition_is_independently_refused
             events=_events(http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':[ticket]}))
             (tmp_path/f'missing-transition-{n}.json').write_text(json.dumps(events,ensure_ascii=False),'utf-8')
             loop=manager.get(sid);state=loop.context.analysis_state
-            assert len(state.accepted_answers)==n,events[-5:]
-            answers.append(read_answer(sid,state.accepted_answers[-1]))
+            assert len(committed_answer_refs(state.session_id))==n,events[-5:]
+            answers.append(read_answer(sid,committed_answer_refs(state.session_id)[-1]))
             if n==1:
                 assert all(o['status']=='answered' for o in answers[0]['requirement_outcomes'])
-                oldref=deepcopy(state.accepted_answers[0])
+                oldref=deepcopy(committed_answer_refs(state.session_id)[0])
                 oldraw=(http_engine[1].sessions_resolved/sid/oldref['path']).read_bytes()
                 old_owner=state.active_business_requirement_id
                 old_business=deepcopy(next(r for r in state.answer_requirements if r['id']==old_owner))
@@ -286,7 +288,7 @@ def test_explicit_independent_new_business_total30_keeps_old_business_and_answer
     state=loop.context.analysis_state
     old_owner=state.active_business_requirement_id
     old_business=deepcopy(next(r for r in state.answer_requirements if r['id']==old_owner))
-    old_ref=deepcopy(state.accepted_answers[-1]);old=read_answer(loop.session_id,old_ref)
+    old_ref=deepcopy(committed_answer_refs(state.session_id)[-1]);old=read_answer(loop.session_id,old_ref)
     old_path=cfg.sessions_resolved/loop.session_id/old_ref['path'];old_raw=old_path.read_bytes()
     path=cfg.workspace_resolved/'independent30.csv';path.parent.mkdir(parents=True,exist_ok=True)
     pd.DataFrame({'date':pd.date_range('2026-09-01',periods=3),'amount':[10,10,10]}).to_csv(path,index=False)
@@ -295,8 +297,8 @@ def test_explicit_independent_new_business_total30_keeps_old_business_and_answer
         ('start_analysis',{'datasets':['independent30']}),
         ('describe_dataset',{'name':'independent30','record_count':False,'sum_columns':['amount']})], authorized_files=(path,),review_originals=('独立业务A：计算orders总额。',),
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'independent30','statistic':'sum'}])
-    assert len(state.accepted_answers)==2,result
-    fresh=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert len(committed_answer_refs(state.session_id))==2,result
+    fresh=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert all(o['status']=='answered' for o in fresh['requirement_outcomes'])
     assert state.active_business_requirement_id!=old_owner
     assert next(r for r in state.answer_requirements if r['id']==old_owner)==old_business
@@ -305,5 +307,5 @@ def test_explicit_independent_new_business_total30_keeps_old_business_and_answer
     assert old_path.read_bytes()==old_raw and read_answer(loop.session_id,old_ref)==old
     manager=AgentManager(client_factory=lambda **_:object(),auxiliary_client_factory=object)
     cold=Context().run(manager.get_or_create,session_id=loop.session_id)
-    assert read_answer(loop.session_id,cold.context.analysis_state.accepted_answers[0])==old
-    assert read_answer(loop.session_id,cold.context.analysis_state.accepted_answers[-1])==fresh
+    assert read_answer(loop.session_id,committed_answer_refs(cold.session_id)[0])==old
+    assert read_answer(loop.session_id,committed_answer_refs(cold.session_id)[-1])==fresh

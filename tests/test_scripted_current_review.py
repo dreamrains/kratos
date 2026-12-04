@@ -1,4 +1,6 @@
 """Closed fixed-author review inputs; no natural-model acceptance witness."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.component_drafts import model_product_slots
 from copy import deepcopy
 import json
@@ -239,7 +241,7 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
     raw=load_receipt_result(session_id=loop.session_id,receipt_id=program['id'])[2]
     assert raw['result_data']=={'order_count':12,'amount_sum':120.,'date_min':'2026-09-01',
                                'date_max':'2026-09-12','inclusive_days':12}
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     if case.startswith('bound_'):
         # The typed obligation anchors left with the ledger; the request root keeps its own scope.
         root,=[r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')]

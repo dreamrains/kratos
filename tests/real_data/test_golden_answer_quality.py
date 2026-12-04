@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from data_agent.session.history import committed_answer_refs
+
 import json
 import os
 from pathlib import Path
@@ -370,7 +372,8 @@ def _checked_measurement_unit(monkeypatch,answer_text,value):
     state.session_id='quality-unit';state.project_name='quality-unit'
     ref={'answer_id':'aa_exact','path':'analyses/exact.json','sha256':'sha256:'+'0'*64,
          'content_sha256':digest(answer_text)}
-    state.accepted_answers=[ref]
+    from data_agent.agent import answer_quality
+    monkeypatch.setattr(answer_quality, 'committed_answer_refs', lambda sid: [ref] if sid == state.session_id else [])
     product={'id':'actual_growth','value':value,'target':{'tool':'compare_periods','statistic':'relative_change'},
              'basis_refs':[{'receipt_id':'receipt_exact','result_path':['metrics','growth']} ]}
     answer={'body':answer_text,'source_snapshot':{'data_identities':{},'requirements':[]},'requirement_outcomes':[]}
@@ -444,7 +447,7 @@ def test_measurement_reads_normal_saved_aa_and_an_independent_original_value(eng
         product_filters=[{'kind':'claim','tool':'describe_dataset','statistic':'sum','metric':'amount'}] if selected else [],
         )
     state=loop.context.analysis_state
-    reference=deepcopy(state.accepted_answers[-1])
+    reference=deepcopy(committed_answer_refs(state.session_id)[-1])
     answer=read_answer(loop.session_id,reference)
     path=cfg.sessions_resolved/loop.session_id/reference['path']
     original=path.read_bytes()

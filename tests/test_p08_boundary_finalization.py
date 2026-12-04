@@ -4,6 +4,8 @@ M02 through the real streaming loop: explicit Python inputs/outputs or an
 original curve, D30 beyond observation, and one review of the retained boundary.
 Retired fallback prompts and fabricated claim selectors are not current owners.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 import csv
 import json
@@ -165,7 +167,7 @@ def test_m02_boundary_conclusion_finalizes_from_original_python_output(isolated_
     body=''.join(e['text'] for e in events if e.get('type')=='text_delta')
     assert body==answer['body'] and '0.1' in body and '第8至30天' in body
     # AgentLoop ends after committed text. HTTP owns turn_end/run_state.
-    assert events[-1]['type']=='text_delta' and saved['messages'][-1]['answer_ref']==loop.context.analysis_state.accepted_answers[-1]
+    assert events[-1]['type']=='text_delta' and saved['messages'][-1]['answer_ref']==committed_answer_refs(loop.session_id)[-1]
     assert not [e for e in events if e['type']=='error']
     receipts=loop.context.analysis_state.tool_receipts
     assert sum(r['tool_name']=='run_python' for r in receipts)==1

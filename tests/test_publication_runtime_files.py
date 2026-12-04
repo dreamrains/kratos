@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from data_agent.llm.client import ToolCall
 from data_agent.agent import operation_effects
 import json as _component_json
@@ -216,7 +218,7 @@ def test_normal_app_upload_load_error_preserves_prior_objects_and_never_marks_lo
     assert not any(r['tool_name'] in {'load_data','detect_data_quality'} for r in loop.context.analysis_state.tool_receipts)
     from data_agent.agent.publication.accepted_answers import read_answer
     ends=[d for e,d in events if e=='turn_end'];assert len(ends)==1,events
-    for ref in loop.context.analysis_state.accepted_answers:
+    for ref in committed_answer_refs(loop.session_id):
         answer=read_answer(loop.session_id,ref)
         assert all(row['status']!='answered' for row in answer['requirement_outcomes'])
 
@@ -1022,7 +1024,7 @@ def test_file_delivery_commit_rechecks_actual_source_after_render(engine,tool):
     record,=records
     assert record['error'],record
     assert record['before'].messages==record['after'].messages
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
 
 @pytest.mark.parametrize("fault",["omit_entry","fake_entry","changed_source","cross_session"])
@@ -1301,7 +1303,7 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
         assert json.loads(position['original_text']) == ({'report': expected} if position['path'] == ['details', 'outputs'] else {'python_clock': {position['path'][-1]: expected_input[position['path'][-1]]}})
         assert binding['receipt_id'] == rid and binding['result_sha256'] == effect['result_sha256']
         assert binding['product_sha256'] == digest(encode(effect)) and binding['content_sha256'] == digest(position['original_text'])
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
 
 @pytest.mark.parametrize('route,case', [('registry', c) for c in ('accept', 'aggregate_only', 'metadata', 'metadata_gap', 'two_sources', 'reject', 'unavailable', 'forged_slot', 'correction')] + [('direct', 'accept'), ('automatic', 'accept')])
@@ -1410,7 +1412,7 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     assert (prose in encode(public)) is accepted
     if route == 'registry':
         assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-        reference = loop.context.analysis_state.accepted_answers[-1]
+        reference = committed_answer_refs(loop.session_id)[-1]
         original_raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
         assert read_answer(loop.session_id, reference) == answer
         assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
@@ -1543,7 +1545,7 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     public, _ = build_view(answer, 'turn')
     assert ('Python程序输出：' in encode(public)) is allowed
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     assert read_answer(loop.session_id, reference) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public

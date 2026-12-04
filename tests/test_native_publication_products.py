@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import read_original_frame
 from data_agent.tools.registry import registry
 from tests.support.publication_inputs import persist_original_data
@@ -691,7 +693,7 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(core_en
     assert ('PRIVATE_DATE_Alice' in visible_text(body)) == ('PRIVATE_DATE_Alice' in date_fields)
     assert ('未获本轮披露资格' in body) == (len(date_fields) < 2)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     answer = read_answer(loop.session_id, reference)
@@ -720,7 +722,7 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(core_en
     loop.client = fixed_client(rewrite, sdk)
     loop.auxiliary_llm_client = fixed_client(rewrite, sdk)
     result = observed_turn(loop, '保留原口径与已发表结果，改写为简述，不新增计算或日期详情。')
-    newer_ref = loop.context.analysis_state.accepted_answers[-1]
+    newer_ref = committed_answer_refs(loop.session_id)[-1]
     newer = read_answer(loop.session_id, newer_ref)
     assert newer_ref != reference and all((row['status'] == 'answered' for row in newer['requirement_outcomes'])), result
     assert has_numeric_literal(newer['body'], 30)

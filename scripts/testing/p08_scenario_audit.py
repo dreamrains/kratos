@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
 from data_agent.session.history import load_canonical_history, read_session_metadata
-from data_agent.web.run_state import read_durable_run
+from data_agent.session.run_state import read_archived_run, read_durable_run
 
 # Scenario prompt prefixes (mirrors scripts/testing/p08_real_matrix_contract.json;
 # the contract file is authoritative when present, these are the offline default).
@@ -484,7 +484,7 @@ def audit_session(sdir: Path, scenario: str, actions: list[str] | None = None) -
     actions = list(actions if actions is not None else DEFAULT_ACTIONS.get(scenario, []))
     checks: list[dict] = []
 
-    run_state = read_durable_run(sdir.name, sessions_root=sdir.parent)
+    run_state = read_durable_run(sdir.name, sessions_root=sdir.parent) or read_archived_run(sdir.name, sessions_root=sdir.parent)
     meta = read_session_metadata(sdir.name, sessions_root=sdir.parent)
     messages = load_canonical_history(sdir.name, sessions_root=sdir.parent).messages
     final_text = _final_assistant_text(messages)
@@ -891,7 +891,8 @@ def audit_run_dir(run_dir: Path) -> dict:
     sessions_root = run_dir / "sessions"
     if sessions_root.exists():
         for sdir in sorted(sessions_root.iterdir()):
-            if not sdir.is_dir() or not read_durable_run(sdir.name, sessions_root=sessions_root):
+            if not sdir.is_dir() or not (read_durable_run(sdir.name, sessions_root=sessions_root)
+                                         or read_archived_run(sdir.name, sessions_root=sessions_root)):
                 continue
             scenario = authoritative.get(sdir.name) if http_path.exists() else _detect_scenario_from(sdir)
             if scenario is None:

@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Optional research records preserve bytes without acquiring execution authority."""
 import json as _component_json
@@ -137,7 +139,7 @@ def test_normal_planning_context_then_native_user_delivery_s3_planning(http_engi
     assert next((v for k, v in events if k == 'turn_end'))['status'] == ('completed' if mode == 'ok' else 'failed')
     if mode != 'ok':
         assert fired and answer is None and any((k == 'error' for k, v in events))
-        assert not ghost and (not planning_files) and (not state.accepted_answers)
+        assert not ghost and (not planning_files) and (not committed_answer_refs(state.session_id))
         assert model.calls.count(action) == 1 and (not any((r['tool_name'] == 'describe_dataset' for r in state.tool_receipts)))
         return
     assert answer['requirement_outcomes'][0]['status'] == 'answered'
@@ -242,7 +244,7 @@ def test_research_note_cold_shape_and_missing_original_never_become_facts(engine
         summary=_analysis_summary(restored);products=collect_products(restored,sid)
     assert restored.analysis_spec['id']==spec['id'] and restored.analysis_spec['method_plan']==spec['method_plan']
     assert not hasattr(restored,'analysis_plan') and 'has_plan' not in summary
-    assert not products[0] and not products[1] and not products[4] and not restored.accepted_answers
+    assert not products[0] and not products[1] and not products[4] and not committed_answer_refs(restored.session_id)
     assert all(p.read_bytes()==raw for p,raw in before.items())
     if form=='legacy_steps':assert backup.read_bytes()==original and not source.exists()
     (tmp_path/'research-note-cold.json').write_text(json.dumps(dict(route=route,form=form,summary=summary,restored=restored.to_dict(),Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')

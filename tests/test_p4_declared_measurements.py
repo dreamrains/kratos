@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.source_units import external_source_write
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_inputs import persist_original_data
@@ -126,7 +128,7 @@ def test_presentation_negation_quote_conflict_and_other_scope_never_grant_scale(
     loop, cfg, rid = declared_input(engine, declaration, column=column,accepted=False)
     assert not ConfirmationStore(cfg.sessions_resolved, loop.session_id).read_only().records
     from data_agent.agent.publication.accepted_answers import read_answer
-    saved=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    saved=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert '10%（原值 0.1）' not in saved['body']
     snapshot = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
     points, = [c for c in snapshot.as_dict()['claims'] if c['basis_refs'][0]['receipt_id'] == rid
@@ -266,7 +268,7 @@ def test_existing_reverse_confirmation_is_not_overridden_by_a_declaration(engine
 def test_typed_raw_or_unconfirmed_never_inherits_the_fraction_display_parameter(engine,scale):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_,rid=declared_input(engine,'retention保留原值，单位尚未确认。',proposal_scale=scale)
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert '10%（原值 0.1）' not in answer['body']
     claims=[claim for claim in answer['source_snapshot']['claims']
         if claim['basis_refs'][0]['receipt_id']==rid]
@@ -281,7 +283,7 @@ def test_reviewed_declaration_keeps_grade_and_exact_bytes_after_cold_refresh_and
     from data_agent.agent.context import use_agent_context
     from tests.test_shared_contract_normal_chains import _app
     loop,cfg,rid=declared_input(engine,'该retention列按0到1记比例，0.10就是10%。')
-    reference=deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    reference=deepcopy(committed_answer_refs(loop.session_id)[-1])
     answer=read_answer(loop.session_id,reference)
     assert '10%（原值 0.1）' in answer['body'] and '源单位未独立核定' in answer['body']
     original=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
@@ -317,7 +319,7 @@ def test_source_declaration_display_does_not_require_a_second_parameter_declarat
     loop,_,rid=declared_input(engine,original,scale='unknown',proposal_scale=declared)
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
     assert receipt['method_parameters']['value_scale']=='unknown'
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert shown in answer['body'] and '源单位未独立核定' in answer['body']
     assert any(claim['value']==.1 and claim['unit'] is None for claim in answer['source_snapshot']['claims'])
 
@@ -330,7 +332,7 @@ def test_optional_cumulative_curve_member_reuses_its_exact_saved_scale_verdict(e
     loop,_,rid=declared_input(engine,'该retention列按0到1记比例，0.10就是10%。',scale='unknown')
     state=loop.context.analysis_state
     original=next(message['content'] for message in loop.messages if message.get('request_id'))
-    curve_ref=deepcopy(state.accepted_answers[-1])
+    curve_ref=deepcopy(committed_answer_refs(state.session_id)[-1])
     curve_answer=read_answer(loop.session_id,curve_ref)
     visible={row['ref'] for row in accepted_render_rows(curve_answer,{'claim'},visible=True)}
     curve=next(claim for claim in curve_answer['source_snapshot']['claims']
@@ -341,7 +343,7 @@ def test_optional_cumulative_curve_member_reuses_its_exact_saved_scale_verdict(e
     counted=run(loop,ReturnAuthor(question,[('continue_analysis',{}),
         ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],
         ('continue_analysis','describe_dataset'),[],select=original,statistic='rows'),sdk,streaming=True)
-    count_ref=deepcopy(state.accepted_answers[-1])
+    count_ref=deepcopy(committed_answer_refs(state.session_id)[-1])
     count_visible={row['ref'] for row in accepted_render_rows(counted,{'claim'},visible=True)}
     count=next(claim for claim in counted['source_snapshot']['claims']
         if claim['id'] in count_visible and claim['target'].get('statistic')=='rows')
@@ -374,6 +376,6 @@ def test_optional_cumulative_curve_member_reuses_its_exact_saved_scale_verdict(e
     assert len(author.audit_requests)==1
     assert not any(part.get('purpose')=='source_scale_declaration'
                    for part in author.audit_requests[0]['parts'].values())
-    reference=deepcopy(state.accepted_answers[-1])
+    reference=deepcopy(committed_answer_refs(state.session_id)[-1])
     assert Context().run(read_answer,loop.session_id,reference)==answer
     assert read_answer(loop.session_id,curve_ref)==curve_answer

@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import verified_dispatch_original
 from tests.support.publication_inputs import persist_original_data
 """Original non-M05 capabilities through the actual public native entry.
@@ -82,8 +84,8 @@ def test_original_family_selection_reaches_receipted_delivery(engine,monkeypatch
     with measured_native_calls('family_'+tool):
         result=loop.run_turn_structured('请实际执行orders的'+tool+'，完整交付结果及限制。')
     state=loop.context.analysis_state
-    assert state.accepted_answers,result
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert committed_answer_refs(state.session_id),result
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert all(r['status']=='answered' for r in answer['requirement_outcomes']),answer
     receipt=next(r for r in state.tool_receipts if r['tool_name']==tool)
     dispatch,_ = verified_dispatch_original(loop,receipt)

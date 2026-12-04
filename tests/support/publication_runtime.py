@@ -981,7 +981,7 @@ def native_http_turn(model, session_id, content):
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.web.run_state import read_durable_run
+    from data_agent.session.run_state import read_durable_run
     import json
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config['agent_manager']=manager

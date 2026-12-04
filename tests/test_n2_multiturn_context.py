@@ -1,4 +1,6 @@
 """Capture ordinary and corrective input at the SDK boundary."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import declare_review_original
@@ -146,7 +148,7 @@ def run(loop, author, requests, *, streaming):
     for declared in getattr(loop.client, 'review_originals',
                             getattr(loop.client, 'fixture_review_originals', ())) or ():
         declare_review_original(author, original=declared)
-    prior = {row['answer_id'] for row in loop.context.analysis_state.accepted_answers}
+    prior = {row['answer_id'] for row in committed_answer_refs(loop.session_id)}
     loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
     if streaming:
         declare_review_original(loop,original=author.original)
@@ -157,7 +159,7 @@ def run(loop, author, requests, *, streaming):
         result = loop.run_turn_structured(author.original)
         assert not result.execution_notice, result
     assert loop._accepted_answer is not None, loop.messages[-3:]
-    fresh = [row for row in loop.context.analysis_state.accepted_answers if row['answer_id'] not in prior]
+    fresh = [row for row in committed_answer_refs(loop.session_id) if row['answer_id'] not in prior]
     assert len(fresh) == 1, 'The current original must commit its own AcceptedAnswer.'
     assert loop._accepted_answer['turn_id'] == loop._publication_turn_id
     return deepcopy(loop._accepted_answer)
@@ -212,10 +214,10 @@ def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(eng
         return run(loop, MeasurementAuthor(question,statistic,operation), requests, streaming=True)
 
     count_answer=publish(A,COUNT,'rows')
-    count_ref=deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    count_ref=deepcopy(committed_answer_refs(loop.session_id)[-1])
     published = publish(C,SUM,'sum')
     state = loop.context.analysis_state
-    ref = deepcopy(state.accepted_answers[-1])
+    ref = deepcopy(committed_answer_refs(state.session_id)[-1])
     receipts = [r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
     assert len(receipts)==2 and receipts[0]['request_requirement_id']!=receipts[1]['request_requirement_id']
     old_sum, = [c for c in published['source_snapshot']['claims'] if c['target'].get('statistic')=='sum'
@@ -280,7 +282,7 @@ def test_c06_exact_readback_rejects_wrong_answer_member_or_current_origin(engine
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}],
         )
     state=loop.context.analysis_state
-    reference=deepcopy(state.accepted_answers[-1])
+    reference=deepcopy(committed_answer_refs(state.session_id)[-1])
     answer=read_answer(loop.session_id,reference)
     owner=next(root for root in state.answer_requirements if root.get('request_root'))
     member,=[claim['id'] for claim in answer['source_snapshot']['claims']
@@ -361,7 +363,7 @@ def test_short_reference_among_two_saved_businesses(engine, tmp_path, ambiguous)
         run(loop, ReturnAuthor(question, [start, action],
             ('start_analysis', 'describe_dataset'), [], statistic=statistic), requests, streaming=True)
     state = loop.context.analysis_state
-    older, newest = deepcopy(state.accepted_answers)
+    older, newest = deepcopy(committed_answer_refs(state.session_id))
     older_answer = read_answer(loop.session_id, older)
     newest_answer = read_answer(loop.session_id, newest)
     assert {c['value'] for c in older_answer['source_snapshot']['claims']
@@ -386,7 +388,7 @@ def test_short_reference_among_two_saved_businesses(engine, tmp_path, ambiguous)
     if ambiguous:
         card, = [e for e in events if e['type'] == 'suspended']
         assert {option['label'] for option in card['options']} == {A, AMOUNT}
-        assert state.accepted_answers == [older, newest]
+        assert committed_answer_refs(state.session_id) == [older, newest]
         assert not [r for r in requests[offset:] if r['purpose'] == 'publication_review']
         assert not state.tool_receipts[before:]
         author.actions.insert(0, ('continue_analysis', {}))
@@ -400,7 +402,7 @@ def test_short_reference_among_two_saved_businesses(engine, tmp_path, ambiguous)
     assert [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'] == receipts
     fresh = state.tool_receipts[before:]
     assert [r['tool_name'] for r in fresh] == ['continue_analysis']
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     delivery, = [row for row in answer['render_trace'] if row['kind'] == 'continuation']
     assert delivery['answer_ref'] == older and answer['body']
     audit, = [r for r in requests[offset:] if r['purpose'] == 'publication_review']
@@ -435,7 +437,7 @@ def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, int
             (AMOUNT, [start, COUNT], 'rows')):
         run(loop, ReturnAuthor(original, actions, ('start_analysis', 'continue_analysis', 'describe_dataset'),
             [], statistic=statistic), requests, streaming=True)
-    count_ref, sum_ref, _ = deepcopy(state.accepted_answers)
+    count_ref, sum_ref, _ = deepcopy(committed_answer_refs(state.session_id))
     owner, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text'] == A]
     follow = ('请重述这个业务之前给出的 amount 合计，保留原口径。' if preserve_scope
               else '沿用这个业务已经发布的 amount 合计。')
@@ -455,7 +457,7 @@ def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, int
     events = list(loop.resume_turn_streaming(card['confirmation_id'], owner['id'],
                   expected_version=card['version'], idempotency_key='read-exact-sum'))
     assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     audit, = [r for r in requests[offset:] if r['purpose'] == 'publication_review']
     view = json.loads(audit['messages'][-1]['content'])
     delivery, = view['historical_delivery']
@@ -488,7 +490,7 @@ def test_distinct_originals_do_not_reuse_a_business_choice(engine, tmp_path):
         run(loop, ReturnAuthor(question, [('start_analysis', {'datasets':['orders']}), action],
             ('start_analysis','describe_dataset'), [], statistic=statistic), requests, streaming=True)
     state = loop.context.analysis_state
-    originals = deepcopy(state.accepted_answers)
+    originals = deepcopy(committed_answer_refs(state.session_id))
     old_answers = [read_answer(loop.session_id, ref) for ref in originals]
     measurements = [r['id'] for r in state.tool_receipts if r['tool_name']=='describe_dataset']
     card_ids = []
@@ -507,7 +509,7 @@ def test_distinct_originals_do_not_reuse_a_business_choice(engine, tmp_path):
         resumed = list(loop.resume_turn_streaming(card['confirmation_id'], owner['id'],
             expected_version=card['version'], idempotency_key='select-'+str(len(card_ids))))
         assert not [e for e in resumed if e['type'] in {'error','suspended'}], resumed
-        answer = read_answer(loop.session_id, state.accepted_answers[-1])
+        answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
         assert [r['answer_ref'] for r in answer['render_trace'] if r['kind']=='continuation'] == [expected]
         assert len([r for r in requests[offset:] if r['purpose']=='publication_review']) == 1
     assert len(set(card_ids)) == 2
@@ -536,7 +538,7 @@ def test_cumulative_readback_keeps_both_precise_answers_after_cold_load(engine, 
                                  ('continue_analysis', 'describe_dataset'), [])
     second_author.fixed_compaction_text = '已报告 orders 实际记录数12；来源、方法及限制保留在准确原件中。'
     second = run(warm, second_author, sdk, streaming=True)
-    earlier = deepcopy(warm.context.analysis_state.accepted_answers)
+    earlier = deepcopy(committed_answer_refs(warm.session_id))
     assert len(earlier) == 3
     refs = [earlier[0], earlier[2]]
     assert [read_answer(warm.session_id, ref) for ref in refs] == [first, second]
@@ -566,7 +568,7 @@ def test_cumulative_readback_keeps_both_precise_answers_after_cold_load(engine, 
         refresh = http.get('/api/sessions/' + sid).get_json()
     loop = cold.get(sid)
     assert loop is not warm
-    accepted = deepcopy(loop.context.analysis_state.accepted_answers)
+    accepted = deepcopy(committed_answer_refs(loop.session_id))
     result = read_answer(sid, accepted[-1])
     receipts = loop.context.analysis_state.tool_receipts
     new_receipts = receipts[len(before):]
@@ -709,7 +711,7 @@ def test_reply_candidates_and_exact_evidence_open_only_selected_history(engine, 
     sdk = []
     original = run(loop, ReturnAuthor(A, [('start_analysis', {'datasets':['orders']}), COUNT],
         ('start_analysis', 'describe_dataset'), [], statistic='rows'), sdk, streaming=True)
-    first = loop.context.analysis_state.accepted_answers[-1]
+    first = committed_answer_refs(loop.session_id)[-1]
     # Reset actual open counters before an independent topic. The latest analysis
     # remains discoverable on the main SDK even if it is never selected.
     opened = []
@@ -783,7 +785,7 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
         run(loop, ReturnAuthor(original, actions,
             ('start_analysis', 'describe_dataset'), [], statistic='rows'), requests, streaming=True)
         owner, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text']==original]
-        originals[name] = (original, owner, deepcopy(state.accepted_answers[-1]))
+        originals[name] = (original, owner, deepcopy(committed_answer_refs(state.session_id)[-1]))
     original, owner, reference = originals['丙']
     if switch_attachment:
         from tests.test_upload_object_binding import _single_business_publish, _single_business_upload
@@ -799,7 +801,7 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
         run(loop, ReturnAuthor(unrelated, [('start_analysis', {'datasets': ['orders']}), COUNT],
                                ('start_analysis', 'describe_dataset'), [], statistic='rows'),
             requests, streaming=True)
-        oversized = state.accepted_answers[-1]['answer_id']
+        oversized = committed_answer_refs(state.session_id)[-1]['answer_id']
     offset = len(requests)
     # The named source is necessary context, even when the independent C14 vote denies calculation.
     run(loop, ReturnAuthor(question, [('continue_analysis', {})], ('continue_analysis',), [],
@@ -1337,12 +1339,12 @@ def test_history_selection_uses_exact_members_not_cumulative_keywords(engine, tm
     sdk = []
     first = run(loop, ReturnAuthor(A, [('start_analysis', {'datasets': ['orders']}), COUNT],
                 ('start_analysis', 'describe_dataset'), [], statistic='rows'), sdk, streaming=True)
-    first_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    first_ref = deepcopy(committed_answer_refs(loop.session_id)[-1])
     second_question = C if permit_optional else AMOUNT
     operation = ('continue_analysis', {}) if permit_optional else ('start_analysis', {'datasets': ['orders']})
     second = run(loop, ReturnAuthor(second_question, [operation, SUM],
                  (operation[0], 'describe_dataset'), [], statistic='sum'), sdk, streaming=True)
-    second_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    second_ref = deepcopy(committed_answer_refs(loop.session_id)[-1])
     def published(answer, statistic):
         visible = {row['ref'] for row in accepted_render_rows(answer, {'claim'}, visible=True)}
         return next(claim for claim in answer['source_snapshot']['claims']
@@ -1395,7 +1397,7 @@ def test_history_selection_uses_exact_members_not_cumulative_keywords(engine, tm
     assert (first_ref['answer_id'] in links) == (select_optional and permit_optional)
     assert read_answer(loop.session_id, first_ref) == first
     assert read_answer(loop.session_id, second_ref) == second
-    combined_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    combined_ref = deepcopy(committed_answer_refs(loop.session_id)[-1])
     assert read_answer(loop.session_id, combined_ref)['body'] == combined['body']
     assert read_answer(loop.session_id, combined_ref)['render_trace'] == combined['render_trace']
     from data_agent.agent.publication.answer_source import _baseline_expected_views

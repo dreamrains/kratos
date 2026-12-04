@@ -1,4 +1,6 @@
 """Local contracts of the approved composition replacement; no natural sign-off."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
@@ -131,7 +133,7 @@ def test_partial_six_source_explanation_is_completed_without_recomputing_facts_o
             metric=complete_comparison_metrics(claim,old['source_snapshot']['claims'])['amount']
             assert [metric[key] for key in ('period_a','period_b','diff','change_pct')]==[10*number,11*number,number,10]
             assert [metric['observation'][key]['source_rows'] for key in ('period_a','period_b')]==[1,1]
-        ref=deepcopy(loop.context.analysis_state.accepted_answers[-1])
+        ref=deepcopy(committed_answer_refs(loop.session_id)[-1])
         old_path=http_engine[1].sessions_resolved/sid/ref['path'];old_bytes=old_path.read_bytes()
         chart_bytes={row['id']:(http_engine[1].sessions_resolved/sid/row['path']).read_bytes() for row in old['artifact_refs']}
         assert all(row['sha256']=='sha256:'+hashlib.sha256(chart_bytes[row['id']]).hexdigest() for row in old['artifact_refs'])

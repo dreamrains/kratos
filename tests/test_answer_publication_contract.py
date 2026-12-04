@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
@@ -66,7 +68,7 @@ def test_ac04_reply_projection_keeps_exact_publication_binding(engine):
         assert persist_component_answer(loop,{"role":"assistant"},body) is None
         bodies.append(body)
     replies=assistant_replies(loop.messages,loop.session_id)
-    refs=loop.context.analysis_state.accepted_answers
+    refs=committed_answer_refs(loop.session_id)
     assert len(replies)==2 and len(refs)==2 and refs[0]["answer_id"]!=refs[1]["answer_id"]
     assert [r["content"] for r in replies]==bodies
     assert [r["answer_ref"] for r in replies]==refs
@@ -84,12 +86,12 @@ def test_ac04_same_snapshot_answer_is_idempotent_and_revision_gets_new_binding(e
     assert component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(raw).get('sections', []))==(first,None) and loop._accepted_answer["answer_id"]==identity
     assert persist_component_answer(loop,{"role":"assistant"},first) is None
     assert persist_component_answer(loop,{"role":"assistant"},first) is None
-    assert len(loop.context.analysis_state.accepted_answers)==1
+    assert len(committed_answer_refs(loop.session_id))==1
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     revised,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(draft(component_snapshot(loop))).get('sections', []));assert error is None
     assert loop._accepted_answer["answer_id"]!=identity
     assert persist_component_answer(loop,{"role":"assistant"},revised) is None
-    assert len(loop.context.analysis_state.accepted_answers)==2
+    assert len(committed_answer_refs(loop.session_id))==2
 
 
 def test_ac05_artifact_write_failure_does_not_commit_packet(engine,monkeypatch):
@@ -106,7 +108,7 @@ def test_ac05_artifact_write_failure_does_not_commit_packet(engine,monkeypatch):
     monkeypatch.setattr(history,"_write_json_atomic",fail)
     with pytest.raises(OSError,match='disk full'):
         persist_component_answer(loop,{"role":"assistant"},body)
-    assert load_canonical_history(loop.session_id)==before and not loop.context.analysis_state.accepted_answers
+    assert load_canonical_history(loop.session_id)==before and not committed_answer_refs(loop.session_id)
 
 
 def test_ac05_session_save_failure_rolls_back_public_reply_and_packet(engine,monkeypatch):
@@ -122,7 +124,7 @@ def test_ac05_session_save_failure_rolls_back_public_reply_and_packet(engine,mon
     monkeypatch.setattr(history,"save_session",lambda *a,**k:(_ for _ in ()).throw(OSError("save failed")))
     with pytest.raises(OSError,match='save failed'):
         persist_component_answer(loop,{"role":"assistant"},body)
-    assert load_canonical_history(loop.session_id)==before and not loop.context.analysis_state.accepted_answers
+    assert load_canonical_history(loop.session_id)==before and not committed_answer_refs(loop.session_id)
     assert not [m for m in loop.messages if m.get("answer_ref")]
 
 
@@ -272,7 +274,7 @@ def test_a_completely_empty_draft_cannot_complete_on_review_accept_alone(engine)
     request(loop, "计算当前记录数",
             {"kind": "measurement", "scope": {"datasets": ["orders"], "quantity": "rows"}})
     execute(loop, "describe_dataset", {"name": "orders"})
-    before = len(loop.context.analysis_state.accepted_answers)
+    before = len(committed_answer_refs(loop.session_id))
 
     # An entirely empty terminal never becomes a saved answer.
     for empty in ("", "   ", chr(10) * 2 + chr(9) + " "):
@@ -290,7 +292,7 @@ def test_a_completely_empty_draft_cannot_complete_on_review_accept_alone(engine)
         # no content for review to accept, so it cannot settle as answered.
         body = getattr(prepared, "body", "") or ""
         assert not body.strip(), empty
-    assert len(loop.context.analysis_state.accepted_answers) == before, \
+    assert len(committed_answer_refs(loop.session_id)) == before, \
         "an empty draft must not add an accepted answer"
 
 
@@ -333,7 +335,7 @@ def test_accepting_a_request_cannot_publish_a_withheld_only_answer(engine):
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and body.strip() and wrong not in body
     assert runtime.commit(loop, {'role': 'assistant', 'content': body}, body) is None
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     review, = reviews
     assert wrong in review['rendered_candidate'] and {p['kind'] for p in review['parts'].values()} == {'text', 'request'}
     assert answer['body'] == body and answer['audit_status'] == 'incomplete'
@@ -362,4 +364,4 @@ def test_a_draft_with_a_real_selected_product_still_completes(engine):
     assert error is None, error
     assert body.strip(), "a product-backed draft must have content"
     assert persist_component_answer(loop, {"role": "assistant"}, body) is None
-    assert loop.context.analysis_state.accepted_answers, "the legal path still saves"
+    assert committed_answer_refs(loop.session_id), "the legal path still saves"

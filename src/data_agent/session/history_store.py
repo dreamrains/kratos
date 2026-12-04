@@ -5,6 +5,9 @@ from pathlib import Path
 import sqlite3
 
 
+_UNSET = object()
+
+
 class StaleHistoryWrite(RuntimeError):
     """The caller no longer owns the canonical revision or active attempt."""
 
@@ -35,9 +38,9 @@ def _read(root):
 def _write(root):
     root.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(_database(root), timeout=15)) as connection:
-        with connection:
-            connection.execute("PRAGMA synchronous=FULL")
-            connection.execute("BEGIN IMMEDIATE")
+        connection.execute("PRAGMA synchronous=FULL")
+        connection.execute("BEGIN IMMEDIATE")
+        try:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 connection.execute("""
@@ -62,8 +65,22 @@ def _write(root):
                         session_id TEXT PRIMARY KEY, summary TEXT NOT NULL
                     )
                 """)
-                connection.execute("PRAGMA user_version=2")
+            if version < 3:
+                connection.execute("""
+                    CREATE TABLE requests (
+                        client_key TEXT PRIMARY KEY,
+                        session_id TEXT NOT NULL,
+                        request_id TEXT NOT NULL UNIQUE,
+                        input_sha256 TEXT NOT NULL,
+                        state TEXT
+                    )
+                """)
+                connection.execute("PRAGMA user_version=3")
             yield connection
+            connection.commit()
+        except BaseException:
+            connection.rollback()
+            raise
 
 
 def _metadata(connection, session_id):
@@ -86,6 +103,29 @@ def read_history(root, session_id):
             "SELECT payload FROM messages WHERE session_id = ? ORDER BY ordinal", (session_id,)
         )
         return metadata, [json.loads(row[0]) for row in rows]
+
+
+def read_reply_rows(root, session_id, reply_id):
+    with _read(root) as connection:
+        if connection is None:
+            return []
+        rows = connection.execute("""
+            SELECT payload FROM messages WHERE session_id = ?
+              AND json_extract(payload, '$.reply_id') = ? ORDER BY ordinal
+        """, (session_id, reply_id))
+        return [json.loads(row[0]) for row in rows]
+
+
+def read_answer_rows(root, session_id):
+    with _read(root) as connection:
+        if connection is None or _metadata(connection, session_id) is None:
+            return None
+        rows = connection.execute("""
+            SELECT payload FROM messages WHERE session_id = ?
+              AND (json_type(payload, '$.answer_ref') = 'object'
+                   OR json_type(payload, '$.canonical_transcript') = 'object') ORDER BY ordinal
+        """, (session_id,))
+        return [json.loads(row[0]) for row in rows]
 
 
 def read_model_context(root, session_id):
@@ -136,21 +176,54 @@ def read_run(root, session_id):
         return _run(connection, session_id) if connection is not None else None
 
 
+def bind_request(root, *, key, session_id, proposed_session, proposed_request, input_sha256):
+    with _write(root) as connection:
+        row = connection.execute(
+            "SELECT session_id, request_id, input_sha256 FROM requests WHERE client_key = ?", (key,)
+        ).fetchone()
+        if row:
+            saved_session, request, saved_input = row
+            if (session_id is not None and session_id != saved_session) or input_sha256 != saved_input:
+                raise StaleHistoryWrite("The client request key is already bound to a different input.")
+            return saved_session, request
+        if (_metadata(connection, proposed_session) or {}).get("deleted"):
+            raise StaleHistoryWrite("The session has been deleted.")
+        connection.execute("INSERT INTO requests VALUES (?, ?, ?, ?, NULL)",
+                           (key, proposed_session, proposed_request, input_sha256))
+        return proposed_session, proposed_request
+
+
+def read_request_state(root, session_id, request_id):
+    with _read(root) as connection:
+        if connection is None or connection.execute("PRAGMA user_version").fetchone()[0] < 3:
+            return None
+        row = connection.execute(
+            "SELECT state FROM requests WHERE session_id = ? AND request_id = ?", (session_id, request_id)
+        ).fetchone()
+        return json.loads(row[0]) if row and row[0] else None
+
+
 def _put_run(connection, session_id, state):
     connection.execute("""
         INSERT INTO runs (session_id, state) VALUES (?, ?)
         ON CONFLICT (session_id) DO UPDATE SET state = excluded.state
     """, (session_id, _dump(state)))
+    connection.execute("""
+        UPDATE requests SET state = ? WHERE session_id = ? AND request_id = ?
+          AND (state IS NULL OR json_extract(state, '$.answer_id') IS NULL)
+    """, (_dump(state), session_id, state.get("request_id")))
 
 
-def write_run(root, session_id, state, *, expected_attempt, expected_status=None):
+def write_run(root, session_id, state, *, expected_attempt, expected_status=None, expected_request=_UNSET):
     with _write(root) as connection:
         if (_metadata(connection, session_id) or {}).get("deleted"):
             raise StaleHistoryWrite("The session has been deleted.")
         previous = _run(connection, session_id)
-        if previous and previous.get("turn_id") != expected_attempt:
+        if (previous or {}).get("turn_id") != expected_attempt:
             raise StaleHistoryWrite("The active attempt changed before writing run state.")
-        if previous and expected_status is not None and previous.get("status") != expected_status:
+        if expected_request is not _UNSET and (previous or {}).get("request_id") != expected_request:
+            raise StaleHistoryWrite("The active request changed before writing run state.")
+        if expected_status is not None and (previous or {}).get("status") != expected_status:
             raise StaleHistoryWrite("The run status changed before recovery.")
         if (previous and previous.get("turn_id") == state["turn_id"] and previous.get("answer_id")
                 and previous.get("status") == "completed"):
@@ -166,13 +239,18 @@ def replace_history(root, session_id, metadata, messages, expected, *, replace_f
             raise StaleHistoryWrite("The session has been deleted.")
         if previous is None and metadata.get("forked_from"):
             parent = _metadata(connection, metadata["forked_from"])
-            if parent and parent.get("deleted"):
+            if not parent or parent.get("deleted"):
                 raise StaleHistoryWrite("The parent was deleted before saving the branch.")
+            boundary = metadata["branch_boundary"]
+            if (parent["history_revision"], parent["history_sha256"]) != (
+                    boundary["parent_revision"], boundary["parent_sha256"]):
+                raise StaleHistoryWrite("The parent history changed before saving the branch.")
         if previous is not None and (previous["history_revision"], previous["history_sha256"]) != expected:
             raise StaleHistoryWrite("Canonical history changed before the SQLite write.")
         if completed_run is not None:
             active = _run(connection, session_id)
-            if not active or active.get("turn_id") != completed_run["turn_id"] or active.get("status") != "running":
+            if (not active or active.get("turn_id") != completed_run["turn_id"]
+                    or active.get("request_id") != completed_run["request_id"] or active.get("status") != "running"):
                 raise StaleHistoryWrite("The attempt no longer owns publication.")
         if previous is not None and "source_delivery" in previous:
             # The closed-request writer can advance without changing the message revision.

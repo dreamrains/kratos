@@ -706,6 +706,8 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     return snapshot
 
 
+from data_agent.session.history import committed_answer_refs
+
 from copy import deepcopy
 from data_agent.agent.publication.contracts import ContractError, encode
 
@@ -909,7 +911,7 @@ def snapshot_for_turn(loop, *, with_baselines=False, offer_rewrites=False,
     state = loop.context.analysis_state
     if current_request_root(state, loop.messages) is None:
         raise ContractError('request_origin', '当前请求没有唯一规范原问。')
-    history = load_canonical_history(loop.session_id)
+    history = load_canonical_history(loop.session_id, materialize_answers=False)
     root = current_request_root(state, history.messages)
     if root is None:
         raise ContractError('request_origin', '当前请求没有唯一规范原问。')
@@ -952,7 +954,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     if rewrite_selection:
         ref = rewrite_selection['answer_ref']
         read_paths.add((ref['path'], ref['sha256'].removeprefix('sha256:')))
-    offered = {ref['answer_id']: ref for ref in state.accepted_answers}
+    offered = {ref['answer_id']: ref for ref in committed_answer_refs(state.session_id)}
     pinned = rewrite_source[:2] if rewrite_source is not None else None
 
     def read_original(ref):
@@ -1291,7 +1293,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     receipt_ids.update(g['receipt_id'] for g in gaps if g.get('receipt_id') in native_checks)
     receipt_digests = {r['id']: digest(encode(r)) for r in state.tool_receipts if r.get('id') in receipt_ids}
     admissions = product_admissions(projected, available)
-    if not _same_metadata_scope(metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id))):
+    if not _same_metadata_scope(metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id, materialize_answers=False))):
         raise ContractError('stale_answer_baseline','构造期间原答元数据选择已变化。')
     from .facts import execution_parameter_texts
     from .presentation_scope import product_detail_paths, quantity_reference_ids
@@ -1420,7 +1422,7 @@ class _PublicationArtifactsChanged(ContractError):
         self.invalid = invalid
 
 def _verify_publication_products(loop, host, read):
-    if not _same_metadata_scope(read.metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id))):
+    if not _same_metadata_scope(read.metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id, materialize_answers=False))):
         raise ContractError('stale_answer_baseline','提交前原答元数据选择已变化。')
     from data_agent.agent.publication.source_archives import load_filter_historical_basis
     from data_agent.agent.operation_effects import _operation_effect
@@ -1462,7 +1464,7 @@ def _verify_publication_products(loop, host, read):
         producer_products={rid: read.native_checks[rid].claims for rid in read.receipt_digests
                            if rid in read.native_checks and rid not in historical}, invalid=invalid)
     verify_publication_source_trust(state, read.rows,metadata_selection=read.metadata_selection)
-    if not _same_metadata_scope(read.metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id))):
+    if not _same_metadata_scope(read.metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id, materialize_answers=False))):
         raise ContractError('stale_answer_baseline','来源复核期间原答元数据选择已变化。')
     if invalid:
         raise _PublicationArtifactsChanged(invalid)

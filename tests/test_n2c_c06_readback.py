@@ -6,6 +6,8 @@ sum 180) into review.  The structured proposal owns the read set; without it
 the host keeps a named gap and asks for the legal readback shape, and the
 runtime does not fall back to the full prior projection.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import json
@@ -42,7 +44,7 @@ def deliver_count_and_sum(loop):
         run(loop, ReturnAuthor(original, actions,
                                ('start_analysis', 'continue_analysis', 'describe_dataset'),
                                [], statistic=statistic), requests, streaming=True)
-    count_ref, sum_ref = deepcopy(state.accepted_answers)
+    count_ref, sum_ref = deepcopy(committed_answer_refs(state.session_id))
     return requests, count_ref, sum_ref
 
 
@@ -67,7 +69,7 @@ def test_missing_readback_is_refused_and_old_members_do_not_expand(engine):
     author, result = publish_followup(loop, requests, FOLLOW, [('continue_analysis', {})])
 
     # The host keeps a named gap with the legal shape instead of guessing.
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     published = {c['value'] for c in answer['source_snapshot']['claims']
                  if c['id'] in {t.get('ref') for t in answer['render_trace']
                                 if t.get('disposition') == 'accepted'}
@@ -94,7 +96,7 @@ def test_explicit_readback_publishes_only_the_sum_and_its_exact_answer(engine):
     author, result = publish_followup(loop, requests, FOLLOW, [sum_readback(loop,sum_ref)])
 
     assert 'prior_measurement_readback_required' not in _issues(loop).values()
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     review, = [row for row in requests[offset:] if row['purpose'] == 'publication_review']
     view = json.loads(review['messages'][-1]['content'])
     delivery, = view['historical_delivery']
@@ -113,6 +115,6 @@ def test_explicit_cumulative_request_keeps_both_precise_members(engine):
     author, result = publish_followup(loop, requests, CUMULATIVE, [('continue_analysis', {})])
 
     assert 'prior_measurement_readback_required' not in _issues(loop).values()
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     values = {c['value'] for c in answer['source_snapshot']['claims']}
     assert {12, 180} <= values, answer['source_snapshot']['claims']

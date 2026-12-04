@@ -24,7 +24,7 @@ def selected_baseline_metadata(loop, frame, baseline, answer_ref, *, native_read
     context = loop.context
     state = context.analysis_state
     from data_agent.agent.publication.answer_source import rewrite_original_targets
-    history = load_canonical_history(loop.session_id)
+    history = load_canonical_history(loop.session_id, materialize_answers=False)
     roots = rewrite_original_targets(loop, history, baseline['source_requirement_ids'])
     history_digest = history.sha256 if native_read else frame.history_digest
     proof = {'selection_kind': 'response', 'session_id': loop.session_id, 'request_id': frame.request_id,
@@ -34,7 +34,7 @@ def selected_baseline_metadata(loop, frame, baseline, answer_ref, *, native_read
         yield deepcopy(proof)
         _validate_baseline_metadata_origin(loop, frame, native_read=native_read)
         if (loop.context is not context or context.analysis_state is not state
-                or load_canonical_history(loop.session_id).sha256 != history_digest):
+                or load_canonical_history(loop.session_id, materialize_answers=False).sha256 != history_digest):
             raise ContractError('stale_answer_baseline', '选择期间原上下文或规范请求已变化。')
     except ContractError as error:
         try:
@@ -108,7 +108,7 @@ class RequestFrame:
     @classmethod
     def capture(cls, loop, *, tools=None, _contracts=_tool_contract_fingerprints):
         from data_agent.tools.registry import registry
-        history = load_canonical_history(loop.session_id)
+        history = load_canonical_history(loop.session_id, materialize_answers=False)
         view = getattr(loop, "_publication_request_view", {})
         sources = loop.context.workspace._publication_source_identities()
         loop._frame_written_sources = set()
@@ -155,7 +155,7 @@ class RequestFrame:
         if not any(reference == f'original_{i}' and row == candidate for i, candidate in enumerate(original)):
             raise ContractError('scope_amendment_origin','具名变更须选择本次实际提供的同业务旧原请求。',
                 path=['original_ref'],fault_scope='call',recoverability='correct_proposal')
-        _owned_request_requirements._verify_request_spans(loop.session_id, history or load_canonical_history(loop.session_id), [row])
+        _owned_request_requirements._verify_request_spans(loop.session_id, history or load_canonical_history(loop.session_id, materialize_answers=False), [row])
         return deepcopy(row)
 
     def visible_refs(self):
@@ -238,7 +238,7 @@ class RequestFrame:
         if row is None or row.get('business_id')!=business_id:
             raise ContractError('request_scope_ref','撤回须选择本次实际提供的同业务原追问。',
                 path=['scope','source_request'],fault_scope='call',recoverability='correct_proposal')
-        history = load_canonical_history(loop.session_id)
+        history = load_canonical_history(loop.session_id, materialize_answers=False)
         current = _owned_request_context.current_request_message(loop.session_id, history.messages).get('request_id')
         if _owned_request_requirements._prior_request_rows(loop.context.analysis_state, current, selected=row['id']) != [row]:
             raise ContractError('stale_request_scope','原追问已变化、撤回或不再属于当前业务。')
@@ -285,7 +285,7 @@ class RequestFrame:
                 [r for r in loop.context.analysis_state.answer_requirements
                  if r.get('lifecycle_status') == 'active'])) != committed[:2]:
             raise ContractError("stale_request_frame", "请求期间需求发生未声明变化。")
-        if load_canonical_history(loop.session_id).sha256 != self.history_digest:
+        if load_canonical_history(loop.session_id, materialize_answers=False).sha256 != self.history_digest:
             raise ContractError("stale_request_frame", "请求期间原消息或需求发生未声明变化。")
         import json
         current = loop.context.workspace._publication_source_identities()
@@ -388,7 +388,7 @@ def _stage_rewrite(loop, frame, selection, view, products):
              and material.get('body_sha256') == digest(original['body'])))
     if not material_matches:
         raise ContractError('answer_source_read_required', '改写正文须依据本次提供的准确原答材料和范围。')
-    history = load_canonical_history(loop.session_id)
+    history = load_canonical_history(loop.session_id, materialize_answers=False)
     from data_agent.agent.publication.answer_source import rewrite_original_targets
     roots = rewrite_original_targets(loop, history, baseline['source_requirement_ids'])
     state = loop.context.analysis_state

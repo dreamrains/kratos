@@ -3,6 +3,8 @@
 These are bounded host-contract tests. They do not certify natural model
 semantics or replace the independent HTTP/SDK acceptance chain.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication import runtime as _publication_owner
@@ -46,9 +48,9 @@ def binding_case(engine, tmp_path, upload_count=1, user=None, build_card=True, f
         f'分析 {name}.csv。统计 {name}.csv 的 amount 合计。' for name in initial)
     declare_review_original(loop, original=request)
     original = loop.run_turn_structured(request)
-    assert original.content and len(loop.context.analysis_state.accepted_answers) == 1
+    assert original.content and len(committed_answer_refs(loop.session_id)) == 1
     from data_agent.agent.publication.accepted_answers import read_answer
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[0])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[0])
     selected = {p['ref'] for p in answer['render_trace'] if p['kind'] == 'claim' and p['disposition'] == 'accepted'}
     sums = [c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in selected]
     assert sorted(sums) == ([10, 20] if upload_count == 2 else [10])
@@ -96,7 +98,7 @@ def test_object_selection_records_only_and_selected_other_preserves_original_m06
     from data_agent.session.uploads import validate_upload_object_binding_candidate
     loop, _, _, candidate, tickets = binding_case(engine, tmp_path)
     state = loop.context.analysis_state
-    original_ref = deepcopy(state.accepted_answers[0])
+    original_ref = deepcopy(committed_answer_refs(state.session_id)[0])
     original_answer = read_answer(loop.session_id, original_ref)
     before = {name: deepcopy(loop.context.workspace._publication_data_identity(name)) for name in ['m06_promo', 'other']}
     receipts = deepcopy(state.tool_receipts)
@@ -178,7 +180,7 @@ def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(e
     state = loop.context.analysis_state
     owner = next(r for r in state.answer_requirements if r['id'] == state.active_business_requirement_id)
     owner_id = owner['id']
-    original_ref = deepcopy(state.accepted_answers[0])
+    original_ref = deepcopy(committed_answer_refs(state.session_id)[0])
     original_answer = read_answer(loop.session_id, original_ref)
     original_bytes = (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes()
     mappings = list(zip(tickets, ['m06_promo', 'other']))
@@ -237,7 +239,7 @@ def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption
     before = deepcopy(loop.context.workspace._publication_source_identities())
     original_workspace_dir = cfg.workspace_dir
     original_permission_root = cfg.project_resolved.resolve()
-    original_answer_path = cfg.sessions_resolved / loop.session_id / loop.context.analysis_state.accepted_answers[0]['path']
+    original_answer_path = cfg.sessions_resolved / loop.session_id / committed_answer_refs(loop.session_id)[0]['path']
     original_files = {original_answer_path: original_answer_path.read_bytes(), tickets[0].path: tickets[0].path.read_bytes()}
     if boundary == 'new_request':
         previous_uploads = deepcopy(loop._current_uploads)
@@ -433,7 +435,7 @@ def test_real_filename_containing_old_alias_does_not_identify_replacement_target
     assert json.loads(frame.view_json)['current_uploads']['uploads'][0]['filename'] == filename
     state = loop.context.analysis_state
     originals = {name: deepcopy(loop.context.workspace._publication_data_identity(name)) for name in ['m06_promo', 'other']}
-    old_answer_ref = deepcopy(state.accepted_answers[0])
+    old_answer_ref = deepcopy(committed_answer_refs(state.session_id)[0])
     old_answer = read_answer(loop.session_id, old_answer_ref)
     old_answer_path=cfg.sessions_resolved/loop.session_id/old_answer_ref['path']
     old_answer_bytes=old_answer_path.read_bytes()
@@ -477,7 +479,7 @@ def test_c14_permitted_technical_input_does_not_choose_the_old_business_object(e
     identities=deepcopy(loop.context.workspace._publication_source_identities())
     receipts=deepcopy(state.tool_receipts)
     originals={cfg.sessions_resolved/loop.session_id/ref['path']:
-        (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes() for ref in state.accepted_answers}
+        (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes() for ref in committed_answer_refs(state.session_id)}
     load={'source':'upload:'+tickets[0].upload_id,'name':'arbitrary_alias'}
     relation={'data':'m06_promo','replacement':'arbitrary_alias'}
     from tests.support.publication_inputs import read_original_frame
@@ -565,7 +567,7 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
     loop.client = loop.auxiliary_llm_client = model
     user = user or ('请将本轮附件加载为 m06_promo，并报告 amount 原合计。' if initial else
                     '本轮附件是同一业务数据的新版，请继续报告原合计。')
-    prior_answers = {r['answer_id'] for r in loop.context.analysis_state.accepted_answers}
+    prior_answers = {r['answer_id'] for r in committed_answer_refs(loop.session_id)}
     declare_review_original(loop,original=user)
     result = loop.run_turn_structured(user)
     assert result.content and not result.execution_notice
@@ -573,7 +575,7 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
     roots = [r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')
              and r.get('source_message_ref') == current_message['request_id'] and r.get('original_text') == user]
     assert len(roots) == 1
-    fresh = [r for r in loop.context.analysis_state.accepted_answers if r['answer_id'] not in prior_answers]
+    fresh = [r for r in committed_answer_refs(loop.session_id) if r['answer_id'] not in prior_answers]
     assert len(fresh) == 1, 'This turn did not commit a new AcceptedAnswer; a prior sum cannot complete it.'
     reference, = fresh
     answer = read_answer(loop.session_id, reference)
@@ -695,7 +697,7 @@ def test_same_name_reload_delivers_sum_when_older_routes_have_no_current_equival
     assert independent_root['business_requirement_id'] == independent_root['id'] and not independent_root.get('business_changes')
     new_measure, = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'
                     and r.get('request_requirement_id') == independent_root['id']]
-    independent_answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    independent_answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     assert all(r['status'] == 'answered' for r in independent_answer['requirement_outcomes']), independent_answer['issues']
     assert any(c['value'] == 300 and any(b['receipt_id'] == new_measure['id'] for b in c['basis_refs'])
                for c in independent_answer['source_snapshot']['claims'])
@@ -977,7 +979,7 @@ def _single_business_versions_and_one_frozen_edge_fault(engine, tmp_path, monkey
             assert cold.context.workspace._publication_data_identity('version-one') == first_identity
             assert first.path.read_bytes() == b'amount\n100\n'
             assert cold.context.workspace._publication_data_identity('m06_promo') != first_identity
-            assert read_answer(cold.session_id, list(cold.context.analysis_state.accepted_answers)[0]) == answer
+            assert read_answer(cold.session_id, list(committed_answer_refs(cold.session_id))[0]) == answer
             assert all(path.read_bytes() == raw for path, raw in originals.items())
             fourth = _single_business_upload(cold, 400, 'version-four.csv')
             originals[fourth.path] = fourth.path.read_bytes()
@@ -1074,7 +1076,7 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
     changes = deepcopy(owner['business_changes'])
     counts = Counter(r['tool_name'] for r in state.tool_receipts)
     original_answers = {ref['path']: (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes()
-                        for ref in state.accepted_answers}
+                        for ref in committed_answer_refs(state.session_id)}
     original_receipts=deepcopy(state.tool_receipts)
     if fault == 'ticket_bytes':
         first.path.write_bytes(b'amount\n999\n')
@@ -1135,7 +1137,7 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
         assert reload['arguments']['fmt'] == 'tsv'
         assert read_original_frame(loop, 'm06_promo')['amount'].tolist() == [100]
         assert not any(r['tool_name'] == 'describe_dataset' for r in new_receipts)
-        reference, = [r for r in state.accepted_answers if r['path'] not in original_answers]
+        reference, = [r for r in committed_answer_refs(state.session_id) if r['path'] not in original_answers]
         answer = read_answer(loop.session_id, reference)
         root, = [r for r in answer['source_snapshot']['requirements'] if r.get('request_root') and r['text'] == prompt]
         outcome, = [r for r in answer['requirement_outcomes'] if r['requirement_id'] == root['id']]
@@ -1192,7 +1194,7 @@ def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
     assert not loop.run_turn_structured('新建独立业务，只报告 independent 的 amount 合计。').execution_notice
     state = loop.context.analysis_state
     b = state.active_business_requirement_id
-    latest = state.accepted_answers[-1]
+    latest = committed_answer_refs(state.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / latest['path']
     original_b = path.read_bytes()
     assert loop.context.workspace._publication_data_identity('m06_promo') == previous
@@ -1323,14 +1325,14 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
             assert {o.value for o in card.options} == {owner['id'] for owner in owners}
             assert not any(r['tool_name'] == 'replace_current_analysis_source'
                            for r in cold.context.analysis_state.tool_receipts)
-            before_answers = len(cold.context.analysis_state.accepted_answers)
+            before_answers = len(committed_answer_refs(cold.session_id))
             resumed = rename_author()
             cold.client = cold.auxiliary_llm_client = resumed
             result = cold.resume_turn(card.confirmation_id, preparation.offered_task,
                                       expected_version=card.version, idempotency_key='select-b-for-source-change')
             assert result.content and not result.execution_notice
             state = cold.context.analysis_state
-            assert len(state.accepted_answers) == before_answers + 1
+            assert len(committed_answer_refs(state.session_id)) == before_answers + 1
             assert service.get(cold.session_id, card.confirmation_id).response == preparation.offered_task
             assert state.active_business_requirement_id == preparation.offered_task
             changes = [c for r in state.answer_requirements for c in r.get('business_changes', [])
@@ -1406,7 +1408,7 @@ def test_selected_upload_cannot_be_consumed_through_another_actual_input(engine,
     loop, cfg, frame, candidate, tickets = binding_case(engine, tmp_path, upload_count=2)
     record = select_binding(loop, candidate, ['m06_promo', 'other'])
     state = loop.context.analysis_state
-    original_ref = deepcopy(state.accepted_answers[0])
+    original_ref = deepcopy(committed_answer_refs(state.session_id)[0])
     original_answer = read_answer(loop.session_id, original_ref)
     original_path = cfg.sessions_resolved / loop.session_id / original_ref['path']
     original_bytes = original_path.read_bytes()
@@ -1456,7 +1458,7 @@ def test_current_upload_alias_cannot_masquerade_as_its_ticket_after_ordinary_rel
     owner_id = state.active_business_requirement_id
     owner_before = deepcopy(next(r for r in state.answer_requirements if r['id'] == owner_id))
     target_before = deepcopy(loop.context.workspace._publication_data_identity('m06_promo'))
-    original_ref = deepcopy(state.accepted_answers[0])
+    original_ref = deepcopy(committed_answer_refs(state.session_id)[0])
     original_answer = read_answer(loop.session_id, original_ref)
     original_bytes = (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes()
     ordinary = cfg.workspace_resolved / 'inbox' / 'different-materialization.csv'

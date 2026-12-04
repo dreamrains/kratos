@@ -7,6 +7,8 @@ Canonical history, current products and publication proofs are unchanged.
 from copy import deepcopy
 import re
 
+from data_agent.session.history import committed_answer_refs
+
 from .contracts import (ContractError, continuation_requirement_identity, digest, encode, fields,
                         prior_delivery_products, prior_delivery_records)
 from .deliveries import chart_publication_gap
@@ -30,7 +32,7 @@ def qualify_prior_readback(loop, frame, root, owner, arguments):
     if (not isinstance(refs,list) or not 1 <= len(refs) <= 256
             or any(not isinstance(ref,str) or not ref for ref in refs) or len(set(refs))!=len(refs)):
         raise ContractError('prior_readback_scope', '读回须指明准确正式成员。', recoverability='correct_proposal')
-    offered = [ref for ref in loop.context.analysis_state.accepted_answers
+    offered = [ref for ref in committed_answer_refs(loop.session_id)
         if ref.get('answer_id') == proposal['answer_ref']]
     if len(offered)!=1:
         raise ContractError('prior_readback_origin', '原答没有唯一登记身份。', recoverability='correct_proposal')
@@ -429,7 +431,7 @@ def deferred_completed_refs(host, state, request_id, baselines, *, read_paths=()
     read_receipts = {r['id'] for r in state.tool_receipts if
         (r.get('detail_ref', {}).get('path'), str(r.get('detail_ref', {}).get('sha256', '')).removeprefix('sha256:'))
         in read_paths}
-    read_answers = {r['answer_id'] for r in state.accepted_answers
+    read_answers = {r['answer_id'] for r in committed_answer_refs(state.session_id)
                     if (r['path'], r['sha256'].removeprefix('sha256:')) in read_paths}
     for baseline in baselines:
         if baseline['answer_id'] in read_answers:

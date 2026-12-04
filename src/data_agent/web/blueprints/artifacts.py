@@ -76,13 +76,10 @@ def _receipt_file_bytes(session_id,receipt_id,path):
 
 
 def _inherited_file_bytes(session_id, reply_id, path):
-    from data_agent.session.history import load_session
+    from data_agent.session.history import load_reply_records
     from data_agent.session.public_messages import accepted_artifacts, accepted_reply_message, reply_original
 
-    session = load_session(session_id)
-    if not session:
-        raise LookupError(session_id)
-    message = accepted_reply_message(session["messages"], session_id, reply_id)
+    message = accepted_reply_message(load_reply_records(session_id, reply_id), session_id, reply_id)
     if not message.get("inherited_answer_ref"):
         raise LookupError(reply_id)
     root = get_config().sessions_resolved.resolve()

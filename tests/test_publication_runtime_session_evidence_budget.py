@@ -1,4 +1,6 @@
 """Original evidence references, cache revalidation, and tool budgets across sessions."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.component_drafts import model_product_slots
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
@@ -353,7 +355,7 @@ def test_s3_original_e09_normal_app_late_evidence_change_cannot_commit_old_packa
  assert seen[0]['commit_product_failure']==({'type':'ContractError','code':'result_file_digest'}
    if change=='tamper' else {'type':'FileNotFoundError','code':None})
  assert 'publication_snapshot' in seen[0]['commit_error']
- assert not loop.context.analysis_state.accepted_answers
+ assert not committed_answer_refs(loop.session_id)
 
 
 @pytest.mark.skip(reason='P4-01 tail: this witness still speaks the retired typed finalization round (submit_answer) and spins to the round cap; re-express on the Markdown terminal, plan 7.7')

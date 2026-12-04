@@ -83,7 +83,7 @@ def verified_route_archive(context, dataset, old_identity, current_identity):
                     changes.setdefault(change['reload_receipt_id'], []).append((owner, change))
         if not changes or not context.workspace._publication_persisted_identity_matches(dataset, current_identity):
             return None
-        history = load_canonical_history(context.session_id)
+        history = load_canonical_history(context.session_id, materialize_answers=False)
         target, identity = dataset, current_identity
         # A version can recur when the same ticket is loaded again. Walk the
         # physical reload occurrences in reverse receipt order. An unproved
@@ -163,7 +163,7 @@ def load_filter_historical_basis(claim, receipt_id):
     if len(describes) != 1 or describes[0].get('tool_name') != 'describe_dataset':
         raise ContractError('filter_historical_basis', '历史来源没有唯一原描述消费者。')
     roots = []
-    history = load_canonical_history(context.session_id)
+    history = load_canonical_history(context.session_id, materialize_answers=False)
     for bound in (receipt, describes[0]):
         found = [r for r in state.answer_requirements if r.get('id') == bound.get('request_requirement_id')
                  and r.get('request_root') and r['id'] in bound.get('requirement_ids', [])]

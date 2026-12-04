@@ -1,4 +1,6 @@
 """Cleaning and type mapping confirmations with original rows and completed answers."""
+
+from data_agent.session.history import committed_answer_refs
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 
 import hashlib
@@ -57,7 +59,7 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(http_e
             active = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
             assert active and '完整必要范围' in active['question'] and ('不按时间筛选' in active['question'])
             assert {o['value'] for o in active['options']} == {'confirm_scope', 'revise_scope'}
-            assert not manager.get(sid).context.analysis_state.accepted_answers
+            assert not committed_answer_refs(manager.get(sid).session_id)
             model.ticket = None
             if restart:
                 manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)

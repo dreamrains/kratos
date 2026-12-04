@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
@@ -18,7 +20,7 @@ def test_expected_views_read_each_sealed_answer_once(engine):
         'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
     declare_review_original(loop,original='只报告当前orders记录数。')
     loop.run_turn_structured('只报告当前orders记录数。')
-    ref = loop.context.analysis_state.accepted_answers[-1]
+    ref = committed_answer_refs(loop.session_id)[-1]
 
     calls = {'n': 0}
     original = accepted_answer_owner.read_answer
