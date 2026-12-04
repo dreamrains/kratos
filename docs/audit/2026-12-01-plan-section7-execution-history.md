@@ -2118,5 +2118,5 @@ VP-N03 保留原问「预测未来三期金额」、原 orders 十二天（六�
 - 对照实验（改后已恢复，支撑设计 §10 第 9 项）：停掉曲线叶点与 `effective_n` 去重后，[zcode-sa-exp-dedupe-1](../../tmp/r/zcode-sa-exp-dedupe-1/result.json) 中审核前拟合止损多出第二份方法块；停掉筛选行数特判后，[zcode-sa-exp-filter-3](../../tmp/r/zcode-sa-exp-filter-3/result.json) 中 Flash 原前缀第 4、8 步的两次止损均失败。两处止损本地判断目前承重。
 - 行尾：提交前发现 `loop.py`、`renderer.py` 在工作区被改写成单一行尾（HEAD 为混合行尾），git 把 `loop.py` 显示成 5,265 行变更。已按 HEAD 逐行恢复未改行的行尾，真实差异为 13 行与 2 行；恢复前后编译出的代码对象逐项相同（`tmp/r/zcode-q17a-review-20261204/restore_eol.py`、`eol-before/`）。
 - 过程事故：浏览器首轮用 2 步脚本，第三次主请求耗尽脚本后走了模型请求失败路径，补第三步后重跑；取证工具两处缺陷各耗 1 次真实调用；一次基线运行因模块排序不符被终止重跑；`TaskStop` 遗留的第二个命令自行退出。
-- 未交付与待裁决：(a) `stop_chart` 的去向；(b) `_unreviewed_stop_products` 两处止损本地判断的归属，评审方向为生产者声明结果身份、渲染层去重，需改派发准入与渲染层两个共享属主；(c) 设计 §6.2 的“错误码分类表”与“同值异源不绑定”未单列构造，相邻性质由行为例覆盖（§10 第 8 项）。Q17-A 行保持开启，队列校验通过（7 个待办、26 个已闭合），出口为上述两项裁决后进入 Q17-PERSIST 规格确认。
+- 未交付与待裁决：(a) `stop_chart` 的去向（用户要求先详细讨论）；(b) `_unreviewed_stop_products` 两处止损本地判断的归属，评审方向为生产者声明结果身份、渲染层去重，需改派发准入与渲染层两个共享属主——用户裁决单列后续包 Q17-SELECT，排在 Q17-PERSIST 之后，Q17-A 保留现状；(c) 设计 §6.2 的“错误码分类表”与“同值异源不绑定”未单列构造，相邻性质由行为例覆盖（§10 第 8 项）。Q17-A 行保持开启，队列校验通过（7 个待办、26 个已闭合），出口为上述两项裁决后进入 Q17-PERSIST 规格确认。
 - 现场状态：比较 worktree `D:/Project/Daily/wta`（detached `26c1e87d`，带指向主树 `tmp`、`artifacts`、`reference`、`sessions` 的目录联接）保留未回收，回收须先 `fair_worktree.py unlink` 并经用户授权。盘点表与三份审计草稿留原所有者，未暂存。未推送。
