@@ -2120,3 +2120,14 @@ VP-N03 保留原问「预测未来三期金额」、原 orders 十二天（六�
 - 过程事故：浏览器首轮用 2 步脚本，第三次主请求耗尽脚本后走了模型请求失败路径，补第三步后重跑；取证工具两处缺陷各耗 1 次真实调用；一次基线运行因模块排序不符被终止重跑；`TaskStop` 遗留的第二个命令自行退出。
 - 未交付与待裁决：(a) `stop_chart` 的去向（用户要求先详细讨论）；(b) `_unreviewed_stop_products` 两处止损本地判断的归属，评审方向为生产者声明结果身份、渲染层去重，需改派发准入与渲染层两个共享属主——用户裁决单列后续包 Q17-SELECT，排在 Q17-PERSIST 之后，Q17-A 保留现状；(c) 设计 §6.2 的“错误码分类表”与“同值异源不绑定”未单列构造，相邻性质由行为例覆盖（§10 第 8 项）。Q17-A 行保持开启，队列校验通过（7 个待办、26 个已闭合），出口为上述两项裁决后进入 Q17-PERSIST 规格确认。
 - 现场状态：比较 worktree `D:/Project/Daily/wta`（detached `26c1e87d`，带指向主树 `tmp`、`artifacts`、`reference`、`sessions` 的目录联接）保留未回收，回收须先 `fair_worktree.py unlink` 并经用户授权。盘点表与三份审计草稿留原所有者，未暂存。未推送。
+
+#### Q17-A 复审二的修正与复验（2026-12-04）
+
+- 复审（Codex，针对 `13db99f3`，队列 `81747022`）：上轮四项原样复验通过（原三脚本 3／3、阶段定点 14／14、归档套件 69／69、旧套件退役与确认卡见证迁移、前端脚本复核）；新增三条 HTTP 变体复现同一缺口——提交前丢失的已审图表在部分情况下仍不具名：普通提交与止损提交各一（工具轮不输出 `stop_chart`），两张已审图丢一张（有有效标记，另一张照常交付，丢失那张的缺项被清掉）。我在当前提交上原样复跑评审脚本得 3／3 失败（[g1](../../tmp/r/zcode-r2-g1.txt)）。
+- 根因与修正：提交收窄（`_retain_unchanged_deliveries`）与止损组稿（`publish_stopped_turn`）此前都用整轮的 `stop_chart` 状态决定是否披露图表缺项，`service.py` 以“任一张图被接受”清掉全部图表缺项。现在两处都由 `_lost_reviewed_charts` 把已审答复展示过的图与当前产物仍持有的图逐一对照：丢失的图按其已审组成展示过的标题具名（撤权来源的图只用通用标签），仍持有的图照常交付；`service.py` 的整轮图表句只用于答复既不交付图、也没有丢失已审图的情形。普通提交与止损共用这份产物差异。
+- 见证（`stop_delivery`）：`test_a_reviewed_chart_lost_before_the_commit_is_named_by_its_product` 五例——普通提交、止损提交（均无早期标记）、两张已审图丢一张、同一输入图未失效的对照两例；核正式正文、冷读、保留图的下载与摘要一致，止损后零新增模型请求、派发与重算。`test_a_chart_whose_source_is_revoked_before_delivery_is_named_without_its_title` 两例覆盖来源撤权使图丢失的两个时点（组稿之前、组稿与提交之间）。评审脚本在修正后 3／3（[g2](../../tmp/r/zcode-r2-g2.txt)、[g4](../../tmp/r/zcode-r2-g4.txt)），上轮脚本仍 3／3（[c21](../../tmp/r/zcode-codex-probe-c21.txt)）。
+- 两项见证补足（设计 §10 第 8 项）：“错误码分类表”为 `test_stage_a_tool_failures.CLASSES`，五个错误码各记阶段、范围与可恢复性，`assert_class` 核内部记录与表一致、公开事件只带错误码；“同值异源不绑定”为 `test_an_equal_value_from_another_source_is_a_separate_handle` 两例，两份来源合计相等时审核帧给出两个句柄，修正引用哪个就绑定哪个来源。`test_chart_write_failure_is_local_and_the_turn_still_completes` 由原名（“correctable”）更名以与分类一致。
+- 更正我自己的一处误判：调试撤权场景时，探测用 `[0]` 在三个合计槽里选品，时而选中被撤权那份，于是时而“没有独立有效产品可保留”。我一度据此写下“撤权落在组稿与提交之间时独立结果也保留不了”并准备记为附带发现；[证据探测](../../tmp/r/zcode-sa-r2-revoke-commit-window.txt)显示按数据集选槽后该时点同样保留独立合计并具名丢失的图。该判断已从设计中撤回，测试改为按数据集选槽并覆盖两个时点。
+- 运行账本：`zcode-sa-r2-1`—`r2-12` 为修正与测试迭代（其中 `r2-3`、`r2-4`—`r2-7` 的失败来自上述选槽歧义）；[zcode-sa-final-5](../../tmp/r/zcode-sa-final-5/result.json) 阶段套件 76／76（`stop_delivery` 43、`review_correction` 11、`status_readback` 7、`recorded_originals` 6、`public_gaps` 6、`tool_failures` 3）。相邻入口 18 个模块 1,009 节点：[zcode-sa-adjacent-3](../../tmp/r/zcode-sa-adjacent-3/result.json) 与基线逐节点一致（698 通过／307 失败／4 跳过，0 个结果不同，[比对](../../tmp/r/zcode-sa-adjacent-3-compare.json)）。
+- 行尾：本环境的编辑工具会把 `renderer.py` 的混合行尾改成单一行尾，本轮每次编辑后都按 HEAD 重新恢复；真实差异 `renderer.py` +5／−3、`runtime.py` +26／−4、`service.py` +6／−4。
+- 状态：复审列出的修正与两项见证已完成。成文前的图表具名（`stop_chart`）按复审仍为单独的产品裁决，真实取证为负，未计通过。Q17-A 行保持开启，待独立复审；本轮未发起真实 Provider 调用。
