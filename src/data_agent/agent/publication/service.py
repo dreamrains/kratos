@@ -934,10 +934,16 @@ class PublicationService:
             renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
             if not accepted:
                 public_gaps.append((req,'failed',set(),[],reason))
+        # The stop notice names a chart only when this answer does not deliver it,
+        # and an unassessed remainder only when no reviewed named gap is retained.
+        stopped_chart = (self.model_view_issue or {}).get('stopped_chart')
+        if any(decisions[part['part_id']]['disposition'] == 'accept' for part in chart_parts):
+            stopped_chart = None
         renderer.add_requirement_gaps(public_gaps, audit_status=audit_status,
                                      issue_code=(self.model_view_issue or {}).get('code'),
-                                     stopped_chart=(self.model_view_issue or {}).get('stopped_chart'),
-                                     delivery_scope_unknown=(self.model_view_issue or {}).get('delivery_scope_unknown', False))
+                                     stopped_chart=stopped_chart,
+                                     delivery_scope_unknown=((self.model_view_issue or {}).get('code') == 'execution_stopped'
+                                         and not any(part.get('stop_gap') is True for part in self.retained_text)))
         final_body = renderer.body
         for trace in renderer.trace:
             if (trace['disposition']=='accepted' and trace.get('rendered_text')

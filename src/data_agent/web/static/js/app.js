@@ -1254,12 +1254,6 @@ function chatApp() {
                 cancelled: '**已停止：** 本轮执行已取消，未完成的分析不代表有效结论。',
                 unknown: '执行终态尚未确认，请勿将本轮视为分析完成。',
             }[state.runStatus] || '');
-            // Runtime status never edits the body of an accepted, identified
-            // answer. A new run's failure/unknown notice is a separate turn.
-            if (notice && activeTurn?.replyId && !activeTurn.content.includes(notice)) {
-                state.turns.push({role: 'assistant', content: '', toolCalls: [], artifacts: [],
-                    confirmation: null, isThinking: false, isResponding: false});
-            }
             this._appendExecutionNotice(state, notice);
             if (this.currentSessionId === sid) this.isLoading = state.isLoading;
             return true;
@@ -1268,6 +1262,10 @@ function chatApp() {
         _appendExecutionNotice(state, notice) {
             if (!notice) return;
             let turn = state.turns[state.turns.length - 1];
+            // Runtime status never edits the body of an accepted, identified
+            // answer: its notice is a separate turn below it, live and after a
+            // refresh alike, so copying the answer copies only the answer.
+            if (turn?.replyId) turn = null;
             if (!turn || turn.role !== 'assistant') {
                 turn = {role: 'assistant', content: '', toolCalls: [], artifacts: [], confirmation: null, isThinking: false, isResponding: false};
                 state.turns.push(turn);

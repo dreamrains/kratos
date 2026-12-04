@@ -12,6 +12,38 @@ PUBLIC_EXECUTION_FAILURE = "本轮执行未完成。已保存的结论仍保留�
 PREVIEW_PROGRESS = "已读取数据预览；本轮展示的行和字段以正式答复为准。"
 _COMPACTED_MARKER = "[Context compressed at turn boundary"
 
+# One public clause per stop cause. Provider text and tool diagnostics stay in
+# the internal record; an unlisted cause is classified only by its origin.
+_STOP_CAUSES = {
+    "elapsed_time": "本轮执行时间额度已用完",
+    "output_budget": "模型输出达到长度上限",
+    "round_cap_exceeded": "本轮模型轮次已达到上限",
+    "tool_calls": "本轮工具调用额度已用完",
+    "fallback_calls": "本轮程序执行额度已用完",
+    "consecutive_tool_errors": "本轮工具连续执行失败",
+    "repeated_tool_errors": "同一工具调用重复失败",
+    "repeated_run_python_failure": "程序执行重复失败",
+    "repeated_nonblocking_permission": "同一方法许可重复请求",
+    "execution_guard": "执行守卫终止了后续调用",
+    "request_context_capacity": "完整请求超过当前模型容量",
+    "empty_model_response": "模型返回为空",
+}
+
+
+def stop_notice(code, *, tool_name=None):
+    """The public clause for why a turn stopped, without a trailing mark."""
+    if code in _STOP_CAUSES:
+        return _STOP_CAUSES[code]
+    return "工具执行中止了本轮" if tool_name else "模型请求失败"
+
+
+def stopped_delivery_notice(code, *, tool_name=None):
+    """The notice of a stopped turn that still delivered verifiable results.
+
+    It is saved with the committed answer, so the live stream and a cold read show the same text.
+    """
+    return "**执行停止：** " + stop_notice(code, tool_name=tool_name) + "。已保留本轮可核的结果，未完成项见答复。"
+
 
 def _is_compaction_ack(messages: list[dict], index: int) -> bool:
     """The synthetic compaction ACK adjacent to the compressed-context marker.

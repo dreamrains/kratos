@@ -2297,6 +2297,7 @@ class AgentLoop:
         yield from self._run_events(user_input, streaming=True)
 
     def _stop_events(self, code, message, *, tool_name=None):
+        from data_agent.agent.publication.contracts import ContractError
         from data_agent.agent.publication.runtime import publish_stopped_turn
 
         if self._interrupt_event.is_set():
@@ -2306,7 +2307,17 @@ class AgentLoop:
                               'execution_internal': True,
                               'execution_error': {'turn_id': self._publication_turn_id, 'messages': [message],
                                                   'code': code}})
-        body = publish_stopped_turn(self, code, tool_name=tool_name)
+        yield {"type": "_execution_stopped", "code": code, "tool_name": tool_name}
+        try:
+            body = publish_stopped_turn(self, code, tool_name=tool_name)
+        except ContractError as exc:
+            # Nothing was delivered because the stop's own publication failed.
+            # The stop record above is already saved, so the reason is a new record.
+            self.messages.append({'role': 'system', 'content': '止损答复未能发布，内部诊断已记录。',
+                                  'execution_internal': True,
+                                  'execution_error': {'turn_id': self._publication_turn_id, 'messages': [str(exc)],
+                                                      'code': exc.code, 'stop_code': code}})
+            body = None
         if body is None:
             yield {"type": "error", "code": code, "message": message}
         else:

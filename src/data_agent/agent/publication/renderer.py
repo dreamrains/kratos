@@ -1919,6 +1919,8 @@ class Renderer:
                 with _presenting({'requirement_id':first['id']},labels=self._labels, method_members=self._method_members):
                     if issue_code == 'publication_product_invalidated':
                         notice = _present(['gap_context','publication_product_invalidated'], '提交前部分产物失效，相关结果与解释未完成', 'limitation')
+                        if stopped_chart and first.get('request_root'):
+                            notice += '。所求图表未交付，提交前未能核验图产物'
                     elif issue_code == 'execution_stopped':
                         notice = '执行已停止。已保留本轮可核的结果'
                         chart_notice = {

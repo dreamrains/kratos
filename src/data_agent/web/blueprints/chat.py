@@ -14,6 +14,7 @@ from data_agent.web.event_bus import SSEEvent, EventQueue
 
 chat_bp = Blueprint("chat", __name__)
 from data_agent.session.public_messages import PUBLIC_EXECUTION_FAILURE as _PUBLIC_EXECUTION_FAILURE
+from data_agent.session.public_messages import stop_notice
 
 
 def _token_usage(loop) -> dict | None:
@@ -43,7 +44,7 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
     status = "completed"
     errors = []
     replay_reply_id = ""
-    time_limit_stop = False
+    stop_code, stop_tool = "", None  # cause of a turn the host stopped
 
     def finish(terminal_status):
         notice = ""
@@ -60,17 +61,25 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
             if published:
                 terminal_status = "completed"
             notice = ""
-            if terminal_status == "failed":
-                notice = ("**执行停止：** 本轮执行时间额度已用完，未生成可交付的正式答复。"
-                          if time_limit_stop else "**执行失败：** " + _PUBLIC_EXECUTION_FAILURE)
-                if errors:
-                    # Keep originals in the same canonical history for auditing,
-                    # separate from model content and every public projection.
-                    loop.messages.append({"role": "system", "content": "本轮执行失败，内部诊断已记录。",
-                        "execution_internal": True, "execution_error": {"turn_id": turn_id, "messages": list(errors)}})
+            stopped = bool(stop_code) and (terminal_status == "failed" or published)
+            if stopped and published:
+                # The cause is public; provider text and diagnostics stay internal.
+                # A delivered stop keeps the canonical reply equal to the answer body.
+                # Its notice was saved with the committed answer: the live stream
+                # shows the same persisted text a cold read shows.
+                notice = durable.get("notice") or ""
+            elif stopped:
+                notice = "**执行停止：** " + stop_notice(stop_code, tool_name=stop_tool) + "，未生成可交付的正式答复。"
+            elif terminal_status == "failed":
+                notice = "**执行失败：** " + _PUBLIC_EXECUTION_FAILURE
             elif terminal_status == "cancelled":
                 notice = "**已停止：** 本轮执行已取消，未完成的分析不代表有效结论。"
-            if notice:
+            if terminal_status == "failed" and errors:
+                # Keep originals in the same canonical history for auditing,
+                # separate from model content and every public projection.
+                loop.messages.append({"role": "system", "content": "本轮执行失败，内部诊断已记录。",
+                    "execution_internal": True, "execution_error": {"turn_id": turn_id, "messages": list(errors)}})
+            if notice and not published:
                 # One canonical message feeds live UI, history and exact evidence. Keep
                 # lifecycle metadata out of provider-specific message schemas.
                 messages = loop.messages
@@ -166,6 +175,8 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                 if event.get("reply_id"):
                     replay_reply_id = event["reply_id"]
                 eq.put(SSEEvent("text_delta", {"text": event["text"], "turn_id": event.get("turn_id") or turn_id}))
+            elif etype == "_execution_stopped":
+                stop_code, stop_tool = event["code"], event.get("tool_name")
             elif etype == "_response":
                 pass  # Internal event, skip
             elif etype == "suspended":
@@ -187,8 +198,8 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
             elif etype == "error":
                 status = "failed"
                 errors.append(str(event["message"]))
-                time_limit_stop = event.get("code") == "elapsed_time"
-                public_message = "本轮执行时间额度已用完。" if time_limit_stop else _PUBLIC_EXECUTION_FAILURE
+                public_message = (stop_notice(stop_code, tool_name=stop_tool) + "。" if stop_code
+                                  else _PUBLIC_EXECUTION_FAILURE)
                 eq.put(SSEEvent("error", {"message": public_message}))
         if getattr(loop, "_interrupt_event", None) is not None and loop._interrupt_event.is_set():
             status = "cancelled"
