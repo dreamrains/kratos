@@ -1,4 +1,6 @@
 """diag05 originals and the main SDK's typed terminal/host product boundary."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from tests.support.component_drafts import model_product_slots
 from tests.support.component_drafts import component_snapshot
@@ -196,7 +198,7 @@ def test_terminal_rejects_bad_identity_or_envelope_before_publication(engine, mo
         original=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']
         original.write_bytes(original.read_bytes()+b' ')
     with pytest.raises(ContractError): prepare_terminal_draft(loop,response)
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
 
 @pytest.mark.parametrize('streaming',[False,True])
@@ -224,7 +226,7 @@ def test_terminal_json_duplicate_keys_are_rejected_in_actual_sdk_adapter(engine,
         response,=[e['response'] for e in events if e['type']=='_response']
         with pytest.raises(ContractError) as error: prepare_terminal_draft(loop,response)
         assert error.value.code=='duplicate_json_key'
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
 
 @pytest.mark.parametrize('select', [False, True])
@@ -235,7 +237,7 @@ def test_multiple_native_proofs_preserve_values_and_honor_explicit_internal_bind
     from data_agent.agent.publication.turns import prepare_terminal_draft
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.turns import bind_turn_owner
+    from data_agent.agent.tool_execution import bind_turn_owner
     import pandas as pd
     loop,_=engine
     # Existing isolated native fixture owns these two independently persisted
@@ -349,7 +351,7 @@ def _publish_display(loop, frame, selected, entries, denied):
     body, error = runtime.publish(loop, draft)
     assert error is None
     assert runtime.commit(loop, {'role': 'assistant', 'content': body}, body) is None
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert answer['body'] == body and loop.context.analysis_state.tool_receipts == before
     return answer, reviews, draft.as_dict()
 
@@ -436,4 +438,4 @@ def test_local_repair_rechecks_original_source_before_accepting_replacement(engi
         prepare_terminal_draft(loop, _display_response(frame, chosen.values(),
             [{'product': chosen['rows'], 'columns': {'label': 'Verified value'}}]))
     assert refused.value.code in {'stale_terminal_products','request_product_owner','publication_receipt'}
-    assert not loop.context.analysis_state.accepted_answers and loop.context.analysis_state.tool_receipts == before
+    assert not committed_answer_refs(loop.session_id) and loop.context.analysis_state.tool_receipts == before

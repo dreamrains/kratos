@@ -194,7 +194,7 @@ def test_stop_cause_is_shown_live_and_after_a_cold_refresh(engine, monkeypatch, 
 
 def test_stop_cause_is_saved_with_the_answer_even_if_the_stream_never_settles(engine, monkeypatch, orders):
     """The commit itself saved the cause: losing the stream's finalisation afterwards loses nothing."""
-    from data_agent.web.run_state import RunStates, StaleRun
+    from data_agent.session.run_state import RunStates, StaleRun
     finish = RunStates.finish
     unsettled = []
 

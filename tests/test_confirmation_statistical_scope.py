@@ -3,6 +3,8 @@
 The retired generic todo operations are approved exits. Their original independent
 3-row/mean-20 oracle remains on actual native products through HTTP and cold read.
 """
+
+from data_agent.session.history import committed_answer_refs
 from copy import deepcopy
 import io
 import json
@@ -59,7 +61,7 @@ def test_same_c14_statistical_choice_keeps_exact_product_and_cold_resume(engine,
         loop=manager.get(sid);active=http.get('/api/sessions/'+sid).get_json()['active_confirmation']
         assert {'rows','mean'} <= {option['value'] for option in active['options']}
         assert not any(r['tool_name']=='describe_dataset' for r in loop.context.analysis_state.tool_receipts)
-        assert not loop.context.analysis_state.accepted_answers
+        assert not committed_answer_refs(loop.session_id)
         if cold:
             resumed=StatisticalChoiceAuthor(choice,resuming=True)
             second=fixed_client(resumed,resumed_sdk)
@@ -74,7 +76,7 @@ def test_same_c14_statistical_choice_keeps_exact_product_and_cold_resume(engine,
         raw=(cfg.sessions_resolved/sid/measured['detail_ref']['path']).read_bytes()
         result=json.loads(raw);assert result['shape']['rows']==3
         if choice=='mean':assert result['field_statistics'][0]['stats']['mean']==20
-        answer=read_answer(sid,state.accepted_answers[-1])
+        answer=read_answer(sid,committed_answer_refs(state.session_id)[-1])
         selected={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
         facts=[c for c in answer['source_snapshot']['claims'] if c['id'] in selected and c['target'].get('statistic')==choice]
         assert len(facts)==1 and facts[0]['value']==(3 if choice=='rows' else 20)
@@ -83,7 +85,7 @@ def test_same_c14_statistical_choice_keeps_exact_product_and_cold_resume(engine,
         assert sum(r['purpose']=='publication_review' for r in first_sdk+resumed_sdk)==1
         count=len(state.tool_receipts)
         replay=events(http.post('/api/chat/resume',json=payload))
-        assert len(state.tool_receipts)==count and read_answer(sid,state.accepted_answers[-1])==answer
+        assert len(state.tool_receipts)==count and read_answer(sid,committed_answer_refs(state.session_id)[-1])==answer
         assert load_session(sid)['messages'][-1]['answer_ref']['answer_id']==answer['answer_id']
         manager=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object())
         app.config['agent_manager']=manager

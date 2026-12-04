@@ -1,4 +1,6 @@
 """Pure component witnesses for effective revisions; no receipt or permission is forged."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 
@@ -35,8 +37,8 @@ def test_open_duty_uses_the_same_actual_text_review_without_a_fake_product(engin
     declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))
     state=loop.context.analysis_state
-    assert state.accepted_answers,events
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert committed_answer_refs(state.session_id),events
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     retained={row['ref'] for row in answer['render_trace'] if row['kind']=='claim' and row['disposition']=='accepted'}
     assert [(claim['target'].get('statistic'),claim['value']) for claim in answer['source_snapshot']['claims']
             if claim['id'] in retained]==[('rows',12)]

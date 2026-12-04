@@ -10,6 +10,8 @@ Test data files (from reference/test_doc):
 """
 
 from __future__ import annotations
+
+from data_agent.session.history import committed_answer_refs
 from tests.test_trusted_publication_semantics import engine
 from tests.support.publication_inputs import interpret_original_frames,persist_original_data,read_original_frame
 from tests.support.publication_runtime import native_operation_request,native_method_result
@@ -388,7 +390,7 @@ class TestPhase3ConversationMode:
         native_operation_request(loop,'只读取本会话保存的分析导航摘要，不把历史研究注释升级为已核事实。',['get_analysis_summary'])
         result=native_method_result(loop,'get_analysis_summary',{});parsed=result.data
         assert not result.is_error and parsed['stage']=='execute' and parsed['goal']=='test goal' and parsed['evidence_count']==1
-        assert not state.accepted_answers and state.evidence_records==[{'claim':'test claim','confidence':'high'}]
+        assert not committed_answer_refs(state.session_id) and state.evidence_records==[{'claim':'test claim','confidence':'high'}]
 
     def test_conversation_prompt_mentions_summary_tool(self):
         from data_agent.agent.prompts import MAIN_AGENT_ROLE
@@ -698,7 +700,7 @@ class TestCrossPhaseIntegration:
             assert saved['claim']==payload['claim'] and saved['result_summary']==payload['result_summary']
             assert saved['confidence']=='high' and not saved.get('confidence_auto_downgraded')
             assert saved['reported_statistical_details']['sample_size']==5 and not saved['statistical_inference']
-        assert len(loop.context.analysis_state.evidence_records)==2 and not loop.context.analysis_state.accepted_answers
+        assert len(loop.context.analysis_state.evidence_records)==2 and not committed_answer_refs(loop.session_id)
 
     def test_all_six_real_data_files_load_successfully(self):
         """Verify all 6 test data files can load and auto_insight runs."""

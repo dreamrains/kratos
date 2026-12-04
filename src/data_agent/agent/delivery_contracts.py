@@ -116,6 +116,8 @@ BUSINESS_PARAMETERS = frozenset({"formula_unit_columns","source_unit_columns","p
 BUSINESS_PARAMETERS = BUSINESS_PARAMETERS | {'python_output'}
 
 BUSINESS_PARAMETERS = BUSINESS_PARAMETERS | {'transform_operation','transform_parameters','transform_output'}
+CURVE_FAMILIES = ('power', 'exponential', 'logarithmic', 'power_exponential')
+BUSINESS_PARAMETERS = BUSINESS_PARAMETERS | {'curve_families'}
 
 def _bounded_text(limit=128):
     return {"type":"string", "minLength":1, "maxLength":limit, "pattern":r"\S"}
@@ -156,6 +158,8 @@ def business_scope_schema(*, required=False, measurement=False, operation=None, 
     parameters["forecast_method"]={"enum":["auto","backtest"]}
     parameters["forecast_output"]={"enum":["forecast","backtest","interval","observation","date_range"]}
     parameters["curve_value_scale"]={"enum":["unknown","fraction","percentage_points"]}
+    parameters['curve_families'] = {'type': 'array', 'minItems': 1, 'uniqueItems': True,
+                                    'items': {'enum': list(CURVE_FAMILIES)}}
     parameters["curve_output"]={"enum":["sensitivity","max_absolute_difference"]}
     parameters["zero_values"]={"type":"string","enum":["exclude","keep"]}
     parameters["correlation_method"]={"type":"string","enum":["pearson","spearman","kendall"]}
@@ -368,7 +372,7 @@ MINIMAL_PRODUCT_CONTRACTS={
     "distribution_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["measurement","table"],"parameters":{}},
     "forecast":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["forecast","table"],"parameters":{"periods":"forecast_periods","date_col":"forecast_date_col","method":"forecast_method"}},
     "synthesize_time_series":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["series","table","measurement"],"parameters":{"date_col":"synthesis_date_col","metrics":"synthesis_metrics"}},
-    "curve_fitting":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["series","fit","scenario","measurement","table"],"parameters":{"zero_values":"zero_values","scenario_points":"scenario_points","weight_col":"curve_weight_col","mature_through_col":"curve_mature_through_col","value_scale":"curve_value_scale","compare_weights":"curve_compare_weights"}},
+    "curve_fitting":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["series","fit","scenario","measurement","table"],"parameters":{"zero_values":"zero_values","scenario_points":"scenario_points","weight_col":"curve_weight_col","mature_through_col":"curve_mature_through_col","value_scale":"curve_value_scale","compare_weights":"curve_compare_weights","families":"curve_families"}},
     "derive_field":{"version":"native_business_product.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"],"effect":"derived_dataset_with_verified_parent"},
 }
 

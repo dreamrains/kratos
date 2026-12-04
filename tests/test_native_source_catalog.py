@@ -1,4 +1,6 @@
 """Current SDK replacement for the unavailable diag18 archive; native source ownership."""
+
+from data_agent.session.history import committed_answer_refs
 from copy import deepcopy
 import hashlib
 import io
@@ -165,7 +167,7 @@ def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_owne
             ends = [d for e, d in events if e == 'turn_end']
             durable = http.get(f'/api/sessions/{sid}/run-state').get_json()
             assert len(ends) == 1 and ends[0]['status'] == durable['status'] == 'completed', events[-4:]
-            answers.append(read_answer(sid, state.accepted_answers[-1]))
+            answers.append(read_answer(sid, committed_answer_refs(state.session_id)[-1]))
             assert all(o['status'] in {'answered', 'withdrawn'} for o in answers[-1]['requirement_outcomes'])
             current_name='M04-hyp-v1' if number==1 else 'M04-hyp-v2'
             comparison_receipts={r['id'] for r in state.tool_receipts if r['tool_name']=='compare_periods'
@@ -234,7 +236,7 @@ def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_owne
             if effect['action']!='replace_current_analysis_source':continue
             proof=next(c for c in changes if c['data']==effect['arguments']['data'] and c['replacement']==effect['arguments']['replacement'])
             assert effect['object']['identity']['change_sha256']==digest(encode(proof))
-        assert read_answer(sid, state.accepted_answers[0]) == answers[0]
+        assert read_answer(sid, committed_answer_refs(state.session_id)[0]) == answers[0]
         first_ids={t['ref'] for t in answers[0]['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
         prior_receipts={b['receipt_id'] for c in answers[0]['source_snapshot']['claims'] if c['id'] in first_ids for b in c['basis_refs']}
         assert prior_receipts and all(not business_receipt_current(state,r) for r in state.tool_receipts if r['id'] in prior_receipts)

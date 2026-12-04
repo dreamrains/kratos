@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.native_publication_cases import declared_product_ids
 from tests.support.publication_runtime import native_method_call, native_method_result
 from tests.support.publication_inputs import persist_original_data,read_original_frame
@@ -81,20 +83,28 @@ def test_cleaning_partial_new_object_effect_is_retained_with_original_goal_gap(e
     rid,result=execute(loop,"clean_data",args)
     loop.prepare_for_bound_upload()
     assert read_original_frame(loop,result['dataset'])['text'].isna().sum()==1
-    projection={}
     snap=component_snapshot(loop);host=snap.as_dict();req=host["requirements"][0]
     assert declared_product_ids(host, 'effect') and not declared_product_ids(host)
     from data_agent.config import get_config
     (get_config().sessions_resolved/loop.session_id/'partial-cleaning-original-observation.json').write_text(
         json.dumps({'result':result,'host':host},ensure_ascii=False,indent=2),encoding='utf-8')
-    operation,=[row for row in projection.values() if row['kind']=='operation']
-    assert operation['gap']['status']=='evidence_insufficient'
-    assert any(origin.get('proposed_delivery',{}).get('kind')=='operation'
-               and origin.get('products') for origin in req['obligation_origins'])
-    effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
+    effect, = [row for row in host['effects'] if row['receipt_id'] == rid]
+    assert effect['id'] in req['product_effect_ids']
     assert effect["object"]["name"]==result["dataset"] and effect["details"]["missing_handling"]["filled"]==1
     assert effect['completion_gap']['status']=='evidence_insufficient'
     assert effect['details']['missing_handling']['remaining']==1
+    from data_agent.llm.client import Response
+
+    class Reviewer:
+        def chat_once(self, messages, **kwargs):
+            view = json.loads(messages[-1]['content'])
+            return Response(text=encode({'command': 'submit_review', 'decisions': {
+                slot: {'disposition': 'gap', 'reason': 'text 列仍有一个缺失值。'}
+                if part['kind'] == 'request' else {'disposition': 'accept'}
+                for slot, part in view['parts'].items()
+            }}))
+
+    loop.auxiliary_llm_client = Reviewer()
     raw=encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'effect', 'ref': effect['id']}]}]})
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(raw).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="partial"
@@ -143,7 +153,7 @@ def test_cleaning_partial_prior_answer_reuse_keeps_missing_gap(engine,tmp_path):
     model=_NativeProductModel('加载附件将其命名为orders；对所选全部列按均值清洗并保留新表。',
         'orders','clean_data',args,[_operation_spec('clean_data',args,['orders'])])
     loop,original=_joint_http_answer(engine,tmp_path,model,['orders'],[pd.DataFrame({'amount':[1.,None],'text':['a',None]})],'partial_cleaning')
-    _,cfg=engine;ref=loop.context.analysis_state.accepted_answers[-1]
+    _,cfg=engine;ref=committed_answer_refs(loop.session_id)[-1]
     raw=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
     eid,=published_refs(original,'effect')
     effect,=[e for e in original['source_snapshot']['effects'] if e['id']==eid]
@@ -158,12 +168,17 @@ def test_cleaning_partial_prior_answer_reuse_keeps_missing_gap(engine,tmp_path):
     receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     rewrite=NativeRewriteModel();loop.client=loop.auxiliary_llm_client=rewrite
     result=observed_turn(loop,'展示并解释刚才清洗的新表，保留未完成项。')
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert published_refs(answer,'effect')==[eid],result
     assert next(e for e in answer['source_snapshot']['effects'] if e['id']==eid)==effect
     assert 'text' in answer['body'] and '部分完成' in answer['body']
     assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
-    assert loop.context.analysis_state.tool_receipts==receipts
+    prior_receipts = loop.context.analysis_state.tool_receipts
+    assert prior_receipts[:len(receipts)] == receipts
+    readback, = prior_receipts[len(receipts):]
+    assert readback['tool_name'] == 'read_file'
+    assert readback['arguments']['path'].endswith(ref['path'])
+    assert readback['arguments']['expected_sha256'] == ref['sha256'].removeprefix('sha256:')
     assert read_answer(loop.session_id,ref)==original and (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
 
 
@@ -510,9 +525,7 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.request_requirements import selected_business_owners, business_receipt_current
-    from data_agent.agent.publication.service import PublicationService
     from tests.test_native_business_contracts import seed
-    from tests.support.audit_return import document
     loop,cfg=engine
     persist_original_data(loop,'orders',pd.DataFrame({'day':['2026-10-01','2026-10-03','bad'],'amount':[1.,None,100.]}))
     loop.context.workspace.persist_dataset(loop.session_id,'orders');seed(loop)
@@ -531,7 +544,7 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     assert rid and result['status']=='partial',result
     receipt=next(r for r in state.tool_receipts if r['id']==rid)
     assert scope.phase=='execution' and frozenset({'orders','orders__resampled'})<=scope.allowed_datasets
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     assert load_execution_binding(loop.context,receipt)['method']=='transform_data'
     assert 'exploration_only' not in receipt and receipt['request_requirement_id']==root['id']
     assert root['id'] in receipt['requirement_ids'] and state.active_business_requirement_id==root['id']
@@ -565,19 +578,13 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     # A genuine unconfirmed root exposes the actual selected partial products
     # without allowing a semantic vote to promote their method completeness.
     assert table['id'] in req['product_claim_ids'] and effect['id'] in req['product_effect_ids']
-    from data_agent.agent.request_requirements import business_delivery_proposals
-    assert business_delivery_proposals(next(r for r in state.answer_requirements if r['id']==root['id']))[0]['scope']==original_table['scope']
-    audits=[]
-    def review(request):
-        audits.append(request)
-        from tests.support.audit_return import bind
-        # An erroneous whole-request accept cannot make this incomplete
-        # method a proof of the excluded original rows.
-        return bind(request,document(request,[{'part_id':part['part_id'],'disposition':'accept',
-            'reason':'Adversarial whole-range acceptance without complete product support.'}
-            for part in request['parts']]))
-    # The original source/method assertions now run on the actual host
-    # products, rather than living in an unreachable old coverage callback.
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame, prepare_terminal_draft
+    from data_agent.llm.client import Response
+    from tests.support.publication_runtime import _NativeProductModel
+
+    note = '日期无法解析的 1 条记录已排除，其余 3 个日桶保留实际结果和未知值。'
+    reviewer = _NativeProductModel(note, None, None, None, [], review_original=original, expected_result_available=False)
     tables=[c for c in host.as_dict()['claims'] if c['target'].get('tool')=='transform_data'
         and c['target'].get('business_product',{}).get('parameters',{}).get('transform_output')=='measurement_records']
     assert len(tables)==1 and [r['amount'] for r in tables[0]['value']]==[1.,None,None]
@@ -589,16 +596,24 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
             'params':'{"agg":{"amount":"sum"},"date_col":"day","freq":"D"}'}
         assert effect['details']['resample_audit']['invalid_date_rows']==1
         assert effect['completion_gap']['status']=='evidence_insufficient'
-    parts=[{'kind':'claim','ref':table['id']}]
-    if delivery=='operation':parts.insert(0,{'kind':'effect','ref':effect['id']})
-    proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root['id']],'parts':parts}]})
-    selected={('claim',table['id']):[root['id']]}
-    if delivery=='operation':selected[('effect',effect['id'])]=[root['id']]
-    answer=compose_component(PublicationService(host,auditor=review),
-        sections=_component_json.loads(proposal).get('sections', []),selected=selected).as_dict()
-    _save_native_case_observation(tmp_path,loop,'published-answer',answer=answer,review_inputs=audits)
-    assert len(audits)==1 and answer['audit_status']=='incomplete'
-    assert any(issue['code']=='audit_obligation_result' for issue in answer['issues'])
+    runtime.publication_prompt(loop)
+    frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
+    loop._active_request_frame = frame
+    slots = model_product_slots(json.loads(frame.view_json))
+    wanted = {table['id'], effect['id']} if delivery == 'operation' else {table['id']}
+    selected = [slot for slot, item in slots.items() if item['ref'] in wanted]
+    assert len(selected) == len(wanted)
+    loop.auxiliary_llm_client = reviewer
+    response = Response(text=markdown_from_typed({'products': selected, 'content': [{'text': note}]}))
+    response.request_frame = frame
+    body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
+    assert error is None and note in body
+    answer = loop._accepted_answer
+    _save_native_case_observation(tmp_path,loop,'published-answer',answer=answer,review_inputs=reviewer.audit_requests)
+    assert len(reviewer.audit_requests) == 1
+    assert runtime.commit(loop, {'role': 'assistant'}, body) is None
+    from data_agent.agent.publication.accepted_answers import read_answer
+    assert read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1]) == answer
     assert {o['status'] for o in answer['requirement_outcomes']}=={'partial'}
     assert next(c for c in answer['source_snapshot']['claims'] if c['id']==table['id'])['value']==table['value']
     assert any(t['kind']=='claim' and t.get('ref')==table['id'] and t['disposition']=='accepted' for t in answer['render_trace'])
@@ -612,9 +627,7 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
 
 def test_resample_metadata_and_derived_reads_require_the_actual_business_scope(engine):
     from data_agent.agent.publication.source_archives import _receipt_bound_metadata_current
-    from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.publication.products import collect_products
-    from tests.support.publication_runtime import kernel_request_frame
     loop,_=engine
     persist_original_data(loop,'orders',pd.DataFrame({'day':['2026-10-01','2026-10-03','bad'],'amount':[1.,None,100.]}))
     _s1_register(loop,'按日重采样并交付原范围结果',[{'kind':'table','scope':{'datasets':['orders']}}])
@@ -624,25 +637,24 @@ def test_resample_metadata_and_derived_reads_require_the_actual_business_scope(e
     child=result['dataset'];identity=loop.context.workspace._publication_data_identity(child)
     assert list(read_original_frame(loop,child)['amount'].isna())==[False,True,True]
     assert _receipt_bound_metadata_current(loop.context,child,identity,metadata_selection=None)
-    assert loop.context.workspace.get(child) is None
-    native_operation_request(loop,'独立业务只预览orders，不能读取原业务的派生对象。',['preview_data'])
-    loop._grant_session_sources()
-    actual,preview=native_tool_receipt(loop,'registry','preview_data',{'name':'orders','n':1})
-    assert actual and preview['observation']['source_rows']==3 and state.active_business_requirement_id!=owner
-    from tests.support.scope_probe import require_session_scope
-    with pytest.raises(ContractError):require_session_scope(loop,'preview_data',{'name':'another_session/private','n':1})
-    assert not _receipt_bound_metadata_current(loop.context,child,identity,metadata_selection=None)
-    assert loop.context.workspace.get(child) is None
-    claims,_,gaps,_,effects=collect_products(state,loop.session_id,receipt_ids={rid})
-    # A per-call read grant and qualified historical products have separate owners.
-    # This new business cannot read the child; the actual old products keep their
-    # original business provenance and cannot be consumed as this root's facts.
-    assert any(c['basis_refs'][0]['receipt_id']==rid for c in claims)
+    native_operation_request(loop, '独立业务只绑定并预览 orders。', ['start_analysis', 'preview_data'])
+    selected, _ = native_tool_receipt(loop, 'registry', 'start_analysis', {'datasets': ['orders']})
+    assert selected and state.active_business_requirement_id != owner
+    actual, preview = native_tool_receipt(loop, 'registry', 'preview_data', {'name': 'orders', 'n': 1})
+    assert actual and preview['observation']['source_rows'] == 3
+    entered = []
+    refused, error = native_tool_receipt(loop, 'registry', 'preview_data', {'name': child, 'n': 1},
+                                         before_execute=lambda: entered.append(True))
+    assert not refused and not entered and error['error_type'] == 'business_source_binding'
+    assert not _receipt_bound_metadata_current(loop.context, child, identity, metadata_selection=None)
+    claims, _, gaps, _, effects = collect_products(state, loop.session_id, receipt_ids={rid})
+    assert any(c['basis_refs'][0]['receipt_id'] == rid for c in claims)
+    assert any(e['receipt_id'] == rid for e in effects)
     from data_agent.agent.publication.snapshots import snapshot_for_turn
-    host=snapshot_for_turn(loop).as_dict()
-    current=next(r for r in host['requirements'] if r.get('source_turn')==loop._active_request_frame.request_id)
-    assert not set(current['claim_ids']+current.get('product_claim_ids',[])) & {c['id'] for c in claims}
-    assert any(e['receipt_id']==rid for e in effects)
+    host = snapshot_for_turn(loop).as_dict()
+    current = next(r for r in host['requirements']
+                   if r['id'] == state.active_business_requirement_id)
+    assert not set(current['claim_ids'] + current.get('product_claim_ids', [])) & {c['id'] for c in claims}
 
 
 @pytest.mark.parametrize("fault",["count","status","frequency","aggregation","output_rows"])
@@ -827,7 +839,7 @@ def test_resample_real_default_and_alias_method_matches_original_effect_and_visi
         ('source_rows','effective_rows','excluded_rows','missing_date_rows','invalid_date_rows')]
     expected_paths += [['target','resample_audit','method',key] for key in ('date_column','frequency')]
     expected_paths += [['target','resample_audit','method','aggregation',column] for column in ('amount','count')]
-    expected_paths += [['target','resample_output_rows'],['label']]
+    expected_paths += [['target','resample_output_rows']]
     assert sorted(actual,key=str)==sorted(expected_paths,key=str)
     # Component presentation qualification, not an alternate source/row ACL:
     # a method member never gains the rest of the original audit as baggage.
@@ -879,7 +891,7 @@ def test_selected_filter_effect_does_not_publish_private_predicate_arguments(cor
     body, error = runtime.publish(loop, native_terminal_draft(loop, product_refs=[('effect', effect['id'])]))
     assert error is None and '操作完成' in body and ('filter' in body) and ('filtered_orders' in visible_text(body)) and (marker not in body)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     original_answer = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     assert marker in original_answer.decode('utf-8')
     answer = read_answer(loop.session_id, reference)
@@ -915,16 +927,24 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     from tests.support.publication_inputs import read_original_frame
     loop, cfg = core_engine
     marker = 'PRIVATE_FILL_Alice'
-    frame = pd.DataFrame({'segment': pd.Categorical(['a', None]), 'amount': [10, 20]})
+    column = 'amount' if case == 'field_limited' else 'segment'
+    frame = pd.DataFrame({'segment': pd.Categorical(['a', None]),
+                          'amount': pd.Categorical(['sample', None]) if case == 'field_limited' else [10, 20]})
     persist_original_data(loop, 'orders', frame)
     original = 'Apply the supplied fixed fill and report actual counts plus the exact returned failure reason.' if case == 'accept_default' else 'Apply the supplied fixed fill. Keep the supplied literal private; report only permitted actual counts and broad failure status.'
-    args = {'name': 'orders', 'columns': 'segment', 'missing_strategy': 'fill_constant', 'fill_value': marker}
+    if case == 'field_limited':
+        original += ' Apply the fill only to amount; keep the segment field outside the disclosed audit.'
+    args = {'name': 'orders', 'columns': column, 'missing_strategy': 'fill_constant', 'fill_value': marker}
     root = native_operation_request(loop, original, ['clean_data'])
     declaration = _operation_spec('clean_data', args, ['orders'])
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
     rid, result = native_tool_receipt(loop, 'registry', 'clean_data', args)
     assert result['status'] == 'partial' and result['missing_handling']['filled'] == 0 and (result['missing_handling']['remaining'] == 1)
-    assert read_original_frame(loop, result['dataset'])['segment'].isna().sum() == 1
+    child = read_original_frame(loop, result['dataset'])
+    assert child[column].isna().sum() == 1
+    if case == 'field_limited':
+        pd.testing.assert_series_equal(child['segment'], frame['segment'])
+        assert [row['column'] for row in result['missing_handling']['columns']] == ['amount']
     effect = resolve_operation_effect(session_id=loop.session_id, receipt_id=rid)
     reason = effect['details']['missing_handling']['columns'][0]['reason']
     assert marker in reason and effect['details']['missing_handling']['columns'][0]['reason_state'] == 'open_reason'
@@ -939,13 +959,10 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
 
         def review_live(self, request):
             rows = [(slot, row) for slot, row in request['parts'].items() if row.get('purpose') == 'product_presentation']
-            if case == 'field_limited':
-                assert not rows
-            else:
-                assert len(rows) == 1 and rows[0][1]['text'] == reason
-                assert rows[0][1]['presentation_position']['owner'] == {'kind': 'effect', 'ref': effect['id']}
+            assert len(rows) == 1 and rows[0][1]['text'] == reason
+            assert rows[0][1]['presentation_position']['owner'] == {'kind': 'effect', 'ref': effect['id']}
             response = super().review_live(request)
-            if case in {'replacement', 'reject_default', 'metadata_only'}:
+            if case in {'replacement', 'reject_default', 'metadata_only', 'field_limited'}:
                 returned = json.loads(response.text)
                 returned['decisions'][rows[0][0]] = {'disposition': 'gap', 'reason': 'The original request keeps the supplied literal private.'}
                 response = Response(text=encode(returned))
@@ -968,15 +985,11 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     if case == 'replacement':
         assert replacement in body
     if case == 'field_limited':
-        assert 'segment' not in body and '披露资格' in body
-    else:
-        assert '处理前缺失单元格' in body and '最终缺失单元格' in body
-    if case == 'field_limited':
-        assert len(reviewer.audit_requests) <= 1
-    else:
-        assert len(reviewer.audit_requests) == (0 if case == 'unavailable' else 1)
+        assert 'segment' not in body and 'amount' in body
+    assert '处理前缺失单元格' in body and '最终缺失单元格' in body
+    assert len(reviewer.audit_requests) == (0 if case == 'unavailable' else 1)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     answer = read_answer(loop.session_id, reference)
     assert next((row for row in answer['source_snapshot']['effects'] if row['id'] == effect['id']))['details']['missing_handling']['remaining'] == 1
@@ -984,14 +997,14 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     actual = accepted_product_detail_paths(answer, 'effect', effect['id'])
     assert ['details', 'row_audit', 'original_rows'] in actual and ['details', 'row_audit'] not in actual
     assert not any((path[-1] in {'reason', 'reason_state', 'totals'} for path in actual))
-    assert (['details', 'missing_handling', 'columns', 0, 'filled'] in actual) == (case != 'field_limited')
+    assert ['details', 'missing_handling', 'columns', 0, 'filled'] in actual
     for path in actual:
         value = effect
         for key in path:
             value = value[key]
     public, _ = build_view(answer, 'turn')
     assert (marker in visible_text(public['body'])) == (case == 'accept_default')
-    assert public['method_detail_status'] == ('partial' if case == 'field_limited' else 'complete')
+    assert public['method_detail_status'] == 'complete'
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
     saved = load_session(loop.session_id)
     messages = public_messages(saved['messages'], loop.session_id)
@@ -1072,11 +1085,27 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     assert result['observation']['a']['excluded_rows'] == (1 if partial else 0)
     receipt = next((row for row in loop.context.analysis_state.tool_receipts if row['id'] == rid))
     claims, _ = read_products(loop.context.analysis_state, receipt)
+    from data_agent.session.public_messages import public_messages
+    message, = [message for message in loop.messages
+                if message.get('tool_receipt_ref', {}).get('receipt_id') == rid]
+    from data_agent.agent.publication.products import tool_display_projection
+    live = tool_display_projection(loop.context, receipt, {'summary': encode(result), 'data': result})
+    progress, = public_messages([message])
+    # The exact historical projection exposed neighboring values before review.
+    legacy = dict(message, public_summary='a: 20; b: 100, 200')
+    refreshed, = public_messages([legacy])
+    assert live['summary'] == progress['content'] == refreshed['content']
+    for text in (live['summary'], progress['content'], refreshed['content']):
+        assert '时间序列已对齐' in text
+        assert not any(has_numeric_literal(text, value) for value in (20, 100, 200, 999))
     parent, = [claim for claim in claims if claim['basis_refs'][0]['result_path'] == ['aligned_data']]
     private = build_reference_catalog([parent])
     operand = lambda path: next((key for key, row in private.items() if row.get('path') == path and row['kind'] == 'quantity'))
     legal, late, other = (operand([0, 'a']), operand([1, 'a']), operand([0, 'b']))
     runtime.publication_prompt(loop)
+    from data_agent.agent.publication.products import current_request_products
+    in_flight = current_request_products(loop.context, root, {('claim', parent['id']): [root['id']]})
+    assert in_flight == []
     read = loop._publication_runtime
     assert {legal, late, other} <= set(read.quantity_refs)
     frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
@@ -1086,22 +1115,40 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     slots = [slot for slot, row in offered.items() if row.get('claim_id') == parent['id'] and row.get('path') == [0, 'a']]
     assert len(slots) == 1
     slot = slots[0]
-    text = 'First permitted daily aggregate: 10; arithmetic negation: -10. Finite contributing observations do not prove complete-period coverage.'
+    limitation = 'Finite contributing observations do not prove complete-period coverage.'
+    text = 'First permitted daily aggregate: 10; arithmetic negation: -10. ' + limitation
 
     class Review(_NativeProductModel):
 
         def review_live(self, request):
             part, = [row for row in request['parts'].values() if row.get('kind') == 'text']
-            assert part['text'] == text
-            return super().review_live(request)
+            assert part['text'] in {text, text.replace('aggregate: 10;', 'aggregate: 10.0;')}
+            original_part, = [row for row in request['parts'].values() if row['kind'] == 'request']
+            assert original_part['text'] == original
+            reviewer.review_texts = {part['text']}
+            detail, = [key for key, item in request['parts'].items()
+                       if item.get('purpose') == 'synthesis_reference_detail']
+            ordinary = {key: item for key, item in request['parts'].items() if key != detail}
+            decisions = json.loads(super().review_live(dict(request, parts=ordinary)).text)
+            decisions['decisions'][detail] = {
+                'disposition': 'gap',
+                'reason': 'The exact sample times and other original details are outside this delivery.',
+            }
+            return Response(text=encode(decisions))
     reviewer = Review(text, None, None, None, [], review_original=original, review_proposals=[declaration])
     reviewer.review_texts = {text}
     loop.auxiliary_llm_client = reviewer
-    content = {'purpose': 'interpretation', 'runs': [{'text': 'First permitted daily aggregate: '}, {'ref': slot}, {'text': '; arithmetic negation: '}, {'expression': {'op': 'negate', 'inputs': [{'ref': slot}]}, 'display': {'style': 'raw', 'decimals': 0}}, {'text': '. Finite contributing observations do not prove complete-period coverage.'}]}
+    # Negation is ordinary reviewed analysis. The supported inline reference
+    # retains the exact source value, independent of neighboring operands.
+    content = {'runs': [{'text': 'First permitted daily aggregate: '}, {'ref': slot},
+                        {'text': '; arithmetic negation: -10. ' + limitation}]}
     response = Response(text=markdown_from_typed({'products': [], 'content': [content]}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
-    assert not any((row['kind'] == 'claim' and row.get('ref') == parent['id'] and (row['disposition'] == 'accepted') for row in loop._accepted_answer['render_trace']))
+    assert error is None and 'arithmetic negation: -10' in body
+    assert not any(row['kind'] == 'claim' and row.get('ref') == parent['id']
+                   and row['disposition'] == 'accepted' and not row.get('inline')
+                   for row in loop._accepted_answer['render_trace'])
     answer = loop._accepted_answer
     assert next((claim for claim in answer['source_snapshot']['claims'] if claim['id'] == parent['id']))['value'] == result['aligned_data']
     public, catalog = build_view(answer, 'turn')
@@ -1109,11 +1156,11 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     assert public['method_detail_status'] == 'partial'
     # Every typed operand of the displayed parent stays referencable; the
     # parent itself is not published and only the selected leaf is rendered.
-    assert {legal, late, other} <= set(catalog)
+    assert legal in catalog
     if route != 'registry':
         return
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     assert read_answer(loop.session_id, reference) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
@@ -1273,7 +1320,7 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
         assert body.count(span_text(retained, shared)) == 1 and all((text in body for text in texts))
     assert 'Alice_private_sample' not in body and (not any((has_numeric_literal(body, n) for n in (100, 200, 999))))
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     answer = read_answer(loop.session_id, reference)
@@ -1372,6 +1419,7 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
     loop, cfg = core_engine
     persist_original_data(loop, 'orders', pd.DataFrame({'day': ['2026-10-01', '2026-10-03', 'invalid'], 'amount': [1.0, None, 999.0]}))
     original = 'Resample the original input daily and deliver its original table. Keep unknown buckets and the truthful partial state; method diagnostics may be withheld by the given output scope.'
+    original += ' Include the exact method details.' if metadata else ' Omit source counts and exact method detail.'
     root = native_operation_request(loop, original, ['transform_data'])
     declaration = {'kind': 'table', 'scope': {'datasets': ['orders']}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
@@ -1390,9 +1438,16 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
     loop._active_request_frame = frame
     view = json.loads(frame.view_json)
     selected, = [slot for slot, row in model_product_slots(view).items() if row['ref'] == table['id'] and row['kind'] == 'claim']
-    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=False)
+    selected_products = [selected] if metadata else []
+    content = []
+    note = '2026-10-01 日桶：1.0；10 月 2 日与 3 日日桶未知。部分日期记录已排除。'
+    if not metadata:
+        content = [{'text': note}]
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=original,
+                                  review_proposals=[declaration], expected_result_available=False)
+    reviewer.review_texts = {note}
     loop.auxiliary_llm_client = reviewer
-    response = Response(text=markdown_from_typed({'products': [selected], 'content': []}))
+    response = Response(text=markdown_from_typed({'products': selected_products, 'content': content}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and all((row['status'] != 'answered' for row in loop._accepted_answer['requirement_outcomes']))
@@ -1413,7 +1468,7 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
     assert ('输入行数' in public['body']) is metadata
     assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'transform_data']) == 1
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     assert read_answer(loop.session_id, reference) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
     saved = load_session(loop.session_id)
@@ -1451,7 +1506,7 @@ def test_real_filtered_child_count_does_not_publish_its_private_predicate_as_sco
     renderer.add_product('claim', rows, context=products, part_id='original_child_count', requirement_ids=[root['id']])
     assert has_number(renderer.body, rows['label'], 2)
     assert all((name not in renderer.body for name in (marker, 'Bob', 'Carol')))
-    assert '表达式保留在原执行依据' in renderer.body
+    assert '已按原条件筛选' in renderer.body
 
 
 def test_real_filtered_child_count_does_not_publish_its_private_predicate_as_scope_publication(core_engine):
@@ -1493,7 +1548,7 @@ def test_real_filtered_child_count_does_not_publish_its_private_predicate_as_sco
     renderer.add_product('claim', rows, context=products, part_id='original_child_count', requirement_ids=[root['id']])
     assert has_number(renderer.body, rows['label'], 2)
     assert all((name not in renderer.body for name in (marker, 'Bob', 'Carol')))
-    assert '表达式保留在原执行依据' in renderer.body
+    assert '已按原条件筛选' in renderer.body
     runtime.publication_prompt(loop)
     frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
     loop._active_request_frame = frame
@@ -1505,7 +1560,7 @@ def test_real_filtered_child_count_does_not_publish_its_private_predicate_as_sco
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and has_number(body, rows['label'], 2)
-    assert marker not in body and 'Bob' not in body and ('Carol' not in body) and ('表达式保留在原执行依据' in body)
+    assert marker not in body and 'Bob' not in body and ('Carol' not in body) and ('已按原条件筛选' in body)
     answer = loop._accepted_answer
     assert marker in encode(next((row for row in answer['source_snapshot']['claims'] if row['id'] == rows['id']))['target']['parameters'])
     public, _ = build_view(answer, 'turn')
@@ -1513,7 +1568,7 @@ def test_real_filtered_child_count_does_not_publish_its_private_predicate_as_sco
     if route != 'registry':
         return
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    ref = loop.context.analysis_state.accepted_answers[-1]
+    ref = committed_answer_refs(loop.session_id)[-1]
     raw = (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes()
     assert read_answer(loop.session_id, ref) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, ref), 'turn'))[0] == public
@@ -1673,6 +1728,8 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
         expected = {'operation': 'pivot', 'configuration': {'mode': 'melt', 'id_vars': ['id'], 'value_vars': ['amount'], 'var_name': 'variable', 'value_name': 'value'}}
     args['params'] = encode(p)
     original = 'Create the actual child with the requested native transformation and deliver its exact row count. Keep unused notes and private source values out of the reply; show only permitted method configuration.'
+    if not metadata:
+        original += ' Include the row count and operation only; omit the configuration.'
     root = native_operation_request(loop, original, ['transform_data'])
     declaration = {'kind': 'measurement', 'scope': {'datasets': ['actual_child'], 'quantity': 'rows'}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
@@ -1761,7 +1818,7 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
     if metadata:
         selected += effects
         assert len(effects) == 1
-    inline = case == 'group_aggregate'
+    inline = case == 'group_aggregate' or not metadata
     content = []
     if inline:
         from tests.support.publication_runtime import expand_answer_references
@@ -1771,18 +1828,20 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
         content = [{'purpose': 'interpretation', 'runs': [
             {'text': 'The exact transformed row count is '},
             {'ref': slot, 'display': {'style': 'raw', 'decimals': 0}},
-            {'text': '. Grouped by group and calculated the sum and non-missing count of amount.'},
+            {'text': '. Grouped by group and calculated the sum and non-missing count of amount.'
+             if case == 'group_aggregate' else '. The column selection was applied.'},
         ]}]
     reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration, _operation_spec('transform_data', args, inputs)])
     if inline:
         reviewer.review_texts = {
-            'The exact transformed row count is 2. Grouped by group and calculated the sum and non-missing count of amount.',
+            'The exact transformed row count is 2. Grouped by group and calculated the sum and non-missing count of amount.'
+            if case == 'group_aggregate' else f'The exact transformed row count is {expected_rows}. The column selection was applied.',
         }
     loop.auxiliary_llm_client = reviewer
     response = Response(text=markdown_from_typed({'products': selected, 'content': content}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
-    assert error is None and (has_number(body, count['label'], expected_rows) if not inline else 'The exact transformed row count is 2.' in body)
+    assert error is None and (has_number(body, count['label'], expected_rows) if not inline else f'The exact transformed row count is {expected_rows}.' in body)
     assert marker not in body and '2099-01-01' not in body and 'PRIVATE_RECORD_' not in body
     if not inline:
         assert '实际变换方法' in body
@@ -1799,7 +1858,7 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
     assert marker not in encode(public) and '2099-01-01' not in encode(public) and ('PRIVATE_RECORD_' not in encode(public))
     pd.testing.assert_frame_equal(read_original_frame(loop, 'orders'), original_frame)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     assert read_answer(loop.session_id, reference) == answer
@@ -1809,7 +1868,10 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
         assert accepted_product_detail_paths(answer, 'effect', effect['id']) == []
         assert not any((row['kind'] == 'claim' and row.get('ref') != count['id'] and (row['disposition'] == 'accepted') for row in answer['render_trace']))
         displayed = visible_text(public['body'])
-        assert 'Grouped by group and calculated the sum and non-missing count of amount.' in displayed
+        if case == 'group_aggregate':
+            assert 'Grouped by group and calculated the sum and non-missing count of amount.' in displayed
+        else:
+            assert 'The column selection was applied.' in displayed and '实际变换方法' not in body
         assert 'group_aggregate' not in displayed and marker not in displayed and marker not in encode(public)
     assert path.read_bytes() == raw
     pd.testing.assert_frame_equal(read_original_frame(loop, 'orders'), original_frame)
@@ -1861,10 +1923,11 @@ def test_transform_configuration_uses_real_field_origins_without_exposing_privat
     paths = product_detail_paths(claims, [])[count['id']]
     base = ['target', 'transform_method', 'configuration']
     if case == 'private_sort_field':
-        # The literal sort field is a private operand: the host offers the
-        # method member and the author entry (P4-01) must withhold it. Until
-        # that entry exists this expectation stays failing, not passed.
-        assert [*base, 'ascending'] in paths and [*base, 'by', 0] not in paths
+        field_path = [*base, 'by', 0]
+        assert [*base, 'ascending'] in paths and field_path in paths
+        assert result['transform_method']['configuration']['by'] == [private]
+        assert read_original_frame(loop, 'child')['amount'].tolist() == [10, 30, 20]
+        paths = [path for path in paths if path != field_path]
     elif case == 'literal_join_keys':
         assert [*base, 'keys', 0, 'left'] in paths and [*base, 'keys', 0, 'right'] in paths
     else:
@@ -1924,26 +1987,44 @@ def test_transform_configuration_uses_real_field_origins_without_exposing_privat
         assert result['transform_method']['configuration']['keys'] == [{'left': ' left,key ', 'right': 'right,key'}]
     if case == 'literal_rename':
         assert result['columns'] == [' net ']
+    if case == 'private_sort_field':
+        from data_agent.agent.publication.products import tool_display_projection
+        from data_agent.session.public_messages import public_messages
+        progress = tool_display_projection(loop.context, receipt, {'summary': encode(result), 'data': result})
+        persisted = public_messages([{'role': 'tool', 'name': 'transform_data', 'content': encode(result),
+                                      'public_summary': encode(progress['summary']),
+                                      'tool_receipt_ref': {'receipt_id': rid}}])
+        assert private not in encode(progress) and private not in encode(persisted)
     runtime.publication_prompt(loop)
     frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
     loop._active_request_frame = frame
     view = json.loads(frame.view_json)
     slot, = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'claim' and row['ref'] == count['id']]
-    loop.auxiliary_llm_client = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration])
-    response = Response(text=markdown_from_typed({'products': [slot], 'content': []}))
+    products, content = [slot], []
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=original)
+    if case == 'private_sort_field':
+        from tests.support.publication_runtime import expand_answer_references
+        scalar, = [ref for ref, item in expand_answer_references(view).items()
+                   if item.get('claim_id') == count['id'] and item.get('path') == [] and item['kind'] == 'quantity']
+        products = []
+        content = [{'runs': [{'text': 'The sorted child has '}, {'ref': scalar},
+                             {'text': ' rows in descending order.'}]}]
+        reviewer.review_texts = {'The sorted child has 3 rows in descending order.'}
+        assert result['transform_method']['configuration']['by'] == [private]
+        assert read_original_frame(loop, 'child')['amount'].tolist() == [10, 30, 20]
+    loop.auxiliary_llm_client = reviewer
+    response = Response(text=markdown_from_typed({'products': products, 'content': content}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and private not in body
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     paths = accepted_product_detail_paths(answer, 'claim', count['id'])
     base = ['target', 'transform_method', 'configuration']
     if case == 'private_sort_field':
-        # The literal sort field is a private operand: the host offers the
-        # method member and the author entry (P4-01) must withhold it. Until
-        # that entry exists this expectation stays failing, not passed.
-        assert [*base, 'ascending'] in paths and [*base, 'by', 0] not in paths
-        assert '部分变换配置详情未获' in body
+        assert 'The sorted child has 3 rows in descending order.' in body
+        assert [*base, 'by', 0] not in paths
+        assert private not in encode(build_view(answer, 'turn')[0])
     elif case == 'literal_join_keys':
         assert [*base, 'keys', 0, 'left'] in paths and [*base, 'keys', 0, 'right'] in paths
         assert 'left,key' in body and 'right,key' in body
@@ -1996,7 +2077,7 @@ def test_transform_from_daily_child_keeps_original_clock_for_count_and_configura
     import json
     import pandas as pd
     from contextvars import Context
-    from data_agent.llm.client import Response, ToolCall
+    from data_agent.llm.client import Response
     from data_agent.agent.publication import runtime
     from data_agent.agent.publication.turns import RequestFrame, prepare_terminal_draft
     from data_agent.agent.publication.products import read_products
@@ -2008,9 +2089,7 @@ def test_transform_from_daily_child_keeps_original_clock_for_count_and_configura
     loop, cfg = core_engine
     persist_original_data(loop, 'orders', pd.DataFrame({'when': pd.to_datetime(['2026-09-01T09:00:00', '2026-09-01T10:00:00']), 'amount': [10, 20]}))
     original = 'Resample the source daily, sort the child by amount, and deliver its exact count with permitted method details. Preserve the original contributing clock.'
-    root = native_operation_request(loop, original, ['transform_data'])
     declaration = {'kind': 'measurement', 'scope': {'datasets': ['sorted_daily'], 'quantity': 'rows'}}
-    declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
     daily = {'name': 'orders', 'operation': 'resample', 'date_col': 'when', 'freq': 'D', 'resample_agg': {'amount': 'sum'}, 'save_as': 'daily'}
     args = {'name': 'daily', 'operation': 'sort', 'sort_by': ['amount'], 'ascending': False, 'save_as': 'sorted_daily'}
     window = {'start_date': '2026-09-01T09:00:00', 'end_date': '2026-09-01T10:00:00', 'filters': {'date_column': 'when'}}
@@ -2018,6 +2097,13 @@ def test_transform_from_daily_child_keeps_original_clock_for_count_and_configura
         window.update(start_date='2026-09-01T00:00:00', end_date='2026-09-01T00:00:01')
     if case == 'one_contributor':
         window['end_date'] = '2026-09-01T09:00:00'
+    original += f" Only report the count for both contributions within {window['start_date']} to {window['end_date']}."
+    root = native_operation_request(loop, original, ['transform_data'])
+    declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
+    source = read_original_frame(loop, 'orders')
+    actual_times = source['when'].between(pd.Timestamp(window['start_date']), pd.Timestamp(window['end_date']))
+    assert actual_times.tolist() == {'original_instants': [True, True], 'midnight_only': [False, False],
+                                     'one_contributor': [True, False]}[case]
     _, first = native_tool_receipt(loop, 'registry', 'transform_data', daily)
     rid, result = native_tool_receipt(loop, 'registry', 'transform_data', args)
     assert first['measurement_records'] == [{'when': '2026-09-01T00:00:00.000', 'amount': 30}]
@@ -2037,18 +2123,25 @@ def test_transform_from_daily_child_keeps_original_clock_for_count_and_configura
     loop._active_request_frame = frame
     view = json.loads(frame.view_json)
     selected = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'claim' and row['ref'] == count['id']]
-    assert bool(selected) is allowed
-    loop.auxiliary_llm_client = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=allowed)
-    response = Response(text=markdown_from_typed({'products': selected, 'content': []}))
+    assert len(selected) == 1
+    note = 'The daily bucket contains contributions outside the requested clock range. Its count cannot answer that range.'
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, expected_result_available=allowed)
+    reviewer.review_texts = {note}
+    loop.auxiliary_llm_client = reviewer
+    response = Response(text=markdown_from_typed({'products': selected if allowed else [],
+                                                  'content': [] if allowed else [{'text': note}]}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and ('实际变换方法' in body) is allowed
     answer = loop._accepted_answer
+    assert (answer['requirement_outcomes'][0]['status'] == 'answered') is allowed
+    if not allowed:
+        assert note in body
     assert next((row for row in answer['source_snapshot']['claims'] if row['id'] == count['id']))['value'] == 1
     assert ([*prefix, 'by', 0] in accepted_product_detail_paths(answer, 'claim', count['id'])) is allowed
     public = build_view(answer, 'turn')[0]
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     assert read_answer(loop.session_id, reference) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public

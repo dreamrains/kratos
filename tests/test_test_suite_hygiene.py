@@ -50,6 +50,8 @@ NON_TEST_SUPPORT_MODULES = {
     "tests/support/rendered_text.py",  # Visible Markdown/table observer only; no test functions or exclusions.
     "tests/support/fixed_compaction.py",  # Shared fixed summary transport; no test definitions or exclusions.
     "tests/support/markdown_emitter.py",  # Typed-intent to frozen Markdown emitter; no tests.
+    "tests/support/stage_a_replays.py",
+    "tests/support/turn_script.py",
 }
 
 

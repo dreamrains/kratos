@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_inputs import persist_original_data
 """Original-loop proposal faults; fixed authors do not certify natural meaning."""
@@ -248,7 +250,7 @@ def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_o
         ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders',
                           'statistic':'sum','metric':'amount'}])
-    previous_ref=deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    previous_ref=deepcopy(committed_answer_refs(loop.session_id)[-1])
     previous=read_answer(loop.session_id,previous_ref)
     previous_raw=(cfg.sessions_resolved/loop.session_id/previous_ref['path']).read_bytes()
     previous_receipts=deepcopy(loop.context.analysis_state.tool_receipts)

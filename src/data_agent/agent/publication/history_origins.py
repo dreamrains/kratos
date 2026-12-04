@@ -2,6 +2,8 @@
 from collections import Counter, defaultdict
 from typing import NamedTuple
 
+from data_agent.session.history import committed_answer_refs
+
 from .contracts import ContractError
 
 
@@ -20,7 +22,7 @@ class CanonicalAnswerOrigins:
         self.read_answer = read_answer
         self.sessions_root = sessions_root
         self.references = defaultdict(list)
-        for ref in state.accepted_answers:
+        for ref in committed_answer_refs(state.session_id):
             self.references[ref['answer_id']].append(ref)
         self.roots = defaultdict(list)
         self.business_members = defaultdict(list)

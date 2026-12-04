@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 """diag06 unchanged typed proposals against original owned results, no Provider."""
 from data_agent.agent.publication.snapshots import snapshot_for_turn
@@ -110,7 +112,7 @@ def test_diag06_raw_typed_submission_through_actual_client_and_owned_receipts(en
         # Fresh normal-App tests separately require both mandatory deliveries.
         assert actual_snapshot['requirements'][0]['gap']['status']=='not_computed'
         assert loop.context.analysis_state.__dict__==before
-        assert not loop.context.analysis_state.accepted_answers
+        assert not committed_answer_refs(loop.session_id)
 
 
 def test_current_proofs_cannot_authorize_products_omitted_from_actual_offered_context(engine,monkeypatch):
@@ -137,7 +139,7 @@ def test_current_proofs_cannot_authorize_products_omitted_from_actual_offered_co
     with pytest.raises(ContractError) as error:prepare_terminal_draft(loop,response)
     assert error.value.code=='request_context_view'
     assert snapshot_for_turn(loop).as_dict()==host
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
 
 def test_original_message_refs_survive_tool_rounds_but_old_frames_do_not(engine):
@@ -173,7 +175,7 @@ def test_nonempty_main_content_cannot_bypass_original_once_audit(engine):
     loop.client=LLMClient(model_id='private/m05-offline',max_tokens=4096,transport=replay,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
     loop.run_turn_structured('计算记录数与amount总额，解释限制并给建议。')
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert '1200' not in answer['body']
     assert any(t.get('kind')=='text' and t.get('disposition')=='reject' for t in answer['render_trace'])
     assert len(replay.audit_requests)==1

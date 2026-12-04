@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from data_agent.session.history import committed_answer_refs
+
 from data_agent.agent import operation_effects
 
 from data_agent.agent.confirmation import runtime as confirmation_runtime
@@ -103,6 +105,8 @@ class FinalResponse:
     """Agent completed its answer."""
     content: str
     execution_notice: str = ""
+    reply_id: str | None = None
+    answer_id: str | None = None
 
 
 LoopResult = FinalResponse | _owned_models.SuspendedForConfirmation
@@ -444,7 +448,10 @@ class AgentLoop:
                 max_tokens=self.client.max_tokens, timeout=self.client.timeout,
             )
         self.session_id = session_id or uuid.uuid4().hex[:12]
-        active_project = project_name
+        from data_agent.session.history import read_session_metadata
+
+        stored = read_session_metadata(self.session_id)
+        active_project = project_name if project_name is not None else stored.get("project_name")
         self.context = AgentContext(
             session_id=self.session_id,
             project_name=active_project,
@@ -452,8 +459,6 @@ class AgentLoop:
         )
         from data_agent.agent.analysis_state import load_analysis_state
         self.context.analysis_state = load_analysis_state(self.session_id, active_project)
-        from data_agent.session.history import load_session
-        stored=load_session(self.session_id) or {}
         self._forked_from = str(stored.get("forked_from") or "")
         self.messages: list[dict] = []
         self.token_threshold = cfg.token_threshold
@@ -752,7 +757,9 @@ class AgentLoop:
         if include_interrupt_context and self._was_last_turn_interrupted():
             self.messages.append({"role": "system", "context_kind": "interrupt",
                                   "content": self._build_interrupt_context()})
-        self.messages.append({"role": "user", "content": question, "request_id": "msg_" + uuid.uuid4().hex})
+        execution = getattr(self, "_execution_attempt", None)
+        request_id = execution.request_id if execution else "msg_" + uuid.uuid4().hex
+        self.messages.append({"role": "user", "content": question, "request_id": request_id})
         if turn_context:
             self.messages.append({"role": "system", "content": turn_context})
         self._prompt_cache_dirty = True
@@ -978,6 +985,7 @@ class AgentLoop:
         self._terminal_origin_state = None
         self._terminal_origin_context = None
         self._accepted_answer=None
+        self._reviewed_delivery = None
         self.context.turn_receipt_ids = []
         self.context.turn_requirement_ids = []
         from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
@@ -1066,7 +1074,7 @@ class AgentLoop:
         # call. This is only a tool contract: current-request permission,
         # source/path guards and the original budget still gate every read.
         state = self.context.analysis_state
-        if state.accepted_answers or any(r.get('detail_ref') for r in state.tool_receipts):
+        if committed_answer_refs(self.session_id) or any(r.get('detail_ref') for r in state.tool_receipts):
             names.add('read_file')
         return self._project_tool_definitions(names)
 
@@ -1337,71 +1345,81 @@ class AgentLoop:
         ).encode("utf-8")
         return f"loop_resume:{hashlib.sha256(payload).hexdigest()}"
 
-    def run_turn(self, user_input: str) -> str:
-        """处理一轮用户输入，返回回复文本。CLI 模式使用。"""
-        from data_agent.agent.publication.runtime import require_writable
-        require_writable(self.session_id)
-        logger.info("Turn started", extra={"extra_data": {"session": self.session_id}})
-        self.clear_interrupt()
-        self._quality_reminder_injected = False
-        self._reset_turn_tracking()
-        try:
-            result = self._run_sync_turn(user_input)
-        except Exception as e:
-            # 原子性保证：即使失败也写入 assistant 消息，避免连续 user 消息
-            import traceback
-            tb = traceback.format_exc()
-            from data_agent.session.public_messages import PUBLIC_EXECUTION_FAILURE
-            self.messages.append({'role':'system','content':'本轮执行失败，内部诊断已记录。',
-                'execution_internal':True,'execution_error':{'messages':[str(e)],'type':type(e).__name__}})
-            error_msg = "⚠ 分析中断：" + PUBLIC_EXECUTION_FAILURE
-            self.messages.append({"role": "assistant", "content": error_msg})
-            self._auto_save()
-            logger.error("Turn failed", extra={"extra_data": {"error": str(e), "traceback": tb}})
-            return error_msg
-        if result is None:
-            # _loop 耗尽最大轮次返回 None
-            fallback = "达到最大轮次限制。"
-            self.messages.append({"role": "assistant", "content": fallback})
-            self._auto_save()
-            return fallback
-        if isinstance(result, _owned_models.SuspendedForConfirmation):
-            # CLI mode: handle suspension inline by prompting user
-            reply = self._handle_cli_suspension(result)
-            if not self.messages[-1].get('answer_ref'):
-                self._auto_save()
-            logger.info("Turn completed (with confirmation)", extra={"extra_data": {"session": self.session_id}})
-            return reply
-        reply = result.content
-        if not self.messages[-1].get('answer_ref'):
-            self._auto_save()
-        logger.info("Turn completed", extra={"extra_data": {"session": self.session_id}})
-        return reply+("\n\n"+result.execution_notice if result.execution_notice else "")
+    def run_turn(self, user_input: str, *, request_key=None) -> str:
+        """Run a CLI turn, accepting blocking confirmations on the same request."""
+        result = self._run_sync_entry(user_input, cli=True, request_key=request_key)
+        return result.content + ("\n\n" + result.execution_notice if result.execution_notice else "")
 
-    def run_turn_structured(self, user_input: str) -> LoopResult:
-        """处理一轮用户输入，返回 LoopResult。Web 模式使用。"""
+    def run_turn_structured(self, user_input: str, *, request_key=None) -> LoopResult:
+        """Run one synchronous turn, returning an explicit blocking confirmation."""
+        return self._run_sync_entry(user_input, cli=False, request_key=request_key)
+
+    def _run_sync_entry(self, user_input, *, cli, request_key):
         from data_agent.agent.publication.runtime import require_writable
+
         require_writable(self.session_id)
-        logger.info("Turn started (structured)", extra={"extra_data": {"session": self.session_id}})
-        self.clear_interrupt()
-        self._quality_reminder_injected = False
-        self._reset_turn_tracking()
-        try:
-            result = self._run_sync_turn(user_input, include_interrupt_context=False)
-        except Exception as e:
-            error_msg = f"⚠ 分析中断：{type(e).__name__}: {e}"
-            self.messages.append({"role": "assistant", "content": error_msg})
-            self._auto_save()
-            return FinalResponse(content=error_msg)
+        execution = self.begin_execution(request_key=request_key, inputs={"message": user_input})
+        if execution.replay:
+            return FinalResponse(execution.replay_body(), execution.replay.get("notice", ""),
+                                 execution.replay["reply_id"], execution.replay["answer_id"])
+        with execution:
+            self._quality_reminder_injected = False
+            self._reset_turn_tracking()
+            try:
+                result = self._run_sync_turn(user_input, include_interrupt_context=cli)
+                if cli and isinstance(result, _owned_models.SuspendedForConfirmation):
+                    execution.status = "completed"
+                    result = FinalResponse(content=self._handle_cli_suspension(result))
+            except Exception as exc:
+                execution.observe({"type": "error", "message": str(exc)})
+                result = FinalResponse(content=execution.error_message())
+                logger.exception("Turn failed")
+            return self._settle_sync(execution, result)
+
+    def begin_execution(self, *, runs=None, confirmation_id=None, request_id=None, request_key=None, inputs=None):
+        from data_agent.agent.execution import TurnExecution
+        from data_agent.agent.publication.runtime import require_writable
+        from data_agent.session.run_state import bind_client_request, session_runs
+
+        require_writable(self.session_id)
+        if request_key is not None:
+            _, request_id = bind_client_request(request_key, session_id=self.session_id, inputs=inputs)
+        if confirmation_id:
+            with self.__context_operation("use"):
+                try:
+                    record = confirmation_runtime.confirmation_service(self).get(self.session_id, confirmation_id)
+                except KeyError:
+                    pass
+                else:
+                    request_id = record.continuation_context.get("request_id")
+        execution = TurnExecution.begin(self, runs=runs or session_runs, request_id=request_id,
+                                        retry=request_id is not None and confirmation_id is None)
+        if runs is None and not execution.replay and not self.messages:
+            from data_agent.session.history import load_session
+
+            try:
+                saved = load_session(self.session_id, materialize_answers=False)
+                if saved is not None:
+                    self.messages = saved["messages"]
+                    self._last_data_file = saved.get("data_file") or ""
+                    self.restore_project_context()
+                    self._restore_workspace()
+            except Exception:
+                execution.status = "failed"
+                execution.finish(reason="workspace_restore_failed")
+                raise
+        return execution
+
+    @staticmethod
+    def _settle_sync(execution, result):
         if result is None:
-            fallback = "达到最大轮次限制。"
-            self.messages.append({"role": "assistant", "content": fallback})
-            self._auto_save()
-            return FinalResponse(content=fallback)
-        if isinstance(result, _owned_models.SuspendedForConfirmation) or not self.messages[-1].get('answer_ref'):
-            self._auto_save()
+            execution.observe({"type": "error", "message": "达到最大轮次限制。"})
+            result = FinalResponse(content=execution.error_message())
+        state = execution.finish()
         if isinstance(result, FinalResponse):
-            logger.info("Turn completed (structured)", extra={"extra_data": {"session": self.session_id}})
+            result.execution_notice = state.get("notice", "")
+            result.reply_id = state.get("reply_id")
+            result.answer_id = state.get("answer_id")
         return result
 
     def _run_sync_turn(self, user_input, *, include_interrupt_context=True):
@@ -1480,9 +1498,11 @@ class AgentLoop:
             yield
 
     def resume_turn(self, suspension_id, user_response, *, expected_version=None, idempotency_key=""):
-        with self.__context_operation("use"), self._resume_request_owner(suspension_id):
-            return self._resume_turn_impl(suspension_id, user_response,
-                expected_version=expected_version, idempotency_key=idempotency_key)
+        with self.begin_execution(confirmation_id=suspension_id) as execution:
+            with self.__context_operation("use"), self._resume_request_owner(suspension_id):
+                result = self._resume_turn_impl(suspension_id, user_response,
+                    expected_version=expected_version, idempotency_key=idempotency_key)
+            return self._settle_sync(execution, result)
 
     def _resume_turn_impl(
         self,
@@ -1497,14 +1517,12 @@ class AgentLoop:
             resumed_input, replay = self._prepare_confirmation_resume(
                 suspension_id, user_response, expected_version=expected_version, idempotency_key=idempotency_key)
         except Exception as exc:
-            return FinalResponse(content=f"Error: {exc}")
+            self._execution_attempt.observe({"type": "error", "message": str(exc), "code": "confirmation_rejected"})
+            return FinalResponse(content="Error: " + self._execution_attempt.error_message())
         if replay is not None:
+            self._execution_attempt.replay_reply_id = replay["reply_id"]
             return FinalResponse(content=replay["body"])
-        result = self._loop(resumed_input)
-        if isinstance(result, _owned_models.SuspendedForConfirmation) or not self.messages[-1].get('answer_ref'):
-            # The formal commit writes successful results. This closes pending or failed continuations.
-            self._auto_save()
-        return result
+        return self._loop(resumed_input)
 
     def _prepare_confirmation_resume(self, confirmation_id, answer, *, expected_version, idempotency_key):
         from data_agent.agent.publication.runtime import resumed_answer
@@ -1923,7 +1941,7 @@ class AgentLoop:
         from copy import deepcopy
         from data_agent.agent.publication.contracts import ContractError, encode
         from data_agent.agent.confirmation.models import ConfirmationContractError
-        from data_agent.agent.publication.turns import bind_turn_owner
+        from data_agent.agent.tool_execution import bind_turn_owner
         from data_agent.tools.registry import ToolResult
         import time
         args = deepcopy(tc.arguments)
@@ -1939,7 +1957,7 @@ class AgentLoop:
                 if _admission_error is not None:
                     raise _admission_error
                 definition=registry.get(tc.name)
-                from data_agent.agent.publication.turns import admit_native_call
+                from data_agent.agent.tool_execution import admit_native_call
                 # Admission decides a source read, so it runs in the same
                 # context/turn owner as the call it admits: the source owners
                 # reach this session's grant instead of a process default.
@@ -2074,6 +2092,8 @@ class AgentLoop:
                 except (ValueError,OSError,KeyError,TypeError,OverflowError):
                     public_result={'summary':'工具原件已保存；当前披露范围未核，结果未公开。'}
                 message['public_summary']=public_result['summary']
+                if public_result.get('files'):
+                    message['public_file_refs'] = public_result['files']
             if denial_proof:
                 message['permission_refusal'] = denial_proof
                 public_result['summary'] = '本次动作未获许可，未执行；继续处理原获准内容。'
@@ -2285,9 +2305,6 @@ class AgentLoop:
         from data_agent.agent.publication.runtime import require_writable
         require_writable(self.session_id)
         logger.info("Stream turn started", extra={"extra_data": {"session": self.session_id}})
-        if not getattr(self, "_web_interrupt_prepared", False):
-            self.clear_interrupt()
-        self._web_interrupt_prepared = False
         self._quality_reminder_injected = False
         self._reset_turn_tracking()
         self._begin_turn_input(user_input, turn_context=turn_context)
@@ -2415,8 +2432,6 @@ class AgentLoop:
                 final_text = response.text or ""
 
             if response.has_tool_calls and not terminal_response:
-                from data_agent.agent.request_context import consume_stop_chart_record
-                assistant_msg['content'] = consume_stop_chart_record(self, response)
                 assistant_msg["tool_calls"] = [
                     {
                         "id": tc.id,
@@ -2539,7 +2554,7 @@ class AgentLoop:
             resumed_input, replay = self._prepare_confirmation_resume(
                 suspension_id, user_response, expected_version=expected_version, idempotency_key=idempotency_key)
         except Exception as exc:
-            yield {"type": "error", "message": str(exc)}
+            yield {"type": "error", "message": str(exc), "code": "confirmation_rejected"}
             return
         if replay is not None:
             yield {"type":"text_delta","text":replay["body"],"turn_id":None,"reply_id":replay["reply_id"]}
@@ -2551,7 +2566,10 @@ class AgentLoop:
         from dataclasses import fields
         with self.__context_operation("use"):
             text = ""
+            execution = getattr(self, "_execution_attempt", None)
             for event in self._run_events(user_input, streaming=False):
+                if execution is not None:
+                    event = execution.observe(event)
                 if event["type"] == "text_delta":
                     text += event["text"]
                 elif event["type"] == "suspended":
@@ -2560,10 +2578,7 @@ class AgentLoop:
                     values.setdefault("snapshot", {"messages": self._serialize_messages()})
                     return _owned_models.SuspendedForConfirmation(**values)
                 elif event["type"] == "error":
-                    self.messages.append({'role':'system','content':'本轮执行失败，内部诊断已记录。',
-                        'execution_internal':True,'execution_error':{'turn_id':self._publication_turn_id,
-                            'messages':[event['message']]}})
-                    return FinalResponse(content=event["message"])
+                    return FinalResponse(content=event.get("public_message", event["message"]))
             return FinalResponse(content=text)
 
     def _serialize_messages(self) -> list:
@@ -2584,11 +2599,19 @@ class AgentLoop:
 
         from data_agent.agent.publication.answer_source import provided_outputs
         from data_agent.session.history import load_model_context, message_request_id, request_message_owners
-        from data_agent.session.public_messages import _expanded_public_history, drop_compaction_acks, model_history_inputs
+        from data_agent.session.public_messages import (
+            _expanded_public_history, drop_compaction_acks, history_revocations, model_history_inputs,
+        )
         from data_agent.llm.client import provider_history
 
-        inputs = model_history_inputs(self.messages, self.session_id)
-        messages = model_context_messages(inputs, load_model_context(self.session_id))
+        summary = load_model_context(self.session_id)
+        revoked = history_revocations(self.messages, self.session_id)
+        if any(revoked.values()):
+            inputs = model_history_inputs(self.messages, self.session_id, revoked=revoked)
+            messages = model_context_messages(inputs, summary)
+        else:
+            inputs = model_context_messages(self.messages, summary)
+            messages = model_history_inputs(inputs, self.session_id, revoked=revoked)
         current = next((m for m in reversed(self.messages) if message_request_id(m)), {})
         if owner := current.get('confirmation_request_id'):
             if not any(m.get('request_id') == owner for m in messages):
@@ -2620,9 +2643,15 @@ class AgentLoop:
 def _create_streaming_context_methods(loop_context_operation, stream_impl, resume_impl):
     """Bind a loop context for exactly the lifetime of each streaming generator."""
 
-    def stream_turn(self, user_input: str, turn_context: str = "", *, prepare_execution=None):
-        with loop_context_operation(self, "use"):
-            yield from stream_impl(self, user_input, turn_context, prepare_execution=prepare_execution)
+    def stream_turn(self, user_input: str, turn_context: str = "", *, prepare_execution=None,
+                    execution=None, request_key=None):
+        execution = execution or self.begin_execution(request_key=request_key,
+            inputs={"message": user_input, **({"turn_context": turn_context} if turn_context else {})})
+        def turn_events():
+            with loop_context_operation(self, "use"):
+                yield from stream_impl(self, user_input, turn_context, prepare_execution=prepare_execution)
+
+        yield from execution.stream(turn_events())
 
     def resume_turn_streaming(
         self,
@@ -2631,15 +2660,16 @@ def _create_streaming_context_methods(loop_context_operation, stream_impl, resum
         *,
         expected_version: int | None = None,
         idempotency_key: str = "",
+        execution=None,
     ):
-        with loop_context_operation(self, "use"), self._resume_request_owner(suspension_id):
-            yield from resume_impl(
-                self,
-                suspension_id,
-                user_response,
-                expected_version=expected_version,
-                idempotency_key=idempotency_key,
-            )
+        execution = execution or self.begin_execution(confirmation_id=suspension_id)
+
+        def resume():
+            with loop_context_operation(self, "use"), self._resume_request_owner(suspension_id):
+                yield from resume_impl(self, suspension_id, user_response,
+                    expected_version=expected_version, idempotency_key=idempotency_key)
+
+        yield from execution.stream(resume())
 
     return stream_turn, resume_turn_streaming
 

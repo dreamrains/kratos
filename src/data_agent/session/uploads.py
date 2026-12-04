@@ -6,6 +6,8 @@ requests and responses; they import this module for all actual checks.
 """
 from __future__ import annotations
 
+from data_agent.session.history import committed_answer_refs
+
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -333,7 +335,7 @@ def _object_permission(context):
 def _object_root(context):
     from data_agent.agent.request_context import current_request_root
     from data_agent.session.history import load_canonical_history
-    history = load_canonical_history(context.session_id)
+    history = load_canonical_history(context.session_id, materialize_answers=False)
     root = current_request_root(context.analysis_state, history.messages)
     if root is None:
         raise _object_contract("upload_object_origin", "附件对象选择没有唯一当前原请求。")
@@ -519,7 +521,7 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
             request = req.get('business_request', {})
             if (req.get('request_root') and req.get('business_requirement_id') == req['id']
                     and request.get('action') != 'start_analysis'):
-                from data_agent.agent.publication.facts import load_execution_binding
+                from data_agent.agent.tool_execution import load_execution_binding
                 actual = by_request.get(req['id'], [])
                 if not actual:
                     return None
@@ -676,7 +678,7 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
 
         origins = CanonicalAnswerOrigins(state, read_original_answer,
             sessions_root=get_config().sessions_resolved)
-        if len(origins.references) != len(state.accepted_answers):
+        if len(origins.references) != len(committed_answer_refs(state.session_id)):
             return None
         answers = {}
         for association in origins.scan(expanded, request_sources=request_sources, strict=True):
@@ -1033,7 +1035,7 @@ def confirmed_upload_input(context, dataset, target, *, action):
 
 
 def _object_call_frame(context, frame):
-    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.tool_execution import current_turn_owner
     try:
         loop, active = current_turn_owner()
     except ValueError:
@@ -1208,7 +1210,7 @@ def guard_upload_object_business_replacement(context, *, data, replacement, owne
         raise _object_contract("upload_object_origin", "业务换源不属于当前原请求。")
     records = _object_records(context)
     actual = _object_actual_input(context, replacement, root["id"])
-    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.tool_execution import current_turn_owner
     loop, frame = current_turn_owner()
     if not records and actual is None:
         offered = json.loads(frame.view_json).get("current_uploads", {})

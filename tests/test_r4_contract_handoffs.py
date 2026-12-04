@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
@@ -124,4 +126,4 @@ def test_product_node_uses_original_slot_and_fresh_guards_without_prose_fallback
         assert draft['issues'][0]['submitted_part']==item
     else:
         with pytest.raises(ContractError): prepare_terminal_draft(loop, response)
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)

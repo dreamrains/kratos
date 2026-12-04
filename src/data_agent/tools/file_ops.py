@@ -41,7 +41,7 @@ def _request_local_sources(context, path):
     if state is None:
         return None
     try:
-        history = load_canonical_history(context.session_id)
+        history = load_canonical_history(context.session_id, materialize_answers=False)
         root = current_request_root(state, history.messages)
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -316,7 +316,7 @@ def require_readable_source(fp: Path, reference: str, *, message: str | None = N
         # current turn owner is then the authoritative context: the same loop
         # whose frame is admitting this call.
         try:
-            from data_agent.agent.publication.turns import current_turn_owner
+            from data_agent.agent.tool_execution import current_turn_owner
             loop, _frame = current_turn_owner()
         except ContractError:
             loop = None
@@ -408,7 +408,7 @@ def read_file(path: str, limit: Optional[int] = None, offset: int = 0, max_chars
     fp = _safe_path(path)
     try:
         if view == 'accepted_answer':
-            from data_agent.agent.publication.turns import current_turn_owner
+            from data_agent.agent.tool_execution import current_turn_owner
             from data_agent.agent.publication.turns import qualify_read
             loop, frame = current_turn_owner()
             args = dict(path=path, limit=limit, offset=offset, max_chars=max_chars,
@@ -605,9 +605,8 @@ def file_delivery_bytes(context,receipt,result,path):
     return raw
 
 
-def file_delivery_links(context,receipt,result):
-    """Links locate the existing exact receipt; the route rechecks its owner."""
-    from urllib.parse import quote,urlencode
+def file_delivery_references(context,receipt,result):
+    """Offer only files verified against this exact receipt and its access scope."""
     action=receipt['tool_name'];cfg=get_config()
     if action=='read_file':
         if receipt['method_parameters'].get('view','raw')!='raw':return []
@@ -618,7 +617,7 @@ def file_delivery_links(context,receipt,result):
         from data_agent.tools.data_io import _resolve_source
         candidates=[_resolve_source(receipt['method_parameters']['source'])]
     else:return []
-    links=[]
+    files=[]
     for path in candidates:
         try:
             path=path.resolve()
@@ -627,10 +626,8 @@ def file_delivery_links(context,receipt,result):
             else:reference=path.relative_to(cfg.project_resolved.resolve()).as_posix()
             file_delivery_bytes(context,receipt,result,path)
         except (ValueError,OSError,KeyError,TypeError):continue
-        url='/api/files/'+quote(reference,safe='/')+'?'+urlencode({'session_id':context.session_id,'receipt_id':receipt['id']})
-        label=path.name.replace('\\','\\\\').replace('[','\\[').replace(']','\\]')
-        links.append('['+label+']('+url+')')
-    return links
+        files.append({'path': reference, 'label': path.name, 'receipt_id': receipt['id']})
+    return files
 
 
 @registry.register(

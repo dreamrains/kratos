@@ -14,7 +14,7 @@ def _original_business(loop):
     from io import BytesIO
     from data_agent.web.app import create_app
     from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads
-    from data_agent.agent.publication.turns import admit_native_call
+    from data_agent.agent.tool_execution import admit_native_call
     from data_agent.tools.registry import registry
     from data_agent.llm.client import ToolCall
     from tests.support.publication_runtime import native_tool_receipt,kernel_request_frame

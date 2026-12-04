@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.source_units import external_source_write
 from tests.support.publication_inputs import persist_original_data
 """Terminal and streaming publication, presentation follow-ups, and validator failures."""
@@ -31,7 +33,7 @@ def test_terminal_publication_prepares_the_packet_and_rejects_unbound_comparison
     body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(json.dumps(proposal)).get('sections', []))
     assert error is None and has_number(body, 'amount：前期', 60) and has_number(body, 'amount：后期', 120) and has_number(body, 'amount：差值', 60)
     assert any(i["code"]=="unknown_claim_ref" for i in loop._accepted_answer["issues"])
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
 
 def test_confirmed_result_cannot_finish_without_a_current_computation_receipt(engine):
@@ -205,7 +207,7 @@ def _v2_presentation_with_unit_rejection(engine, monkeypatch, text, check_stale=
     loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
     declare_review_original(loop, original='计算当前金额')
     original_body = loop.run_turn_structured('计算当前金额').content
-    original = loop.context.analysis_state.accepted_answers[-1]
+    original = committed_answer_refs(loop.session_id)[-1]
     from data_agent.llm.client import ToolCall
     from tests.support.audit_return import document
 

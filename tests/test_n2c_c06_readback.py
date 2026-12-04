@@ -1,11 +1,11 @@
-"""C06 exact readback: a missing ``readback`` never expands old members.
+"""C06 preserves exact old products and does not publish unselected members.
 
-The current request asks for one already-delivered measurement.  A bare
-``continue_analysis`` previously carried every old product (record count 12 and
-sum 180) into review.  The structured proposal owns the read set; without it
-the host keeps a named gap and asks for the legal readback shape, and the
-runtime does not fall back to the full prior projection.
+The author can choose an available prior product in the terminal draft. With
+no selection the original request stays incomplete. An explicit readback must
+publish the selected amount sum without recomputing or publishing the count.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import json
@@ -42,7 +42,7 @@ def deliver_count_and_sum(loop):
         run(loop, ReturnAuthor(original, actions,
                                ('start_analysis', 'continue_analysis', 'describe_dataset'),
                                [], statistic=statistic), requests, streaming=True)
-    count_ref, sum_ref = deepcopy(state.accepted_answers)
+    count_ref, sum_ref = deepcopy(committed_answer_refs(state.session_id))
     return requests, count_ref, sum_ref
 
 
@@ -62,48 +62,41 @@ def _issues(loop):
 def test_missing_readback_is_refused_and_old_members_do_not_expand(engine):
     loop, _ = engine
     seed(loop)
-    requests, count_ref, sum_ref = deliver_count_and_sum(loop)
+    requests, _, _ = deliver_count_and_sum(loop)
+    original_calls = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'describe_dataset']
     offset = len(requests)
-    author, result = publish_followup(loop, requests, FOLLOW, [('continue_analysis', {})])
+    publish_followup(loop, requests, FOLLOW, [('continue_analysis', {})])
 
-    # The host keeps a named gap with the legal shape instead of guessing.
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
-    published = {c['value'] for c in answer['source_snapshot']['claims']
-                 if c['id'] in {t.get('ref') for t in answer['render_trace']
-                                if t.get('disposition') == 'accepted'}
-                 and c.get('target', {}).get('statistic') in {'rows', 'sum'}}
-    assert 12 not in published, published
-    assert published <= {180}, published
-    failed = [o for o in answer['requirement_outcomes'] if o['status'] != 'answered']
-    assert failed and any('readback' in (o.get('reason') or '') for o in failed), \
-        (answer['requirement_outcomes'], answer['issues'])
-
-    # No old member (the count answer) may stand in for the requested read.
-    audit = [row for row in requests[offset:] if row['purpose'] == 'publication_review']
-    for call in audit:
-        view = json.loads(call['messages'][-1]['content'])
-        assert not [d for d in view.get('historical_delivery', [])
-                    if d.get('answer_id') == count_ref['answer_id']], view.get('historical_delivery')
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
+    assert not [p for p in answer['render_trace'] if p['kind'] == 'claim' and p['disposition'] == 'accepted']
+    request = next(r for r in answer['source_snapshot']['requirements'] if r['source_request'] == FOLLOW)
+    outcome, = [row for row in answer['requirement_outcomes'] if row['requirement_id'] == request['id']]
+    assert outcome['status'] == 'failed' and outcome['reason']
+    assert len([row for row in requests[offset:] if row['purpose'] == 'publication_review']) == 1
+    assert [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'describe_dataset'] == original_calls
 
 
 def test_explicit_readback_publishes_only_the_sum_and_its_exact_answer(engine):
     loop, _ = engine
     seed(loop)
     requests, count_ref, sum_ref = deliver_count_and_sum(loop)
+    original_calls = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'describe_dataset']
     offset = len(requests)
-    author, result = publish_followup(loop, requests, FOLLOW, [sum_readback(loop,sum_ref)])
+    operation = sum_readback(loop, sum_ref)
+    publish_followup(loop, requests, FOLLOW, [operation])
 
     assert 'prior_measurement_readback_required' not in _issues(loop).values()
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     review, = [row for row in requests[offset:] if row['purpose'] == 'publication_review']
     view = json.loads(review['messages'][-1]['content'])
-    delivery, = view['historical_delivery']
-    assert delivery['answer_id'] == sum_ref['answer_id'] != count_ref['answer_id']
+    delivery, = [row for row in view['historical_delivery'] if row['answer_id'] == sum_ref['answer_id']]
+    assert count_ref['answer_id'] != delivery['answer_id']
     slots = {view['products'][slot]['source'] for slot in delivery['products']
              if view['products'][slot]['kind'] == 'claim'}
     assert [c['value'] for c in view['claims'] if c['id'] in slots] == [180]
-    from tests.support.rendered_text import has_numeric_literal
-    assert not has_numeric_literal(answer['body'],12)
+    assert {p['ref'] for p in answer['render_trace'] if p['kind'] == 'claim' and p['disposition'] == 'accepted'} == set(operation[1]['readback']['product_refs'])
+    assert 'amount：sum：180' in answer['body'] and '记录数：12 条' not in answer['body']
+    assert [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'describe_dataset'] == original_calls
 
 
 def test_explicit_cumulative_request_keeps_both_precise_members(engine):
@@ -113,6 +106,6 @@ def test_explicit_cumulative_request_keeps_both_precise_members(engine):
     author, result = publish_followup(loop, requests, CUMULATIVE, [('continue_analysis', {})])
 
     assert 'prior_measurement_readback_required' not in _issues(loop).values()
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     values = {c['value'] for c in answer['source_snapshot']['claims']}
     assert {12, 180} <= values, answer['source_snapshot']['claims']

@@ -388,10 +388,19 @@ def test_cached_obsolete_confirmation_id_is_not_projected_for_resume(tmp_path, m
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path)
     loop = AgentLoop(client=None, session_id=session_id)
 
+    from data_agent.session.history import committed_answer_refs
+
+    ledger = tmp_path / session_id / 'confirmations' / 'events.jsonl'
+    original = ledger.read_bytes()
     assert confirmation_runtime.load_suspension(loop, old.confirmation_id) is None
-    result = loop.resume_turn(old.confirmation_id, "include")
-    assert isinstance(result, FinalResponse)
-    assert "not found" in result.content
+    entered = []
+    monkeypatch.setattr(loop, '_loop', lambda value: entered.append(value))
+    result = loop.resume_turn(old.confirmation_id, 'include', expected_version=old.version,
+                              idempotency_key='retired_card_once')
+    assert isinstance(result, FinalResponse) and result.reply_id is None and result.answer_id is None
+    assert result.execution_notice and '执行失败' in result.execution_notice
+    assert not entered and not committed_answer_refs(session_id)
+    assert ledger.read_bytes() == original
 
 
 def test_current_scope_ledger_record_remains_actionable(tmp_path):
@@ -1123,14 +1132,15 @@ def _question_occurrence(loop, content, *, requirement_ids=(), delivery=None):
     the host grant separately owns access. No turn-ID assignment or old
     request checkpoint is used to manufacture a new occurrence.
     """
-    from copy import deepcopy
     from data_agent.agent.context import use_agent_context
     from tests.support.source_units import unit_request
     from data_agent.agent.request_context import current_request_root
+    from data_agent.session.history import load_canonical_history
     previous_requests={r.get('source_message_ref') for r in loop.context.analysis_state.answer_requirements}
     loop._auto_save()
     loop._reset_turn_tracking()
     reopened=AgentLoop(client=object(),session_id=loop.session_id)
+    reopened.messages = load_canonical_history(reopened.session_id).messages
     with use_agent_context(reopened.context):
         reopened._restore_workspace()
         root=unit_request(reopened,content,delivery)
@@ -1445,11 +1455,6 @@ def test_unnecessary_window_card_suspends_original_count_without_expanding_permi
     from data_agent.agent.context import use_agent_context
     from tests.support.source_units import unit_request as request
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
-    # Replace the fixture's initial declaration before the exercised request;
-    # this unit boundary is backed separately by a real upload/AgentLoop chain.
-    loop.context.analysis_state.answer_requirements=[]
-    loop.context.analysis_state.requirement_revision=0
-    loop.messages=[]
     with use_agent_context(loop.context):
         request(loop,"仅计算orders全表记录数，不筛选时间。",{"kind":"measurement","scope":{"datasets":["orders"],"quantity":"rows"}})
         service = confirmation_runtime.confirmation_service(loop)
@@ -1512,7 +1517,6 @@ def test_s3_q12_host_irrelevance_requires_exact_original_count_scope(tmp_path,mo
     from tests.support.source_units import unit_request as request
     from data_agent.tools.registry import registry
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
-    loop.context.analysis_state.answer_requirements=[];loop.context.analysis_state.requirement_revision=0;loop.messages=[]
     scope={"datasets":["orders"],"quantity":"rows"}
     if mode=="filtered_rows":scope["parameters"]={"period_a":"2026-10-01~2026-10-07"}
     with use_agent_context(loop.context):

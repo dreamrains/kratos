@@ -1,4 +1,6 @@
 """Confirmation reuse, current upload scope, and original follow-up delivery."""
+
+from data_agent.session.history import committed_answer_refs
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 
 import hashlib
@@ -256,7 +258,7 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(http_engine,
         if mode == 'write_before_applying':
             assert [d['status'] for e, d in resumed if e == 'turn_end'] == ['failed']
             assert not action_calls and model.calls == calls_before
-            assert not manager.get(sid).context.analysis_state.accepted_answers
+            assert not committed_answer_refs(manager.get(sid).session_id)
             assert confirmation_runtime.confirmation_service(manager.get(sid)).get(sid, active['confirmation_id']).status.value == 'response_received'
             capture['recovery_scope'] = 'fail-closed orphan preserved; automatic completion is not assessed'
             save()
@@ -273,7 +275,7 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(http_engine,
             assert [d['status'] for e, d in replay if e == 'turn_end'] == ['failed']
             assert model.calls == calls_before and len(action_calls) == 1 and (events_path.read_bytes() == closed_events)
             assert encode(confirmation_runtime.confirmation_service(manager.get(sid)).get(sid, active['confirmation_id']).to_dict()['continuation_context']) == continuation
-            assert not manager.get(sid).context.analysis_state.accepted_answers
+            assert not committed_answer_refs(manager.get(sid).session_id)
             assert not any((m.get('answer_ref') for m in load_session(sid)['messages']))
             capture['recovery_scope'] = 'Original action resolved once; failed continuation remains closed without another model/action call.'
             save()
@@ -292,7 +294,7 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(http_engine,
     loop = manager.get(sid)
     assert [d['status'] for e, d in replay if e == 'turn_end'] == ['completed']
     assert model.calls == calls and action_calls == actions and (len(actions) == 1) and (model.calls.count('compare_periods') == 1)
-    assert saved['messages'] == history['messages'] and len(loop.context.analysis_state.accepted_answers) == 1
+    assert saved['messages'] == history['messages'] and len(committed_answer_refs(loop.session_id)) == 1
     assert refreshed['active_confirmation'] is None
     assert answer['body'] == last['content'] and all((o['status'] == 'answered' for o in answer['requirement_outcomes']))
     _s3_assert_exact_evidence(view, answer)

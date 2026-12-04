@@ -1,4 +1,6 @@
 """Current entry/host authority; scripted authors do not sign natural semantics."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import json
@@ -44,7 +46,7 @@ def test_greeting_uses_one_isolated_answer_without_project_data_or_legacy_decisi
     assert loop.context.workspace.list_datasets() == before
     assert not loop.context.analysis_state.tool_receipts
     assert 'analysis_plan' not in loop.context.analysis_state.to_dict()
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert answer['body'] == result.content
     assert answer['source_snapshot']['claims'] == [] and answer['source_snapshot']['data_identities'] == {}
     assert all(o['status'] == 'answered' for o in answer['requirement_outcomes'])
@@ -64,7 +66,7 @@ def test_greeting_cannot_swallow_actual_calculation_or_authorize_itself(engine, 
     declare_review_original(loop, original=question)
     result = loop.run_turn_structured(question)
     from data_agent.agent.publication.accepted_answers import read_answer
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert result.content == answer['body'] and '180' in answer['body']
     values = [c['value'] for c in answer['source_snapshot']['claims'] if c['target'].get('metric') == 'amount' and c['target'].get('statistic') == 'sum']
     assert values == [180]

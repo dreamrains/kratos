@@ -87,7 +87,8 @@ def authorize_program(loop,inputs):
 
 @pytest.mark.parametrize('count',[1,4,16])
 def test_explicit_bounded_program_inputs_bind_every_actual_source(engine,count):
-    from data_agent.agent.publication.facts import load_receipt_result,load_execution_binding
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.tool_execution import load_execution_binding
     loop,_=engine
     names=['source_'+str(i) for i in range(count)]
     for i,name in enumerate(names):

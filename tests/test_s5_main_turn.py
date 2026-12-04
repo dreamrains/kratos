@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.source_units import external_source_write
 from tests.support.publication_inputs import persist_original_data
 """Current main-client -> original plan/tool/receipt -> public M05 contracts."""
@@ -406,7 +408,7 @@ def test_sync_and_stream_use_same_main_plan_product_and_terminal_path(engine, st
     else:
         declare_review_original(loop,original='明确计算订单记录数与amount总额')
         body = loop.run_turn_structured('明确计算订单记录数与amount总额').content
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert answer['body'] == body
     assert all(r['status'] == 'answered' for r in answer['requirement_outcomes'])
     assert any(c['value'] == 12 and c['target'].get('statistic') == 'rows' for c in answer['source_snapshot']['claims'])

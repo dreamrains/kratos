@@ -6,6 +6,8 @@ of the existing canonical answer; delivery evidence lives on original messages.
 from copy import deepcopy
 import json
 
+from data_agent.session.history import committed_answer_refs
+
 from data_agent.agent.publication.contracts import ContractError, digest, encode
 from data_agent.agent.publication.renderer import accepted_render_rows, rendered_text
 
@@ -246,7 +248,7 @@ def source_page(context, path, *, expected_sha256, source_answer, scope, offset,
     a historical read receipt itself grants neither data access nor fact trust.
     """
     from data_agent.agent.publication.accepted_answers import read_answer
-    refs = [r for r in context.analysis_state.accepted_answers
+    refs = [r for r in committed_answer_refs(context.session_id)
             if r['path'] == path and r['sha256'].removeprefix('sha256:') == expected_sha256.removeprefix('sha256:')]
     if len(refs) != 1 or not source_answer:
         raise ContractError('answer_source_identity', '来源视图须绑定准确登记原答、原SHA及已提供槽。')
@@ -441,7 +443,7 @@ def source_context(loop, complete, canonical_claims, read, *, rewrite=None, base
         ref = rewrite['answer_ref']
         sources.append((ref['path'], ref['sha256'].removeprefix('sha256:'), rewrite['scope'], '', True))
     for path, sha, scope, view_sha, selected_rewrite in sources:
-        refs = [r for r in loop.context.analysis_state.accepted_answers
+        refs = [r for r in committed_answer_refs(loop.session_id)
                 if r['path'] == path and r['sha256'].removeprefix('sha256:') == sha]
         if len(refs) != 1:
             if scope == 'raw':
@@ -503,7 +505,7 @@ from data_agent.agent.publication.facts import _snapshot_receipt_ids
 def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
     """Read immutable history expectations, never grant current product trust."""
     _render_spans = {}
-    registered_answers = loop.context.analysis_state.accepted_answers
+    registered_answers = committed_answer_refs(loop.session_id)
     registered = [ref for ref in registered_answers
                   if ref.get('answer_id') == registered_answer_ref.get('answer_id')]
     if registered != [registered_answer_ref]:
@@ -750,7 +752,7 @@ def current_rewrite_selection(loop, root, effective_requirements=None):
                   and row.get('source_answer_id') == answer_id
                   and row['source_message_ref'] == root['source_message_ref']
                   and row.get('context_sources') == root.get('context_sources', ())]
-        refs = [ref for ref in state.accepted_answers if ref['answer_id'] == answer_id]
+        refs = [ref for ref in committed_answer_refs(state.session_id) if ref['answer_id'] == answer_id]
         if len(styles) == 1 and len(refs) == 1:
             return {'answer_ref': deepcopy(refs[0]), 'scope': styles[0].get('presentation_scope', 'session'),
                     'audience': styles[0].get('presentation_style')}
@@ -775,7 +777,7 @@ def selected_rewrite_basis(loop, history, effective_requirements, read=None):
     if any(any(by_id[rel['requirement_id']].get(k, {}) != rel[k]
                for k in ('source_message_ref','business_scope','source_data_identities')) for rel in relations):
         raise ContractError('answer_baseline', '本次已选原目标来源或范围变化。')
-    refs = [ref for ref in state.accepted_answers if ref['answer_id'] == answer_id]
+    refs = [ref for ref in committed_answer_refs(state.session_id) if ref['answer_id'] == answer_id]
     if len(refs) != 1:
         raise ContractError('answer_baseline', '当前改写没有唯一原接受对象。')
     ref, = refs

@@ -369,7 +369,7 @@ def _host_confirmation_binding(context, scope, requirement_ids=None):
     if not requirements or len(requirements) != len(current) or {r["id"] for r in requirements} != current:
         return None
     try:
-        history = load_canonical_history(context.session_id)
+        history = load_canonical_history(context.session_id, materialize_answers=False)
         groups = {}
         for requirement in requirements:
             if requirement.get("origin") != ORIGIN or requirement.get("scope_issue"):

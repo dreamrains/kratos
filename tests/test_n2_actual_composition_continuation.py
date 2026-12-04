@@ -1,4 +1,6 @@
 """Counterexamples from the sealed N2 batch; fixed authors are local witnesses."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import hashlib
@@ -168,4 +170,4 @@ def test_illegal_B_stays_rejected_while_actual_complete_or_missing_scope_control
     assert any(c['value'] == 12 for c in answer['source_snapshot']['claims']
                if c['id'] in published_refs(answer, 'claim'))
     assert all(r['status'] == 'answered' for r in answer['requirement_outcomes']) is (not required_missing)
-    assert read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])['body'] == answer['body']
+    assert read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])['body'] == answer['body']

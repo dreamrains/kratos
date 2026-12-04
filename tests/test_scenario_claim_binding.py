@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 from tests.support.rendered_text import span_text
 from data_agent.tools.registry import registry
@@ -142,11 +144,11 @@ def test_placeholder_without_valid_binding_is_never_published(engine):
     host = component_snapshot(loop)
     raw = 'D30 仍未知。[[claim:claim_m02_d30]]'
     from data_agent.agent.publication.contracts import ContractError,digest
-    before=list(loop.context.analysis_state.accepted_answers)
+    before=list(committed_answer_refs(loop.session_id))
     with pytest.raises(ContractError,match='invalid_json') as rejected:
         _publication_owner.publish(loop, raw)
     assert rejected.value.code=='request_terminal_draft'
-    assert loop.context.analysis_state.accepted_answers==before
+    assert committed_answer_refs(loop.session_id)==before
     assert not getattr(loop,'_accepted_answer',None)
     archives=[json.loads(p.read_text('utf-8')) for p in
         (cfg.sessions_resolved/loop.session_id/'publication_rejected').glob('candidate_*.json')]

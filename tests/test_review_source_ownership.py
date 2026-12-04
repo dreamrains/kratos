@@ -1,4 +1,6 @@
 """Source roles remain separate from product selection and completion."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
@@ -366,7 +368,7 @@ def test_candidate_registration_and_rejected_words_do_not_bypass_once_review_dis
     body, error = component_candidate(loop, snapshot=snapshot, sections=[])
     assert error is None and marker not in body and (safe in body) and ('60' in body)
     assert persist_component_answer(loop, {'role': 'assistant'}, body) is None
-    answer_ref = loop.context.analysis_state.accepted_answers[-1]
+    answer_ref = committed_answer_refs(loop.session_id)[-1]
     answer = read_answer(loop.session_id, answer_ref)
     assert any((part['text'] == marker for part in answer['source_snapshot']['hypotheses']))
     from data_agent.agent.publication.answer_source import build_view
@@ -439,7 +441,7 @@ def test_once_review_receives_current_limits_for_filtered_source_and_real_derive
     body,error=runtime.publish(loop,native_terminal_draft(loop,product_refs=[('claim',total['id'])],
         content=[{'purpose':'interpretation','text':note}]))
     assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1]
+    reference=committed_answer_refs(loop.session_id)[-1]
     raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
     answer=read_answer(loop.session_id,reference)
     assert answer['review_context']['current_disclosure']==seen[0]

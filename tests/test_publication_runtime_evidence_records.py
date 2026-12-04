@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Evidence annotations, original measurements, and canonical arithmetic boundaries."""
@@ -129,7 +131,7 @@ def test_normal_evidence_annotations_then_native_user_delivery_s3_evidence_recor
     if mode != 'ok':
         assert fired and answer is None and any((k == 'error' for k, v in events))
         assert not updated and len(state.evidence_records) == 1 and (len(files) == 1)
-        assert state.evidence_records[0]['result_summary'] == 'original_annotation' and (not state.accepted_answers)
+        assert state.evidence_records[0]['result_summary'] == 'original_annotation' and (not committed_answer_refs(state.session_id))
         assert model.calls.count('record_evidence_record') == 2
         assert any((r['tool_name'] == 'describe_dataset' for r in state.tool_receipts))
         return
@@ -362,7 +364,7 @@ def test_record_argument_correction_preserves_original_computation_and_one_saved
     _,result=run(loop,'报告orders真实记录数；保存研究注记，注记不授予事实或新的必要项。',[
         ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}),
         (action,{field:invalid}),(action,{field:json.dumps(payload,ensure_ascii=False)})],batch_actions=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
-    state=loop.context.analysis_state;answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    state=loop.context.analysis_state;answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     issues=[m['tool_issue'] for m in loop.messages if m.get('tool_issue',{}).get('tool_name')==action]
     assert len(issues)==1 and issues[0]['phase']=='admission' and issues[0]['fault_scope']=='call' and issues[0]['recoverability']=='correct_proposal'
     assert sum(r['tool_name']=='describe_dataset' for r in state.tool_receipts)==1

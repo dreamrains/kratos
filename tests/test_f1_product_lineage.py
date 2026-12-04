@@ -5,6 +5,8 @@ No saved successful state, synthetic receipt, patched guard, or cached proof is
 used. The separate coupon HTTP witness retains joint nine-metric publication;
 the lifecycle witness retains cold/rewrite/source-replacement continuity.
 """
+
+from data_agent.session.history import committed_answer_refs
 from data_agent.tools.registry import registry
 from copy import deepcopy
 import hashlib
@@ -242,7 +244,7 @@ def test_original_f1_product_values_parameters_and_actual_native_lineage(tmp_pat
             assert not any(row['tool_name'] in {'run_python', 'record_analysis_plan', 'causal_analysis'}
                            for row in state.tool_receipts)
             assert len(state.tool_receipts) == 5 + len(actions)
-            assert not state.accepted_answers  # This kernel does not sign an App answer.
+            assert not committed_answer_refs(state.session_id)  # This kernel does not sign an App answer.
             evidence.append({'phase': phase, 'session_id': loop.session_id,
                              'sources': inputs, 'source_files': source_files,
                              'actions': actions, 'transfers': transfers,

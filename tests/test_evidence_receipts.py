@@ -1,6 +1,8 @@
 """Evidence records must bind to successful tool receipts from the current turn."""
 
 from __future__ import annotations
+
+from data_agent.session.history import committed_answer_refs
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 
 import json
@@ -251,7 +253,7 @@ def test_publication_boundary_verifies_current_receipted_evidence(engine,monkeyp
     assert state.evidence_records[0]['statistical_detail_status']=='missing'
     assert state.evidence_records[0]['reported_statistical_details']['sample_size']==71
     assert not collect_products(state,loop.session_id)[0]
-    assert state.verification_reports==[] and state.accepted_answers==[]
+    assert state.verification_reports==[] and committed_answer_refs(state.session_id)==[]
 
 
 def test_actual_receipt_chain_survives_turn_routing_state_reset(engine):
@@ -284,7 +286,7 @@ from tests.test_trusted_publication_semantics import engine
 @pytest.mark.parametrize('change_source',[False,True])
 def test_actual_dispatch_keeps_its_source_method_and_upstream_receipt(engine,monkeypatch,route,next_dataset,change_source):
     from copy import deepcopy
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.agent.publication.turns import RequestFrame
     from data_agent.agent.request_context import request_source_view
     from data_agent.agent.publication.contracts import ContractError

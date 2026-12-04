@@ -5,6 +5,8 @@ These tests replay the R4 M03 failure shape without contacting a Provider.
 
 from __future__ import annotations
 
+from data_agent.session.history import committed_answer_refs
+
 import hashlib
 import json
 from threading import Event
@@ -186,22 +188,41 @@ def test_legacy_session_gets_identity_on_first_safe_write(tmp_path, monkeypatch)
     sessions = _use_session_root(monkeypatch, tmp_path)
     sdir = sessions / "legacy"
     sdir.mkdir()
-    messages = [{"role": "user", "content": "legacy"}]
+    messages = [{"role": "user", "content": "legacy", "request_id": "msg_legacy"}]
+    tail = [
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call_original",
+            "type": "function", "function": {"name": "describe_dataset", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "call_original", "content": "original receipt"},
+        {"role": "assistant", "content": "archived result"},
+    ]
     (sdir / "conversation.json").write_text(json.dumps(messages), encoding="utf-8")
+    (sdir / "conversation.jsonl").write_text("".join(json.dumps(row) + "\n" for row in tail), encoding="utf-8")
     (sdir / "meta.json").write_text(json.dumps({"session_id": "legacy"}), encoding="utf-8")
+    (sdir / "run_state.json").write_text('{"status":"running","turn_id":"old_attempt"}', encoding="utf-8")
     originals = {path.name: path.read_bytes() for path in sdir.iterdir()}
 
-    before = history.load_canonical_history("legacy")
-    assert before.revision == 0
-    history.save_session(messages, "legacy")
-    after = history.load_canonical_history("legacy")
+    from data_agent.session.public_messages import assistant_replies
+    from data_agent.session.run_state import read_durable_run
 
+    before = history.load_canonical_history("legacy")
+    assert before.revision == 0 and before.messages == messages + tail
+    public_before = assistant_replies(before.messages, "legacy")
+    assert read_durable_run("legacy") == {}
+    history.save_session(before.messages, "legacy")
+    after = history.load_canonical_history("legacy")
     assert after.revision == 1
     meta = history.read_session_metadata("legacy")
     assert meta["history_revision"] == after.revision
     assert meta["history_sha256"] == after.sha256
-    assert after.messages == before.messages
+    assert assistant_replies(after.messages, "legacy") == public_before
+    assert [m["role"] for m in after.messages] == ["user", "assistant", "tool", "assistant"]
+    assert after.messages[1]["tool_calls"] == tail[0]["tool_calls"]
+    assert after.messages[2] == tail[1]
+    assert not history.committed_answer_refs("legacy") and read_durable_run("legacy") == {}
     assert {name: (sdir / name).read_bytes() for name in originals} == originals
+    assert meta["archive_import"].keys() == originals.keys()
+    (sdir / "conversation.jsonl").write_bytes(b"invalid archive tail")
+    assert history.load_canonical_history("legacy") == after
 
 
 def _multi_turn_messages() -> list[dict]:
@@ -587,7 +608,7 @@ def test_archive_prefix_requires_verified_codec_and_complete_range(tmp_path, mon
 @pytest.mark.parametrize('status', ['running','cancelling','unknown'])
 @pytest.mark.parametrize('action', ['branch', 'compact'])
 def test_session_history_edit_refuses_active_or_unknown_run(tmp_path, monkeypatch, status, action):
-    from data_agent.web.run_state import RunStates
+    from data_agent.session.run_state import RunStates
     sessions = _use_session_root(monkeypatch, tmp_path)
     messages = [{'role':'user','content':'保留原请求','request_id':'original'}]
     history.save_session(messages, 'busy_rewind')
@@ -647,7 +668,7 @@ def test_original_tool_pair_roles_and_correction_words_remain_canonical_data(tmp
     assert [{key:row.get(key) for key in original} for row,original in zip(cold.messages,messages)]==messages
     assert cold.message_count==len(messages)
     state=Context().run(load_analysis_state,sid)
-    assert not state.answer_requirements and not state.pending_confirmations and not state.accepted_answers
+    assert not state.answer_requirements and not state.pending_confirmations and not committed_answer_refs(state.session_id)
     assert path.read_bytes()==raw and meta.read_bytes()==meta_raw
     assert not (own/'analysis_state.json').exists()
 
@@ -685,9 +706,13 @@ def test_damaged_compacted_history_cannot_offer_or_create_a_partial_branch(tmp_p
     archive = sessions / "parent" / "transcripts" / compressed[0]["canonical_transcript"]["filename"]
     with archive.open("ab") as stream:
         stream.write(b"changed")
-    before = {p: p.read_bytes() for p in sessions.rglob("*") if p.is_file()}
+    def durable_files():
+        return {p: p.read_bytes() for p in sessions.rglob("*")
+                if p.is_file() and ".active-runs" not in p.relative_to(sessions).parts}
+
+    before = durable_files()
     http = _sessions_app(None).test_client()
     assert http.get("/api/sessions/parent/rewind-info").status_code == 409
     response = http.post("/api/sessions/parent/branch", json={"through_round": 1})
     assert response.status_code == 400 and response.json["error_type"] == "branch_source_unavailable"
-    assert {p: p.read_bytes() for p in sessions.rglob("*") if p.is_file()} == before
+    assert durable_files() == before

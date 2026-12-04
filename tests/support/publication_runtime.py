@@ -107,7 +107,7 @@ def native_tool_receipt(loop,route,name,arguments,*,call_id=None,before_execute=
     import json
     from data_agent.llm.client import ToolCall
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.turns import admit_native_call, bind_turn_owner
+    from data_agent.agent.tool_execution import admit_native_call, bind_turn_owner
     from data_agent.agent.publication.contracts import ContractError
     from uuid import uuid4
     arguments=deepcopy(arguments)
@@ -931,8 +931,8 @@ def public_product_slots(view, filters=None):
 
 def fault_native_operation_binding(monkeypatch, session_id, action, fault, replacement=None):
     """Inject loss/drift at the original guard after native SDK admission."""
-    from data_agent.agent.publication import turns
-    original=turns.admit_native_call;fired=[]
+    from data_agent.agent import tool_execution
+    original=tool_execution.admit_native_call;fired=[]
     def admit(loop,frame,call,tool,arguments,*,on_input_preparation=None):
         result=original(loop,frame,call,tool,arguments,on_input_preparation=on_input_preparation)
         if loop.session_id==session_id and call.name==action and not fired:
@@ -941,7 +941,7 @@ def fault_native_operation_binding(monkeypatch, session_id, action, fault, repla
             elif fault=='argument_drift':arguments.clear();arguments.update(deepcopy(replacement))
             else:raise AssertionError(fault)
         return result
-    monkeypatch.setattr(turns,'admit_native_call',admit)
+    monkeypatch.setattr(tool_execution,'admit_native_call',admit)
     return fired
 
 
@@ -981,7 +981,7 @@ def native_http_turn(model, session_id, content):
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
-    from data_agent.web.run_state import read_durable_run
+    from data_agent.session.run_state import read_durable_run
     import json
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config['agent_manager']=manager

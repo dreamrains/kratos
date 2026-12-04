@@ -13,7 +13,8 @@ from tests.test_trusted_publication_semantics import engine
 def original_request(engine):
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.turns import RequestFrame, bind_turn_owner
+    from data_agent.agent.publication.turns import RequestFrame
+    from data_agent.agent.tool_execution import bind_turn_owner
     from data_agent.tools.registry import registry
     _, cfg = engine
     # Exact original request/session references in a NEW isolated fixture root;
@@ -38,7 +39,7 @@ def original_request(engine):
 
 
 def test_diag08_original_accepted_proposal_is_rejected_before_any_state_change(original_request):
-    from data_agent.agent.publication.turns import bind_turn_owner
+    from data_agent.agent.tool_execution import bind_turn_owner
     from data_agent.tools.registry import registry
     loop,frame,args=original_request
     before=deepcopy(loop.context.analysis_state.__dict__)

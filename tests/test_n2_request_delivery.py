@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_inputs import persist_original_data
 """Request display and local settlement through the normal loop and saved AA.
@@ -71,7 +73,7 @@ def test_selected_host_products_honor_the_authored_position(engine, position):
     reviewer.review_texts.update([note])
     declare_review_original(loop,original='报告orders记录数和amount合计，解释口径。',proposals=main.specs)
     loop.run_turn_structured('报告orders记录数和amount合计，解释口径。')
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
     fact=answer['body'].index('记录数')
     assert (answer['body'].index(note)<fact) is (position=='before_products')
@@ -92,7 +94,7 @@ def test_completed_request_does_not_resurrect_its_unpermitted_preview(engine, tm
     declare_review_original(loop,original='报告orders记录数和amount合计。',proposals=main.specs)
     result=loop.run_turn_structured('报告orders记录数和amount合计。')
     state=loop.context.analysis_state
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
     previews = [r for r in state.tool_receipts if r['tool_name']=='preview_data']
     assert previews == []
@@ -104,7 +106,7 @@ def test_completed_request_does_not_resurrect_its_unpermitted_preview(engine, tm
     view,_=build_view(answer,'turn')
     published=set(published_refs(answer,'claim'))
     assert published.issubset({c['id'] for c in view['claims']})
-    assert read_answer(loop.session_id,state.accepted_answers[-1])==answer
+    assert read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])==answer
 
 
 @pytest.mark.parametrize('fault',['ambiguous','changed_source','outside_window','foreign_ids','aggregation'])
@@ -236,7 +238,7 @@ def test_normal_diagnostic_review_receives_actual_spread_and_can_refute_prose(en
     reviewer.review_texts.update(['amount列所有取值相同、无变异。'])
     declare_review_original(loop,original='描述orders的amount分布并解释当前数据变异。')
     loop.run_turn_structured('描述orders的amount分布并解释当前数据变异。')
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert len(reviewer.wire)==1 and answer['audit_status']=='reviewed', answer['issues']
     assert ('amount列所有取值相同、无变异。' in answer['body']) is constant
     if not constant:
@@ -270,7 +272,7 @@ def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_re
     declare_review_original(loop,original='分析orders并报告记录数和amount合计，保留来源。',proposals=proposals)
     loop.run_turn_structured('分析orders并报告记录数和amount合计，保留来源。')
     state = loop.context.analysis_state
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     supporting = [c for c in answer['source_snapshot']['claims'] if c['target'].get('tool')==tool]
     assert supporting and any(r['tool_name']==tool for r in state.tool_receipts)
     assert not set(published_refs(answer,'claim')).intersection(c['id'] for c in supporting)
@@ -328,7 +330,7 @@ def test_exploratory_preview_keeps_actual_sdk_fields_without_formal_membership(e
     measured, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset']
     _,_,count_original,_=load_receipt_result(session_id=loop.session_id,receipt_id=measured['id'])
     assert count_original['shape']['rows']==12 and measured['id']!=receipt['id']
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     retained=set(published_refs(answer,'claim'))
     assert not any(c['id'] in retained and any(b['receipt_id']==receipt['id'] for b in c['basis_refs'])
                    for c in answer['source_snapshot']['claims'])
@@ -362,7 +364,7 @@ def test_normal_version_and_date_proofs_keep_current_part_evidence(engine):
     reviewer.review_texts.update([expected_prose])
     declare_review_original(loop,original='请比较当前一个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数。')
     result = loop.run_turn_structured('请比较当前一个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数。')
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert answer['audit_status']=='reviewed' and not answer['issues'], (result,answer['issues'])
     assert len(reviewer.wire)==1
     from tests.test_native_source_catalog import _assert_review_wire_matches_answer
@@ -391,7 +393,7 @@ def test_original_exact_quantity_uses_one_review_and_only_its_required_product(e
     reviewer.review_texts.update(['比较前应固定来源、字段与统计口径。'])
     declare_review_original(loop,original=text,proposals=main.specs)
     result = loop.run_turn_structured(text)
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert all((row['status'] == 'answered' for row in answer['requirement_outcomes'])), (result, answer['issues'])
     assert len(reviewer.wire) == 1
     assert answer['audit_status'] == 'reviewed'
@@ -419,7 +421,7 @@ def test_original_exact_quantity_uses_one_review_and_only_its_required_product(e
     saved = load_session(loop.session_id)
     message = next((m for m in saved['messages'] if m.get('answer_id') == answer['answer_id']))
     assert message['content'] == answer['body']
-    assert read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1]) == answer
+    assert read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1]) == answer
 
 
 def test_missing_required_quantity_and_empty_draft_cannot_claim_mechanical_completion(engine):
@@ -436,7 +438,7 @@ def test_missing_required_quantity_and_empty_draft_cannot_claim_mechanical_compl
     original = '报告orders记录数和amount合计。'
     declare_review_original(loop,original=original,proposals=main.specs)
     loop.run_turn_structured(original)
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     review, = reviewer.audit_requests
     assert [part['text'] for part in review['parts'].values() if part['kind'] == 'request' and part.get('purpose')!='business_obligation'] == [original]
     assert len([p for p in review['parts'].values() if p.get('purpose')=='business_obligation'])==2
@@ -526,7 +528,7 @@ def test_explicit_quantity_in_broad_analysis_does_not_auto_select_extra_statisti
     loop.client=loop.auxiliary_llm_client=main
     declare_review_original(loop,original=text)
     result=loop.run_turn_structured(text)
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     refs=set(published_refs(answer,'claim'))
     claims={c['id']:c for c in answer['source_snapshot']['claims']}
     rows,=[c for c in claims.values() if c['target'].get('statistic')=='rows']

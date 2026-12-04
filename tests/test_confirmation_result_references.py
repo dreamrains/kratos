@@ -4,6 +4,8 @@ The former task-result suite's general todo operations are retired. Its shared
 oracles use an actual derived input and export: one C14, original 10/20/30,
 new SDK IDs after a choice, a missing required effect, and corrupt originals.
 """
+
+from data_agent.session.history import committed_answer_refs
 from copy import deepcopy
 from uuid import uuid4
 import io
@@ -225,7 +227,7 @@ def test_real_producer_choice_consumer_keeps_one_original_c14_and_effect(engine,
         assert author.observed_producer and author.observed_producer['rows'] == 3
         assert [d['status'] for e, d in final if e == 'turn_end'] == ['completed'], final
         assert len([r for r in state.tool_receipts if r['tool_name'] == 'export_data']) == int(case != 'missing_export')
-        answer = read_answer(sid, state.accepted_answers[-1])
+        answer = read_answer(sid, committed_answer_refs(state.session_id)[-1])
         assert any(c['target'].get('dataset') == 'experiment' and c['label'] == '记录数' and c['value'] == 3
                    for c in answer['source_snapshot']['claims'])
         root_outcomes = [o for o in answer['requirement_outcomes']
@@ -244,5 +246,5 @@ def test_real_producer_choice_consumer_keeps_one_original_c14_and_effect(engine,
         replay = _events(http.post('/api/chat/resume', json=payload))
         capture('replayed', replay=replay, answer=answer)
         assert author.calls == calls and state.tool_receipts == receipts
-        assert read_answer(sid, state.accepted_answers[-1]) == answer
+        assert read_answer(sid, committed_answer_refs(state.session_id)[-1]) == answer
         assert load_session(sid)['messages'][-1]['answer_ref']['answer_id'] == answer['answer_id']

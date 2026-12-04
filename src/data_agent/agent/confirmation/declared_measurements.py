@@ -38,7 +38,7 @@ def bind_source_scale(loop, arguments, identities):
 def receipt_declaration(context, receipt):
     """Read the sealed v2 declaration; never reconstruct meaning from wording."""
     from data_agent.agent.publication.contracts import ContractError, digest
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.agent.request_context import _source
     from data_agent.session.history import load_canonical_history
     proposal = receipt.get('source_scale_declaration')
@@ -59,7 +59,7 @@ def receipt_declaration(context, receipt):
             or proposal.get('data_identity') != dispatch.get('input_data_identities', {}).get(proposal.get('dataset'))
             or not context.workspace._receipt_identity_matches(proposal.get('dataset'), proposal.get('data_identity'))):
         raise ContractError('source_scale_binding', '声明与实际回执、对象、列或源版不一致。')
-    original = _source(load_canonical_history(context.session_id), source['message_ref'])
+    original = _source(load_canonical_history(context.session_id, materialize_answers=False), source['message_ref'])
     from data_agent.agent.request_context import _request_span_ref
     text_sha256 = digest(original)
     if _request_span_ref(context.session_id, source['message_ref'], text_sha256, source['start'], source['end']) != source['ref']:
@@ -80,7 +80,7 @@ def confirmed_source_scale(context, receipt, mapping, choice):
     message_ref = mapping['source_message_ref']
     roots = [row for row in context.analysis_state.answer_requirements
         if row.get('request_root') and row['source_message_ref']==message_ref]
-    original = _source(load_canonical_history(context.session_id),message_ref)
+    original = _source(load_canonical_history(context.session_id, materialize_answers=False),message_ref)
     quote = mapping['exact_span']
     if len(roots)!=1 or original.count(quote)!=1:
         raise ContractError('source_scale_origin','原计量卡没有唯一规范原问出处。')
@@ -116,14 +116,14 @@ def build_measurement_mapping_candidate(
     their identity, not their semantic equivalence. Ordinary mappings need the
     user's selected answer. This constructor never answers a card.
     """
-    from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
+    from data_agent.session.history import CanonicalHistorySnapshot
     from data_agent.session.workspace import Workspace, WorkspaceProxy
     from pandas.api.types import is_numeric_dtype
 
     if (not isinstance(canonical_history, CanonicalHistorySnapshot)
             or not isinstance(canonical_history.messages, list)
             or canonical_history.message_count != len(canonical_history.messages)
-            or canonical_history.sha256 != _history_sha256(canonical_history.messages)
+            or not canonical_history.matches_records()
             or not isinstance(canonical_history.revision, int)
             or canonical_history.revision < 0
             or not all(isinstance(value, str) and value and len(value) <= 120

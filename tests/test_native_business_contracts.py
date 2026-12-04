@@ -1,4 +1,6 @@
 """Approved business contracts through the same actual native call kernel."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.scope_probe import require_session_scope
 from tests.support.publication_runtime import published_refs
 from tests.support.rendered_text import span_text
@@ -283,7 +285,7 @@ def test_joint_source_input_failure_preserves_the_independent_real_result(engine
     assert [row['tool_name'] for row in state.tool_receipts if row['tool_name']!='tool_search'] == ['describe_dataset']
     assert all(row['tool_name'] in {'tool_search','describe_dataset'} for row in state.tool_receipts)
     assert any(row.get('tool_issue', {}).get('code') == 'invalid_synthesis_input' for row in loop.messages)
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     assert any(row['value'] == 12 and row['target'].get('statistic') == 'rows'
                for row in answer['source_snapshot']['claims'])
     assert all(row['status'] != 'answered' for row in answer['requirement_outcomes'])
@@ -329,14 +331,14 @@ def test_original_request_owns_direct_calculation_without_business_registration(
     result = (loop.run_turn_structured(original) if route == 'sync'
               else list(loop.stream_turn(original)))
     state = loop.context.analysis_state
-    assert state.accepted_answers, result
+    assert committed_answer_refs(state.session_id), result
     root, = [row for row in state.answer_requirements if row.get('request_root')]
     assert root['original_text'] == original and root['source_start'] == 0
     assert root['source_end'] == len(original)
     assert 'start_analysis' not in model.calls and 'continue_analysis' not in model.calls
     assert {row['tool_name'] for row in state.tool_receipts} == {'preview_data', 'describe_dataset'}
     assert all(row['request_requirement_id'] == root['id'] for row in state.tool_receipts)
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     requirement, = answer['source_snapshot']['requirements']
     assert requirement['source_request'] == original and requirement['request_root']
     assert {row['status'] for row in answer['requirement_outcomes']} == {'answered'}
@@ -354,7 +356,7 @@ def test_original_request_owns_direct_calculation_without_business_registration(
         assert sum(row.get('content') == original for row in request['messages'] if row['role'] == 'user') == 1
     restored = load_analysis_state(loop.session_id)
     assert restored.answer_requirements == state.answer_requirements
-    assert read_answer(loop.session_id, restored.accepted_answers[-1]) == answer
+    assert read_answer(loop.session_id, committed_answer_refs(restored.session_id)[-1]) == answer
 
 
 def test_continue_preserves_full_original_request_and_prior_products(engine):
@@ -375,7 +377,7 @@ def test_continue_preserves_full_original_request_and_prior_products(engine):
     assert state.tool_receipts[0]==old_receipt
     assert model.audit_requests,(result,loop.messages[-4:])
     assert original in json.dumps(model.audit_requests[-1], ensure_ascii=False)
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     values=[c['value'] for c in answer['source_snapshot']['claims']]
     assert 12 in values and 180 in values
     from data_agent.agent.analysis_state import load_analysis_state
@@ -391,7 +393,7 @@ def test_current_analysis_source_change_preserves_other_analysis_and_originals(e
     run(loop, '独立分析B：计算orders总额。', [('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']})])
     state=loop.context.analysis_state
     other=deepcopy(state.answer_requirements)
-    original_answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    original_answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     old_identity=deepcopy(loop.context.workspace._publication_data_identity('orders'))
     run(loop, '分析A：计算orders记录数和总额。', [('describe_dataset', {'name':'orders','record_count':True,'sum_columns':[]})], partial=True)
     active=state.active_business_requirement_id
@@ -406,12 +408,12 @@ def test_current_analysis_source_change_preserves_other_analysis_and_originals(e
     assert 'replace_current_analysis_source' in model.calls,result
     assert loop.context.workspace._publication_data_identity('orders')==old_identity
     assert all(next(r for r in state.answer_requirements if r['id']==r0['id'])==r0 for r0 in other)
-    assert read_answer(loop.session_id,state.accepted_answers[0])==original_answer
+    assert read_answer(loop.session_id,committed_answer_refs(state.session_id)[0])==original_answer
     from data_agent.agent.publication.answer_source import build_view
     other_claims={t['ref'] for t in original_answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
-    assert other_claims<={c['id'] for c in build_view(read_answer(loop.session_id,state.accepted_answers[0]),'turn')[0]['claims']}
+    assert other_claims<={c['id'] for c in build_view(read_answer(loop.session_id,committed_answer_refs(state.session_id)[0]),'turn')[0]['claims']}
     assert next(r for r in state.answer_requirements if r['id']==active)['business_changes']
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert 30 in [c['value'] for c in answer['source_snapshot']['claims']]
 
 
@@ -439,7 +441,7 @@ def test_explicit_hypotheses_keep_actual_candidate_and_causal_relation_unresolve
     assert current['hypotheses'][1]['status'] not in {'supported','refuted','contested'}
     assert current['hypotheses'][0]['decision_rule']=={'predicate':'changed','metrics':['amount']}
     from data_agent.agent.publication.accepted_answers import read_answer
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert all(c['statement'] in answer['body'] for c in candidates),answer['body']
     relation=next(t for t in answer['render_trace'] if t['kind']=='hypothesis')
     assert relation['relation']==('refuted' if flat else 'supported')  # 90/90 or 60/120.
@@ -482,13 +484,13 @@ def test_withdrawal_uses_original_state_effect_and_keeps_accepted_history(engine
     seed(loop)
     run(loop,'计算orders记录数和总额。',[('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],partial=True)
     state=loop.context.analysis_state
-    original=read_answer(loop.session_id,state.accepted_answers[-1])
+    original=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     business=state.active_business_requirement_id
     model,result=run(loop,'撤回当前整个业务分析，保留历史结果。',[('withdraw_current_analysis',{})])
     assert 'withdraw_current_analysis' in model.calls,result
     assert next(r for r in state.answer_requirements if r['id']==business)['lifecycle_status']=='withdrawn'
-    assert read_answer(loop.session_id,state.accepted_answers[0])==original
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert read_answer(loop.session_id,committed_answer_refs(state.session_id)[0])==original
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert any(e['action']=='withdraw_current_analysis' for e in answer['source_snapshot']['effects']),result
     assert '历史结果' in answer['body'] and not state.active_business_requirement_id
 
@@ -564,7 +566,7 @@ def test_failed_original_delivery_is_reused_on_continue_without_rewriting_receip
     assert all(path.read_bytes()==raw for path,raw,_ in original_dispatches)
     successful=[r for r in state.tool_receipts if r['tool_name']=='describe_dataset' and not r.get('error')]
     assert successful and successful[-1]['required_delivery_ids']==required,(result,successful)
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert all(r['status']=='answered' for r in answer['requirement_outcomes']),answer['requirement_outcomes']
 
 
@@ -591,7 +593,7 @@ def test_source_change_invalidates_transitive_products_only_in_selected_business
     from data_agent.agent.request_requirements import business_receipt_current
     old_products=[r for r in state.tool_receipts if 'orders_double' in r.get('data_identities',{})]
     assert old_products and all(not business_receipt_current(state,r) for r in old_products)
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     # The fixed semantic oracle retains the original requested derived result
     # as missing; optional producer objects cannot create new user duties.
     assert any(o['status']!='answered' for o in answer['requirement_outcomes'] if o['requirement_id']==owner['id'])
@@ -613,8 +615,8 @@ def test_python_without_data_is_a_program_result_not_a_dataset_measurement(engin
         product_filters=[{'kind':'effect','action':'run_python'}],
         terminal_content=[{'purpose':'interpretation','text':'本次只交付给定程序的实际输出，不将其视为数据集测量。'}]
         )
-    assert loop.context.analysis_state.accepted_answers,(result,loop.messages[-4:])
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert committed_answer_refs(loop.session_id),(result,loop.messages[-4:])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert model.calls.count('run_python')==1 and 'start_analysis' not in model.calls
     effect=next(e for e in answer['source_snapshot']['effects'] if e['action']=='run_python')
     assert effect['details']['outputs']=={'calendar':{'days':29}},result
@@ -653,7 +655,7 @@ def test_python_output_kind_cannot_grant_professional_completion(engine,output_k
     _,result=run(loop,'完成已验证预测。',[('run_python',{
         'code':"get_dataset('orders'); result={'forecast':[1,2,3]}",'inputs':['orders'],
         'outputs':[{'key':'forecast','kind':output_kind}]})],partial=True)
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert any(o['status']!='answered' for o in answer['requirement_outcomes']),result
 
 
@@ -669,7 +671,7 @@ def test_program_execution_effect_keeps_inputs_and_output_kind_out_of_method_str
         'business_parameters':{'start_date':'2026-09-01','end_date':'2026-09-30'}})],execution_data=[{'value':7}],product_filters=[{'kind':'effect','action':'run_python'}],
         terminal_content=[{'purpose':'interpretation','text':'本次只交付原程序的实际执行与输出，不声明其为业务统计或预测。'}]
         )
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert model.calls.count('run_python')==1 and 'start_analysis' not in model.calls
     effect=next(e for e in answer['source_snapshot']['effects'] if e['action']=='run_python')
     assert effect['details']['outputs']=={'value':7} and not effect.get('completion_gap')
@@ -713,14 +715,14 @@ def test_withdraw_one_original_scope_preserves_sibling_delivery_and_history(engi
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'},
                          {'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum','metric':'amount'}])
     state=loop.context.analysis_state
-    original=read_answer(loop.session_id,state.accepted_answers[-1])
+    original=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     owner=next(r for r in state.answer_requirements if r.get('request_root'))
     rows={'scope':{'datasets':['orders'],'quantity':'rows'}}
     _,result=run(loop,'只撤回记录数，金额合计保留。',[('withdraw_current_analysis',{'scope':rows['scope']})])
     owner=next(r for r in state.answer_requirements if r['id']==owner['id'])
     assert owner['lifecycle_status']=='active' and owner['business_changes'][-1]['scope']==rows['scope'],result
     assert not owner.get('necessary_deliveries')
-    assert read_answer(loop.session_id,state.accepted_answers[0])==original
+    assert read_answer(loop.session_id,committed_answer_refs(state.session_id)[0])==original
     assert state.active_business_requirement_id
     from data_agent.agent.publication.deliveries import matches_withdrawn_scope,catalogue
     selected=[c for c in original['source_snapshot']['claims'] if c['id'] in published_refs(original,'claim')]
@@ -738,7 +740,7 @@ def test_continue_cold_restores_original_business_and_exact_saved_products(engin
     original='计算orders记录数和总额，保留全部未完成项。'
     run(loop,original,[('describe_dataset',{'name':'orders','record_count':True})],partial=True)
     business=loop.context.analysis_state.active_business_requirement_id
-    previous=deepcopy(loop.context.analysis_state.accepted_answers[0])
+    previous=deepcopy(committed_answer_refs(loop.session_id)[0])
     model=PublicModel([('continue_analysis',{}),('describe_dataset',{'name':'orders','sum_columns':['amount']})])
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     # A server restart has no active old turn context. Reproduce that boundary
@@ -757,10 +759,10 @@ def test_continue_cold_restores_original_business_and_exact_saved_products(engin
     assert not worker.is_alive() and not errors,errors
     restored,result=recovered[0]
     assert restored is not loop and restored.context.analysis_state.active_business_requirement_id==business
-    answer=read_answer(restored.session_id,restored.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(restored.session_id,committed_answer_refs(restored.session_id)[-1])
     assert {12,180}<={c['value'] for c in answer['source_snapshot']['claims'] if type(c['value']) in {int,float}},result
     assert original in json.dumps(model.audit_requests[-1],ensure_ascii=False)
-    assert restored.context.analysis_state.accepted_answers[0]==previous
+    assert committed_answer_refs(restored.session_id)[0]==previous
 
 
 @pytest.mark.parametrize('bad_replacement', [False, True, 'stale-conflict', 'preview-boundaries', 'split-study'])
@@ -847,7 +849,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
             if index == 2 and bad_replacement is True:
                 raw = b''
                 state = loop.context.analysis_state
-                previous_refs = deepcopy(state.accepted_answers)
+                previous_refs = deepcopy(committed_answer_refs(state.session_id))
                 previous_receipts = deepcopy(state.tool_receipts)
                 previous_sources = loop.context.workspace._publication_source_identities()
             upload = http.post('/api/upload', data={'file': (io.BytesIO(raw), filename)},
@@ -859,7 +861,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                 'body':response.get_data(as_text=True)},ensure_ascii=False),'utf-8')
             if index == 2 and bad_replacement is True:
                 assert response.status_code in {400, 422}, response.get_json()
-                assert state.accepted_answers == previous_refs and state.tool_receipts == previous_receipts
+                assert committed_answer_refs(state.session_id) == previous_refs and state.tool_receipts == previous_receipts
                 assert loop.context.workspace._publication_source_identities() == previous_sources
                 assert read_answer(session_id, previous_refs[-1]) == answers[0]
                 return
@@ -875,7 +877,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
             else:
                 assert terminal['status'] == 'completed', events
             loop = manager.get(session_id)
-            answers.append(read_answer(session_id, loop.context.analysis_state.accepted_answers[-1]))
+            answers.append(read_answer(session_id, committed_answer_refs(loop.session_id)[-1]))
             answer = answers[-1]
             if bad_replacement is False:
                 from tests.test_native_source_catalog import _assert_review_wire_matches_answer
@@ -913,7 +915,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
             closed=all(row['status'] in {'answered','withdrawn'} for row in answer['requirement_outcomes'])
             if index==1:assert closed
             assert {row['id'] for row in public['claims']}==trace_ids
-            assert read_answer(session_id, loop.context.analysis_state.accepted_answers[-1]) == answer
+            assert read_answer(session_id, committed_answer_refs(loop.session_id)[-1]) == answer
             if index == 1:
                 assert preview['execution_binding_ref']
                 assert all(basis['receipt_id'] != preview['id'] for claim in rendered for basis in claim['basis_refs'])
@@ -978,7 +980,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                    for t in answers[1]['render_trace'] if t['kind'] == 'claim')
     else:
         assert all(o['status']==('answered' if o['requirement_id'] in active else 'withdrawn') for o in answers[1]['requirement_outcomes']),answers[1]['requirement_outcomes']
-    assert read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[0])==answers[0]
+    assert read_answer(loop.session_id,committed_answer_refs(loop.session_id)[0])==answers[0]
     assert not any(c['ref']==old_id for c in statuses[1])
     assert not any(c.get('name')=='record_analysis_plan' for m in loop.messages for c in m.get('tool_calls',[]))
     assert sum(json.loads(line)['event']=='scripted_semantic_audit' for line in (tmp_path/'runtime.jsonl').read_text('utf-8').splitlines())==2
@@ -1009,7 +1011,7 @@ def test_same_response_native_chain_uses_real_outputs_and_one_original_owner(eng
     root=state.answer_requirements[0]['id']
     receipts=[r for r in state.tool_receipts if r['tool_name'] in {a[0] for a in actions}]
     assert len(receipts)==3 and all(r['request_requirement_id']==root and root in r['requirement_ids'] for r in receipts)
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert answer['requirement_outcomes'][0]['status']=='answered',result
     assert any(c['value']==expected and c['target'].get('metric')=='scaled' and c['target'].get('statistic')=='sum' for c in answer['source_snapshot']['claims'])
     assert len(model.audit_requests)==1 and loop.context.workspace._publication_data_identity('orders')==identity
@@ -1024,7 +1026,7 @@ def test_failed_real_predecessor_keeps_independent_result_and_allows_owned_repai
     from functools import wraps
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from tests.support.publication_inputs import read_original_frame
     loop,_=engine
     seed(loop)
@@ -1054,8 +1056,8 @@ def test_failed_real_predecessor_keeps_independent_result_and_allows_owned_repai
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'},
                          {'kind':'claim','tool':'describe_dataset','dataset':'selected_scaled','statistic':'sum','metric':'scaled'}])
     state=loop.context.analysis_state
-    assert len(model.audit_requests)==1 and len(state.accepted_answers)==1,result
-    answer=read_answer(loop.session_id,state.accepted_answers[0])
+    assert len(model.audit_requests)==1 and len(committed_answer_refs(state.session_id))==1,result
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[0])
     assert [r['status'] for r in answer['requirement_outcomes']]==['answered' if recover else 'partial']
     assert any(c['value']==12 and c['target'].get('dataset')=='orders'
         and c['target'].get('statistic')=='rows' for c in answer['source_snapshot']['claims'])
@@ -1107,8 +1109,8 @@ def test_optional_unverifiable_products_do_not_expand_or_misattribute_original_o
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop, original=text)
     result = loop.run_turn_structured(text) if route == 'sync' else list(loop.stream_turn(text))
-    assert state.accepted_answers, (result, loop.messages[-4:])
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert committed_answer_refs(state.session_id), (result, loop.messages[-4:])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     current, = [r for r in answer['source_snapshot']['requirements'] if r.get('source_request') == text]
     assert next((o['status'] for o in answer['requirement_outcomes'] if o['requirement_id'] == current['id'])) == 'answered', answer['requirement_outcomes']
     selected = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
@@ -1133,7 +1135,7 @@ def test_actual_data_operation_uses_current_selection_without_registering_its_go
     events=list(loop.stream_turn(original))
     assert not [e for e in events if e['type'] in {'error','suspended'}],events
     state=loop.context.analysis_state
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['requirement_outcomes']
     effects={t['ref'] for t in answer['render_trace'] if t['kind']=='effect' and t['disposition']=='accepted'}
     assert any(e['id'] in effects and e['action']=='derive_field' for e in answer['source_snapshot']['effects'])
@@ -1159,7 +1161,7 @@ def test_plain_full_profile_delivers_complete_real_products_with_current_selecti
         actual, = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
         assert actual['execution_deliveries'] == [] and actual['arguments'] == {'name': 'orders'}
         assert not hasattr(state, 'analysis_plan') and all((r['tool_name'] != 'start_analysis' for r in state.tool_receipts))
-        answer = read_answer(loop.session_id, state.accepted_answers[-1])
+        answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
         kept = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
         values = {c['target'].get('statistic'): c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in kept and c['target'].get('metric') == 'amount'}
         assert values['sum'] == 180 and values['mean'] == 15 and (values['min'] == 10) and (values['max'] == 20)
@@ -1190,7 +1192,7 @@ def test_retired_export_clause_preserves_the_original_date_and_saved_ten(engine,
     declare_review_original(loop, original=question)
     result = loop.run_turn_structured(question)
     state = loop.context.analysis_state
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     from tests.support.publication_runtime import published_refs
     shown = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
     sums = [c for c in shown if c.get('target', {}).get('statistic') == 'sum']
@@ -1231,7 +1233,7 @@ def test_complete_trailing_explanation_preserves_plain_measurement(engine):
     for original, (statistic, metric, value) in zip(originals, expected):
         model, result = run(loop, original, [('describe_dataset', {'name': 'orders', 'record_count': statistic == 'rows', 'sum_columns': [metric] if metric else []})], product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders',
             'statistic':statistic,**({'metric':metric} if metric else {})}])
-        answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+        answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
         visible = published_refs(answer, 'claim')
         assert any((c['id'] in visible and c['value'] == value and (c['target'].get('statistic') == statistic) and (c['target'].get('metric') == metric) for c in answer['source_snapshot']['claims']))
 
@@ -1246,7 +1248,7 @@ def test_explanation_conjunction_is_not_a_new_calculation(engine, operand, quant
     model, result = run(loop, original, [('describe_dataset', {'name': 'orders', 'record_count': 'rows' in quantities, 'sum_columns': ['amount'] if 'sum' in quantities else []})], product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders',
         'statistic':quantity,**({'metric':'amount'} if quantity=='sum' else {})} for quantity in quantities])
     receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'describe_dataset']
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     refs = published_refs(answer, 'claim')
     actual = {c['target']['statistic']: c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in refs and c['target'].get('statistic') in {'rows', 'sum'}}
     assert actual == {key: value for key, value in [('rows', 12), ('sum', 180)] if key in quantities}
@@ -1259,7 +1261,7 @@ def test_joint_measurement_with_explanation_keeps_the_real_local_first_answer(en
     seed(loop)
     model, _ = run(loop, '报告orders的amount合计和记录数并说明解释和限制', [('start_analysis', {'datasets': ['orders']}), ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})], product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':quantity}
         for quantity in ('rows','sum')])
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     shown = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
     assert {c['value'] for c in shown if c['target'].get('statistic') == 'sum'} == {180}
     assert {c['value'] for c in shown if c['target'].get('statistic') == 'rows'} == {12}
@@ -1360,7 +1362,7 @@ def test_joint_day_measurements_keep_original_scope_and_saved_answer(engine, tmp
     declare_review_original(loop, original=question)
     result = loop.run_turn_structured(question)
     state = loop.context.analysis_state
-    answers = [read_answer(loop.session_id, ref) for ref in state.accepted_answers]
+    answers = [read_answer(loop.session_id, ref) for ref in committed_answer_refs(state.session_id)]
     (tmp_path / 'joint-day-scope.json').write_text(json.dumps(dict(question=question, filtered=filtered, answers=answers, calls=model.calls, receipts=state.tool_receipts, result=result.content, Provider=0), ensure_ascii=False), encoding='utf-8')
     if not filtered:
         assert not any((r['tool_name'] == 'describe_dataset' for r in state.tool_receipts))
@@ -1419,7 +1421,7 @@ def test_original_total_keeps_real_sum_when_one_review_drops_invalid_text(engine
     loop.client, loop.auxiliary_llm_client = author, reviewer
     events = list(loop.stream_turn(QUESTION))
     assert not [e for e in events if e["type"] in {"error", "suspended"}]
-    reference, = loop.context.analysis_state.accepted_answers
+    reference, = committed_answer_refs(loop.session_id)
     path = cfg.sessions_resolved / loop.session_id / reference["path"]
     raw = path.read_bytes()
     answer = read_answer(loop.session_id, reference)

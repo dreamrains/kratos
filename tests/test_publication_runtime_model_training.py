@@ -27,7 +27,7 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
     from copy import deepcopy
     from data_agent.tools import ml
     from data_agent.agent.context import get_current_context
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.session.history import list_artifacts
     from tests.support.rendered_text import table_rows, has_record, has_number, visible_text
     from tests.test_trusted_publication_runtime import _s3_distribution_id_save
@@ -360,7 +360,8 @@ def test_normal_app_ml_omitted_features_cv3_real_folds_plan_and_saved_products(e
     from copy import deepcopy
     from data_agent.tools import ml
     from data_agent.agent.context import get_current_context, use_agent_context
-    from data_agent.agent.publication.facts import load_execution_binding, load_receipt_result
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.session.history import load_session, list_artifacts
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.web.agent_manager import AgentManager

@@ -1,6 +1,8 @@
 """Original publication authority, verified snapshots, charts, display, and export."""
 
 from __future__ import annotations
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 from tests.support.rendered_text import span_text
 from tests.support.component_drafts import model_product_slots
@@ -53,7 +55,7 @@ def test_original_i02_composite_question_keeps_actual_input_and_complete_total(e
     # through the current input transaction. No model receives a legacy scope.
     from data_agent.session.workspace import Workspace
     from tests.support.publication_inputs import read_original_frame,load_original_input
-    assert not loop.messages and not loop.context.analysis_state.accepted_answers
+    assert not loop.messages and not committed_answer_refs(loop.session_id)
     original_frame=read_original_frame(loop,'orders')
     assert list(original_frame.columns)==['day','amount'] and len(original_frame)==12
     assert original_frame['amount'].tolist()==[10]*6+[20]*6
@@ -171,7 +173,7 @@ def test_original_cp01_real_late_result_and_evidence_invalidate_early_snapshot(e
                 assert any(c['value']==10 and c['target'].get('statistic')=='sum' for c in snapshot.as_dict()['claims'])
                 if timing=='before_commit':
                     error=runtime.commit(loop,{'role':'assistant'},seen['early_body'])
-                    assert error and not loop.context.analysis_state.accepted_answers
+                    assert error and not committed_answer_refs(loop.session_id)
                     seen['commit_error']=error
                 # Orphaned old PreparedDraft forms cannot enter today's
                 # terminal owner; the normal author below submits fresh.
@@ -181,7 +183,7 @@ def test_original_cp01_real_late_result_and_evidence_invalidate_early_snapshot(e
         return events
     monkeypatch.setattr(loop,'_invoke_tool',invoke)
     result=observed_turn(loop,original)
-    reference,=loop.context.analysis_state.accepted_answers
+    reference,=committed_answer_refs(loop.session_id)
     answer=read_answer(loop.session_id,reference)
     assert result.content==answer['body'] and '10' in answer['body']
     late=next(c for c in answer['source_snapshot']['claims'] if c['value']==10 and c['target'].get('statistic')=='sum')
@@ -322,7 +324,7 @@ def test_original_cp02_same_receipt_changed_semantics_cannot_reuse_old_answer(en
         assert len(commits)==1 and commits[0]['error'],commits
         seen[0]['commit_refusal']=commits[0]['error']
         assert 'publication_snapshot' in commits[0]['error']
-    assert len(seen)==1 and not loop.context.analysis_state.accepted_answers
+    assert len(seen)==1 and not committed_answer_refs(loop.session_id)
     assert not any(m.get('answer_ref') for m in load_session(loop.session_id)['messages'])
     assert Path(seen[0]['original_path']).read_bytes().hex()==seen[0]['original_hex']
     assert Path(seen[0]['seal_path']).read_bytes().hex()==seen[0]['seal_hex']
@@ -354,7 +356,7 @@ def test_original_s04_normal_nonblocking_method_question_failed_tool_never_verif
         ('describe_dataset',{'name':'sales','record_count':True,'sum_columns':[]})])
     frame=pd.DataFrame({'amount':[1.,2.,3.,4.]})
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'original_s04_failed',expected_status='failed')
-    assert answer is None and not loop.context.analysis_state.accepted_answers
+    assert answer is None and not committed_answer_refs(loop.session_id)
     assert [c for c in model.calls if c!='tool_search']==['start_analysis','describe_dataset','run_python']
     assert not model.terminal_requests and not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='run_python']
     from tests.support.publication_runtime import assert_native_failure
@@ -390,7 +392,7 @@ def test_original_ac03_ac19_ac27_joint_native_identity_and_task_completion(engin
     specs=[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['amount'],'quantity':'sum'}}]
     if case=='v2_foreign_joint':
         request(loop,'原v1 sales的net_total合计',specs[1]);_p1_original_call(loop,route,'describe_dataset',{'name':'sales','record_count':False,'sum_columns':['amount']});first=component_snapshot(loop);text,error=component_candidate(loop,snapshot=first,sections=_component_json.loads(draft(first)).get('sections', []));assert error is None and persist_component_answer(loop,{'role': 'assistant'},text) is None
-        ref=deepcopy(loop.context.analysis_state.accepted_answers[-1]);old=read_answer(loop.session_id,ref);bad_refs=[c['id'] for c in old['source_snapshot']['claims']]
+        ref=deepcopy(committed_answer_refs(loop.session_id)[-1]);old=read_answer(loop.session_id,ref);bad_refs=[c['id'] for c in old['source_snapshot']['claims']]
         path=cfg.workspace_resolved/'sales_v2.csv';pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,2.,3.,4.],'version_marker':['v2']*4}).to_csv(path,index=False);external_source_write(loop,'sales',pd.read_csv(path,parse_dates=['day']))
         other=AgentLoop(client=object(),session_id='foreign_same_sales')
         with use_agent_context(other.context):
@@ -1018,7 +1020,7 @@ def test_original_i02_normal_question_keeps_sum_and_save_fault_identity(http_eng
     assert end['status']==('failed' if fault=='save' else 'completed'),events
     assert not any(r['tool_name']=='export_conversation' for r in loop.context.analysis_state.tool_receipts)
     if fault=='save':
-        assert not owners and not loop.context.analysis_state.accepted_answers
+        assert not owners and not committed_answer_refs(loop.session_id)
         return
     owner,=owners;answer=read_answer(sid,owner['answer_ref'])
     assert owner['content']==answer['body']==end['reply_content']

@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 """Original requests own completion; selected methods own their real products."""
 from tests.support.component_drafts import model_product_slots
@@ -19,9 +21,9 @@ def test_selected_method_does_not_create_user_obligations(engine, tool, args):
     seed(loop)
     run(loop, '描述orders的amount观测及其限制。', [(tool, args)])
     state = loop.context.analysis_state
-    assert state.accepted_answers
+    assert committed_answer_refs(state.session_id)
     from data_agent.agent.publication.accepted_answers import read_answer
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     assert all(row['status'] == 'answered' for row in answer['requirement_outcomes'])
     assert len(state.answer_requirements) == 1
     original = state.answer_requirements[0]
@@ -68,7 +70,7 @@ def test_display_selection_keeps_auxiliary_profile_available_without_rendering_i
         {'name':'orders','record_count':True,'sum_columns':[]},[])
     declare_review_original(loop,original='只报告当前orders记录数。')
     result=loop.run_turn_structured('只报告当前orders记录数。')
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     root=next(r for r in answer['source_snapshot']['requirements'] if r.get('request_root'))
     assert set(root['claim_ids'])==set(published_refs(answer,'claim'))
     assert set(root['product_claim_ids'])<=set(root['context_claim_ids'])
@@ -110,7 +112,7 @@ def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine
     declare_review_original(loop,original=content)
     result=list(loop.stream_turn(content)) if streaming else loop.run_turn_structured(content)
     state=loop.context.analysis_state
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     root=next(r for r in answer['source_snapshot']['requirements'] if r.get('request_root'))
     assert not root['claim_ids'] and not next(r for r in state.answer_requirements if r.get('request_root')).get('necessary_deliveries')
     assert len(published_refs(answer,'claim'))==1 and ('60' if parameter=='difference' else '12') in answer['body'],result
@@ -144,9 +146,9 @@ def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine
     loop.client=loop.auxiliary_llm_client=NativeRewriteModel()
     declare_review_original(loop,original='以大白话保持原答案。')
     result=loop.run_turn_structured('以大白话保持原答案。')
-    rewritten=read_answer(loop.session_id,state.accepted_answers[-1])
+    rewritten=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert set(published_refs(rewritten,'claim'))==retained,result
-    assert state.tool_receipts==receipts and read_answer(loop.session_id,state.accepted_answers[-2])==answer
+    assert state.tool_receipts==receipts and read_answer(loop.session_id,committed_answer_refs(state.session_id)[-2])==answer
 
 
 def test_independent_request_does_not_reopen_a_prior_incomplete_original(engine):
@@ -155,14 +157,14 @@ def test_independent_request_does_not_reopen_a_prior_incomplete_original(engine)
     seed(loop)
     run(loop, '计算orders的记录数和amount合计。', [('describe_dataset', {
         'name': 'orders', 'record_count': True, 'sum_columns': []})], partial=True)
-    old = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    old = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert any(o['status'] != 'answered' for o in old['requirement_outcomes'])
     run(loop, '另一个独立请求：只报告当前orders记录数。', [('describe_dataset', {
         'name': 'orders', 'record_count': True, 'sum_columns': []})])
-    current = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    current = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert not {r['requirement_id'] for r in old['requirement_outcomes']} & {r['requirement_id'] for r in current['requirement_outcomes']}
     assert all(o['status'] == 'answered' for o in current['requirement_outcomes'])
-    assert old == read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-2])
+    assert old == read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-2])
 
 
 @pytest.mark.parametrize('streaming', [False, True])
@@ -184,7 +186,7 @@ def test_exact_rewrite_reuses_all_original_native_families_without_reexecution(e
     seed(loop)
     run(loop, '请执行orders的'+tool+'并保留原结果。', [(tool, args)])
     state = loop.context.analysis_state
-    original = read_answer(loop.session_id, state.accepted_answers[-1])
+    original = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     receipts = deepcopy(state.tool_receipts)
     model = NativeRewriteModel()
     loop.client = loop.auxiliary_llm_client = model
@@ -192,8 +194,8 @@ def test_exact_rewrite_reuses_all_original_native_families_without_reexecution(e
     declare_review_original(model,original='请执行orders的'+tool+'并保留原结果。')
     declare_review_original(loop,original='以简明方式保留原结果。')
     result = list(loop.stream_turn('以简明方式保留原结果。')) if streaming else loop.run_turn_structured('以简明方式保留原结果。')
-    assert len(state.accepted_answers) == 2, result
-    current = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert len(committed_answer_refs(state.session_id)) == 2, result
+    current = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     if tool=='create_chart':
         # The original exploratory chart is not formal evidence. A rewrite
         # cannot promote it merely because its HTML exists.
@@ -209,7 +211,7 @@ def test_exact_rewrite_reuses_all_original_native_families_without_reexecution(e
     # Nothing was executed again; the only new receipts are the paged read of the old answer (design 8.4 rule 6).
     assert [r for r in state.tool_receipts if r['tool_name']!='read_file']==[r for r in receipts if r['tool_name']!='read_file']
     assert all(r['tool_name']=='read_file' for r in state.tool_receipts[len(receipts):])
-    assert original == read_answer(loop.session_id, state.accepted_answers[0])
+    assert original == read_answer(loop.session_id, committed_answer_refs(state.session_id)[0])
     assert len(model.audit_requests) == 1
 
 
@@ -224,7 +226,7 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
         'name':'orders', 'operation':'group_aggregate','group_by':['group'],
         'aggregations':[{'column':'amount','functions':['sum']}]} )])
     state = loop.context.analysis_state
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     receipt = next(r for r in state.tool_receipts if r['tool_name']=='transform_data')
     assert len(receipt['data_identities']) == 2
     assert business_receipt_current(state, receipt)
@@ -242,8 +244,8 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
     from tests.support.publication_runtime import native_tool_receipt
     from data_agent.config import get_config
     state=loop.context.analysis_state;cfg=get_config()
-    old_answer_ref=deepcopy(state.accepted_answers[-1]);answer_path=cfg.sessions_resolved/loop.session_id/old_answer_ref['path'];old_answer_raw=answer_path.read_bytes()
-    old_answers=deepcopy(state.accepted_answers);original_source=deepcopy(next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id))
+    old_answer_ref=deepcopy(committed_answer_refs(state.session_id)[-1]);answer_path=cfg.sessions_resolved/loop.session_id/old_answer_ref['path'];old_answer_raw=answer_path.read_bytes()
+    old_answers=deepcopy(committed_answer_refs(state.session_id));original_source=deepcopy(next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id))
     child=next(name for name in receipt['data_identities'] if name not in original_source['source_data_identities'])
     assert verified_dataset_contract_producer(loop.context,child,receipt['id'])
     counted_state=loop.context.turn_state;budget=counted_state.budget;cap=budget.max_tool_calls
@@ -285,7 +287,7 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
     assert _hypothesis_execution_context(loop.context,candidate,[table])==projected
     assert counted_state is loop.context.turn_state and budget is counted_state.budget and budget.max_tool_calls==cap
     assert main.calls==calls and len(main.audit_requests)==audits==1
-    assert state.accepted_answers==old_answers and answer_path.read_bytes()==old_answer_raw
+    assert committed_answer_refs(state.session_id)==old_answers and answer_path.read_bytes()==old_answer_raw
 
 
 @pytest.mark.parametrize('streaming', [False, True])
@@ -303,7 +305,7 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
         ('start_analysis',{'datasets':['book']}),
         ('describe_dataset',{'name':'book','record_count':True,'sum_columns':['amount']})])
     state=loop.context.analysis_state;business=state.active_business_requirement_id
-    original=read_answer(loop.session_id,state.accepted_answers[-1])
+    original=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     before=deepcopy(next(r for r in state.answer_requirements if r['id']==business)['source_data_identities'])
     from tests.test_native_business_contracts import PublicModel
     model=PublicModel([
@@ -317,10 +319,10 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
     assert state.active_business_requirement_id==business, result
     assert owner['source_data_identities'] != before
     assert any(c['operation']=='replace_source' and c['data']==c['replacement']=='book' for c in owner['business_changes'])
-    current=read_answer(loop.session_id,state.accepted_answers[-1])
+    current=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert all(o['status']=='answered' for o in current['requirement_outcomes']),current
     assert '7（单位未知）' in current['body']
-    assert original==read_answer(loop.session_id,state.accepted_answers[0])
+    assert original==read_answer(loop.session_id,committed_answer_refs(state.session_id)[0])
     if not streaming:
         # A new exact rewrite retains the latest answer after a source change.
         # Its optional historical-route read keeps the explicit selection and
@@ -353,7 +355,7 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
             finally:active.pop()
         monkeypatch.setattr(source_archives,'_hydrate_current_trust_ref',observed)
         before_receipts=deepcopy(state.tool_receipts)
-        latest_ref=deepcopy(state.accepted_answers[-1])
+        latest_ref=deepcopy(committed_answer_refs(state.session_id)[-1])
         before_raw=(cfg.sessions_resolved/loop.session_id/latest_ref['path']).read_bytes()
         class LatestBookRewrite(NativeRewriteModel):
             def chat(self,messages,system='',tools=None,**kwargs):
@@ -371,8 +373,8 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
         loop.client=loop.auxiliary_llm_client=LatestBookRewrite()
         declare_review_original(loop,original='保留原口径与结果，将最新账本答复改写为简述，不新增计算。')
         rewritten=loop.run_turn_structured('保留原口径与结果，将最新账本答复改写为简述，不新增计算。')
-        latest=read_answer(loop.session_id,state.accepted_answers[-1])
-        assert state.accepted_answers[-1]!=latest_ref, rewritten
+        latest=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
+        assert committed_answer_refs(state.session_id)[-1]!=latest_ref, rewritten
         assert all(o['status']=='answered' for o in latest['requirement_outcomes'])
         assert delegated_selections and archived_reads
         assert archived_reads[0]['trust_resolution']=={
@@ -388,7 +390,7 @@ def test_same_alias_without_this_requests_verified_new_load_cannot_change_the_bu
     loop,_=engine;seed(loop)
     run(loop,'计算orders原合计。',[('describe_dataset',{'name':'orders','sum_columns':['amount']})])
     state=loop.context.analysis_state;business=state.active_business_requirement_id
-    original=read_answer(loop.session_id,state.accepted_answers[-1])
+    original=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     before=deepcopy(next(r for r in state.answer_requirements if r['id']==business)['source_data_identities'])
     if changed:
         from tests.support.source_units import external_source_write
@@ -396,9 +398,9 @@ def test_same_alias_without_this_requests_verified_new_load_cannot_change_the_bu
     run(loop,'仅尝试绑定同名当前对象。',[('replace_current_analysis_source',{'data':'orders','replacement':'orders'})])
     owner=next(r for r in state.answer_requirements if r['id']==business)
     assert owner['source_data_identities']==before and not owner.get('business_changes')
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert not any(e['action']=='replace_current_analysis_source' for e in answer['source_snapshot']['effects'])
-    assert original==read_answer(loop.session_id,state.accepted_answers[0])
+    assert original==read_answer(loop.session_id,committed_answer_refs(state.session_id)[0])
 
 
 def test_exact_native_input_identity_preserves_business_scope_and_partial_gap(engine,monkeypatch,tmp_path):

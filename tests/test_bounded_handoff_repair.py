@@ -7,6 +7,8 @@ continuation-coverage reader retired with the old wire (continuation
 identity is owned by the requirements/turns business suites). The two
 normal-HTTP witnesses stay unchanged.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 import data_agent.agent.publication.products as _owner_data_agent_agent_publication_products
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
@@ -211,7 +213,7 @@ def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
     declare_review_original(loop,original='报告orders记录数与amount合计，保留单位未知与观察限制。')
     loop.run_turn_structured('报告orders记录数与amount合计，保留单位未知与观察限制。')
     owner = loop.context.analysis_state.active_business_requirement_id
-    old_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    old_ref = deepcopy(committed_answer_refs(loop.session_id)[-1])
     old = read_answer(loop.session_id, old_ref)
     assert owner and all(row['status']=='answered' for row in old['requirement_outcomes'])
     follow = _NativeProductModel('', None, None, {}, [], expected_result_available=False,
@@ -220,7 +222,7 @@ def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
     loop.auxiliary_llm_client = follow
     declare_review_original(loop,original='好的，继续；还要交付尚未观察的未来月份结果。')
     loop.run_turn_structured('好的，继续；还要交付尚未观察的未来月份结果。')
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     current = next(r for r in answer['source_snapshot']['requirements'] if r['id']!=owner and r.get('request_root'))
     outcome = next(r for r in answer['requirement_outcomes'] if r['requirement_id']==current['id'])
     assert outcome['status']!='answered'

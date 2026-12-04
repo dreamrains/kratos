@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_inputs import persist_original_data, read_original_frame
@@ -40,7 +42,7 @@ def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewr
         return list(loop.stream_turn(text)) if streaming else loop.run_turn_structured(text)
     run(original)
     state = loop.context.analysis_state
-    first = read_answer(loop.session_id,state.accepted_answers[-1])
+    first = read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     root, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text']==original]
     children = [r for r in state.answer_requirements if r.get('parent_request_id')==root['id']]
     assert not children and len([r for r in state.answer_requirements if r['source_message_ref']==root['source_message_ref']])==1
@@ -59,8 +61,8 @@ def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewr
         assert 'goal_refs' not in view['request_source'] and 'id' not in view['request_source']
     assert {p['text'] for p in FIRST_CONTENT} <= {span_text(first, p) for p in first['render_trace'] if p.get('kind')=='text' and p['disposition']=='accepted'}
     run('面向业务负责人表达，保持数字、范围与重要限制。')
-    assert len(state.accepted_answers)==2
-    second = read_answer(loop.session_id,state.accepted_answers[-1])
+    assert len(committed_answer_refs(state.session_id))==2
+    second = read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert all(o['status']=='answered' for o in second['requirement_outcomes'])
     baseline, = {r['answer_baseline']['answer_id']: r['answer_baseline']
                   for r in host_reviews[1]['requirements'] if r.get('answer_baseline')}.values()
@@ -133,8 +135,8 @@ def test_synthetic_legacy_target_fields_are_refused_per_part_after_real_sdk_prod
     if streaming:list(loop.stream_turn(original))
     else:loop.run_turn_structured(original)
     state=loop.context.analysis_state
-    assert state.accepted_answers, loop.messages[-1].get('content')
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert committed_answer_refs(state.session_id), loop.messages[-1].get('content')
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert submitted['content']==untouched
     assert len(repair_requests)==1
     assert [p['submitted_part'] for p in repair_requests[0]['repair']['parts']]==submitted['content']

@@ -1,4 +1,6 @@
 """Cleaning and type mapping confirmations with original rows and completed answers."""
+
+from data_agent.session.history import committed_answer_refs
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 
 import hashlib
@@ -26,11 +28,8 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(http_e
     from pathlib import Path
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
-    from data_agent.llm.client import Response, ToolCall
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.context import use_agent_context
-    _, cfg = http_engine
     content = '加载附件将其命名为experiment，仅计算全表记录数，不筛选时间，不计算窗口指标。'
     scope = {'datasets': ['experiment'], 'quantity': 'rows'}
     specs = [{'kind': 'measurement', 'scope': scope}]
@@ -38,13 +37,13 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(http_e
     actions = [('quick_profile', {'name': 'experiment'})]
     if injected:
         actions.append(('ask_user_question', {'questions': json.dumps([child], ensure_ascii=False), 'confirmation_type': 'metric_scope'}))
-    proposal = {'results': [{'source_ref': '$original_message', 'meaning': '仅计算experiment全表记录数，不筛选时间，不计算窗口指标', 'scope': scope}], 'explicit_limit_refs': ['$original_message']}
-    model = _NativeProductModel(content, 'experiment', 'describe_dataset', {'name': 'experiment', 'sum_columns': []}, specs, actions, batch_actions=True, necessary_scope_proposal=proposal if injected else None, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'experiment', 'statistic': 'rows'}])
+    model = _NativeProductModel(content, 'experiment', 'describe_dataset', {'name': 'experiment', 'sum_columns': []}, specs, actions, batch_actions=True, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'experiment', 'statistic': 'rows'}])
     model.coalesce_tools = {'start_analysis', 'quick_profile', 'ask_user_question', 'describe_dataset'}
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
     sid = 'q12_rows_' + str(injected)
+    correction = 'skipped'
     raw = b'day,amount\n2026-10-01,10\n2026-10-08,20\n2026-10-14,30\n'
     with app.test_client() as http:
         ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
@@ -55,17 +54,20 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(http_e
         if injected:
             assert [d['status'] for e, d in first if e == 'turn_end'] == ['suspended']
             active = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
-            assert active and '完整必要范围' in active['question'] and ('不按时间筛选' in active['question'])
-            assert {o['value'] for o in active['options']} == {'confirm_scope', 'revise_scope'}
-            assert not manager.get(sid).context.analysis_state.accepted_answers
+            # This fixed author made a first-delivery error on an explicit request.
+            assert active
+            assert active['question'] == child['question']
+            assert not any(row['tool_name'] == 'describe_dataset'
+                           for row in manager.get(sid).context.analysis_state.tool_receipts)
+            assert not committed_answer_refs(manager.get(sid).session_id)
             model.ticket = None
             if restart:
                 manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
                 app.config['agent_manager'] = manager
-            model.actions = [('ask_user_question', {'questions': json.dumps([child], ensure_ascii=False), 'confirmation_type': 'metric_scope'}), ('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})]
-            events = _askq_events(http.post('/api/chat/resume', json={'session_id': sid, 'confirmation_id': active['confirmation_id'], 'expected_version': active['version'], 'idempotency_key': 'necessary_scope_once', 'user_response': 'confirm_scope'}))
+            model.actions = [('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})]
+            events = _askq_events(http.post('/api/chat/resume', json={'session_id': sid, 'confirmation_id': active['confirmation_id'], 'expected_version': active['version'], 'idempotency_key': 'original_full_count_once', 'user_response': correction}))
             calls_before_replay = list(model.calls)
-            replay = _askq_events(http.post('/api/chat/resume', json={'session_id': sid, 'confirmation_id': active['confirmation_id'], 'expected_version': active['version'], 'idempotency_key': 'necessary_scope_once', 'user_response': 'confirm_scope'}))
+            replay = _askq_events(http.post('/api/chat/resume', json={'session_id': sid, 'confirmation_id': active['confirmation_id'], 'expected_version': active['version'], 'idempotency_key': 'original_full_count_once', 'user_response': correction}))
             assert [d['status'] for e, d in replay if e == 'turn_end'] == ['completed']
             assert model.calls == calls_before_replay
         refreshed = http.get('/api/sessions/' + sid).get_json()
@@ -79,20 +81,26 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(http_e
     stem = 'q12_normal_rows_' + str(injected) + '_' + str(restart)
     captured = {'raw_hex': raw.hex(), 'ticket': ticket, 'input': child if injected else None, 'first': first, 'active': active, 'events': events, 'saved': saved, 'refreshed': refreshed, 'view': view, 'answer': answer, 'records': {k: r.to_dict() for k, r in records.items()}, 'state': loop.context.analysis_state.to_dict(), 'calls': model.calls, 'provider_calls': 0}
     (out / (stem + '.json')).write_text(json.dumps(captured, ensure_ascii=False, indent=2, default=str), encoding='utf-8')
-    assert [d['status'] for e, d in events if e == 'turn_end'] == ['completed'], "A model-claimed window dependency must not block the user's explicit full-table count."
+    assert [d['status'] for e, d in events if e == 'turn_end'] == ['completed'], events
     assert answer is not None and all((r['status'] == 'answered' for r in answer['requirement_outcomes']))
     assert refreshed['active_confirmation'] is None
     accepted = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
     assert [c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in accepted] == [3]
     proposed = [name for name in model.calls if name != 'tool_search']
-    assert proposed == ['start_analysis', 'quick_profile'] + (['ask_user_question', 'describe_dataset', 'ask_user_question'] if injected else []) + ['describe_dataset']
+    assert proposed[:2] == ['load_data', 'quick_profile']
+    assert proposed.count('ask_user_question') == int(injected) and proposed[-1] == 'describe_dataset'
     actual = [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]
+    assert actual.count('describe_dataset') == 1 and 'compare_periods' not in actual
     assert len(records) == int(injected)
     if injected:
         record = next(iter(records.values()))
-        assert record.source == 'host_necessary_scope.v1' and record.response == 'confirm_scope'
-        approved = next((r['necessary_scope'] for r in answer['source_snapshot']['requirements'] if r.get('necessary_scope')))
-        assert approved['confirmation_id'] == record.confirmation_id and approved['results'][0]['scope'] == scope
+        assert record.source == 'ask_user_question' and record.confirmation_id == active['confirmation_id']
+        assert 'another_session/private' not in record.resolution_params['host_binding']['objects']
+        assert record.resolution_params['host_binding']['permission_scope']['allowed_datasets'] == ['experiment', 'experiment__raw']
+        assert record.response == correction
+    else:
+        assert all(e != 'user_question' for e, _ in first)
+    assert answer['source_snapshot']['requirements'][0]['source_request'] == content
     _s3_assert_exact_evidence(view, answer)
 
 
@@ -169,7 +177,10 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(http_engine, monke
     accepted = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
     claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in accepted]
     if case == 'missing_original':
-        assert not claims and answer['requirement_outcomes'][0]['status'] == 'failed', answer
+        assert not claims and answer['requirement_outcomes'][0]['status'] == 'evidence_insufficient', answer
+        assert '证据不足' in answer['body'] and 'experiment' in answer['body']
+        comparison, = [r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'compare_periods']
+        assert comparison['arguments']['metrics'] == metric
         assert answer['source_snapshot']['requirements'][0]['gap_context']['code'] == 'source_trust_unavailable'
     else:
         assert all((r['status'] == 'answered' for r in answer['requirement_outcomes'])), answer
@@ -184,7 +195,7 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(http_engine, monke
 
 @pytest.mark.parametrize('restart', [False, True])
 def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(http_engine, monkeypatch, restart):
-    import io, hashlib, os
+    import os
     from pathlib import Path
     from concurrent.futures import ThreadPoolExecutor
     from contextvars import copy_context
@@ -194,16 +205,11 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(ht
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.confirmation.models import UserConfirmationRequired, SuspendedForConfirmation
-    _, cfg = http_engine
     content = '分析上传数据，将其命名为comparison，计算前后两个窗口amount的差值，由我确认窗口。'
     args = {'name': 'comparison', 'date_col': 'day', 'metrics': 'amount', 'period_a': '2026-09-01~2026-09-06', 'period_b': '2026-09-07~2026-09-12'}
     question = {'question': '前后窗口是否采用所列六天范围？', 'confirmation_type': 'time_window', 'options': [{'label': '前期9月1—6日，后期9月7—12日', 'value': 'split6'}, {'label': '另行指定窗口', 'value': 'custom'}]}
-    mapping = {'exact_span': 'amount的差值', 'dataset': 'comparison', 'column': 'amount'}
-    scope_proposal = {'choices': [{'value': 'split6', 'label': question['options'][0]['label'], 'results': [{'source_ref': '$original_message', 'meaning': '按原请求比较所列两个六天窗口的amount差值', 'scope': {'datasets': ['comparison'], 'metrics': ['amount'], 'quantity': 'difference', 'parameters': {'period_a': args['period_a'], 'period_b': args['period_b']}}}], 'explicit_limit_refs': ['$original_message']}]}
-    ask = {'questions': encode([question]), 'measurement_mapping': encode(mapping), 'necessary_scope': encode(scope_proposal)}
     scope = {'datasets': ['comparison'], 'metrics': ['amount'], 'quantity': 'difference'}
-    script = _NativeProductModel(content, 'comparison', 'compare_periods', args, [{'kind': 'measurement', 'scope': scope}], preparatory_calls=[('start_analysis', {'datasets': ['comparison']}), ('ask_user_question', ask)], product_filters=[{'kind': 'claim', 'tool': 'compare_periods', 'dataset': 'comparison', 'metric': 'amount', 'quantity': 'difference'}])
+    script = _NativeProductModel(content, 'comparison', 'compare_periods', args, [{'kind': 'measurement', 'scope': scope}], preparatory_calls=[('start_analysis', {'datasets': ['comparison']}), ('ask_user_question', question)], product_filters=[{'kind': 'claim', 'tool': 'compare_periods', 'dataset': 'comparison', 'metric': 'amount', 'quantity': 'difference'}])
     script.coalesce_tools = {'start_analysis', 'ask_user_question', 'compare_periods'}
     from data_agent.agent.confirmation.service import ConfirmationService
     original_candidate = ConfirmationService.request
@@ -232,8 +238,9 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(ht
         out = Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE'])
         (out / ('normal_q12_r09_first_' + str(restart) + '.json')).write_text(json.dumps({'first': first, 'active': active.to_dict() if active else None, 'provider_calls': 0}, ensure_ascii=False, indent=2), encoding='utf-8')
         assert len([d for e, d in first if e == 'turn_end' and d['status'] == 'suspended']) == 1 and active is not None
-        assert active.source == 'host_necessary_scope.v1' and 'measurement_mapping' not in active.resolution_params
-        assert {o.value for o in active.options} == {'split6', 'revise_scope'}
+        assert active.source == 'ask_user_question' and active.question == question['question']
+        assert {o.value for o in active.options} == {'split6', 'custom'}
+        assert active.resolution_params['host_binding']['permission_scope']['allowed_datasets'] == ['comparison', 'comparison__raw']
         assert len(captured) == 1
         candidate = captured[0]
         barrier = Barrier(2)
@@ -247,7 +254,7 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(ht
             same = [f.result(timeout=20) for f in futures]
         assert all((r.record.confirmation_id == active.confirmation_id for r in same))
         assert len(service._store(sid).load_records()) == 1
-        assert all(({option.value for option in r.record.options} == {'split6', 'revise_scope'} for r in same))
+        assert all({option.value for option in r.record.options} == {'split6', 'custom'} for r in same)
         answer_text = 'split6'
         assert not any((r['tool_name'] == 'compare_periods' for r in loop.context.analysis_state.tool_receipts))
         script.ticket = None
@@ -255,7 +262,13 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(ht
         if restart:
             manager = AgentManager(client_factory=lambda **kw: script, auxiliary_client_factory=lambda: script)
             app.config['agent_manager'] = manager
-        final = events(http.post('/api/chat/resume', json={'session_id': sid, 'confirmation_id': active.confirmation_id, 'user_response': answer_text, 'expected_version': active.version, 'idempotency_key': 'q12_r09_once'}))
+        resume = {'session_id': sid, 'confirmation_id': active.confirmation_id, 'user_response': answer_text,
+                  'expected_version': active.version, 'idempotency_key': 'q12_r09_once'}
+        final = events(http.post('/api/chat/resume', json=resume))
+        calls_after_resume = list(script.calls)
+        replay = events(http.post('/api/chat/resume', json=resume))
+        assert [data['status'] for event, data in replay if event == 'turn_end'] == ['completed']
+        assert script.calls == calls_after_resume
         refreshed = http.get('/api/sessions/' + sid).get_json()
     ends = [d for e, d in final if e == 'turn_end']
     assert len(ends) == 1 and ends[0]['status'] == 'completed', final
@@ -269,7 +282,7 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(ht
     claimed = [c for c in answer['source_snapshot']['claims'] if c['id'] in accepted]
     assert answer['requirement_outcomes'][0]['status'] == 'answered' and len(claimed) == 1
     assert claimed[0]['label'] == 'amount：差值' and claimed[0]['value'] == 60
-    assert [name for name in script.calls if name != 'tool_search'] == ['start_analysis', 'ask_user_question', 'compare_periods', 'compare_periods']
+    assert [name for name in script.calls if name != 'tool_search'] == ['load_data', 'start_analysis', 'ask_user_question', 'compare_periods', 'compare_periods']
     assert len([r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'compare_periods']) == 1
     md = body
     assert body in md

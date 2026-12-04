@@ -1,4 +1,6 @@
 """Real S5 feedback: request cost and transport configuration contracts."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import json
@@ -54,7 +56,7 @@ def test_consultation_and_mixed_request_keep_their_actual_public_native_authorit
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original='Explain the method and required columns')
     first=loop.run_turn_structured('Explain the method and required columns')
-    original=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    original=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert '有效观测值之和' in first.content
     assert not loop.context.analysis_state.tool_receipts and 'analysis_plan' not in loop.context.analysis_state.to_dict()
     seed(loop)
@@ -64,10 +66,10 @@ def test_consultation_and_mixed_request_keep_their_actual_public_native_authorit
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original='Explain and calculate the original amount mean')
     second=loop.run_turn_structured('Explain and calculate the original amount mean')
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert any(c['value']==15 and c.get('target',{}).get('statistic')=='mean' for c in answer['source_snapshot']['claims'])
     assert '当前amount均值' in second.content
-    assert read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[0])==original
+    assert read_answer(loop.session_id,committed_answer_refs(loop.session_id)[0])==original
     assert not any(r['tool_name']=='record_analysis_plan' for r in loop.context.analysis_state.tool_receipts)
 
 

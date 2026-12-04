@@ -8,6 +8,8 @@ that a cold read recomputes nothing.
 """
 from __future__ import annotations
 
+from data_agent.session.history import committed_answer_refs
+
 import json
 
 import pandas as pd
@@ -50,7 +52,7 @@ def _publish_two_answers(loop, cfg, dataset="audit_orders"):
         assert persist_component_answer(loop, {"role": "assistant"}, body) is None
         # The session's own reference is the addressable identity a cold read
         # takes: path plus both digests, not just the id.
-        reference = loop.context.analysis_state.accepted_answers[-1]
+        reference = committed_answer_refs(loop.session_id)[-1]
         identities.append({"answer": json.loads(json.dumps(loop._accepted_answer)),
                            "reference": json.loads(json.dumps(reference)),
                            "value": claim["value"], "claim_id": claim["id"]})
@@ -150,7 +152,7 @@ def test_a_partial_answer_keeps_its_original_gap(engine):
     from tests.support.component_drafts import persist_component_answer
     assert persist_component_answer(loop, {"role": "assistant"}, body) is None
     stored = read_answer(loop.session_id,
-                         loop.context.analysis_state.accepted_answers[-1])
+                         committed_answer_refs(loop.session_id)[-1])
     outcomes = {row["requirement_id"]: row for row in stored["requirement_outcomes"]}
     assert len(reviewer.audit_requests) == 1
     assert outcomes[root["id"]]["status"] == "partial", outcomes

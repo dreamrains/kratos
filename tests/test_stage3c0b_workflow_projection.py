@@ -1,4 +1,6 @@
 """Original numerical and replay witnesses on the native loop; task projection retired."""
+
+from data_agent.session.history import committed_answer_refs
 import json as _component_json
 from copy import deepcopy
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -48,7 +50,7 @@ def test_actual_rounds_preserve_one_original_and_independent_numeric_delivery(en
     assert ensure_request_root(loop)['business_requirement_id']==root['id']
     first_snapshot=component_snapshot(loop).as_dict()
     assert [r['id'] for r in first_snapshot['requirements']]==[original_requirement_id]
-    assert not state.accepted_answers and not getattr(loop,'_publication_audit_used',False)
+    assert not committed_answer_refs(state.session_id) and not getattr(loop,'_publication_audit_used',False)
     assert any(c['value']==12 and c['target'].get('statistic')=='rows' for c in first_snapshot['claims'])
     assert not any(c['target'].get('statistic')=='mean' for c in first_snapshot['claims'])
     mean=dispatch(loop,'describe_dataset',{'name':'orders','sum_columns':['amount']},'workflow-mean')
@@ -93,8 +95,8 @@ def test_actual_rounds_preserve_one_original_and_independent_numeric_delivery(en
     assert error is None and len(reviewer.audit_requests)==1
     assert has_numeric_literal(body,12) and has_numeric_literal(body,15.0)
     assert persist_component_answer(loop,{'role':'assistant'},body) is None
-    assert len(state.accepted_answers)==1
-    answer=read_answer(loop.session_id,state.accepted_answers[0])
+    assert len(committed_answer_refs(state.session_id))==1
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[0])
     assert answer['body']==body and answer['audit_status']=='reviewed'
     assert len(answer['requirement_outcomes'])==1
     assert answer['requirement_outcomes'][0]['requirement_id']==original_requirement_id
@@ -160,4 +162,4 @@ def test_python_workflow_outputs_remain_replayable_without_professional_completi
         'record_count':{'rows':12},'mean_amount':{'mean':15.0}}
     assert all(c['target']['completion_gap']['status']=='evidence_insufficient' for c in claims)
     assert len([e for e in effects if e['action']=='run_python'])==2
-    assert not state.accepted_answers
+    assert not committed_answer_refs(state.session_id)

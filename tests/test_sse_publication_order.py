@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from threading import Event
 
 from data_agent.web.blueprints.chat import _feed_events
 from data_agent.web.event_bus import EventQueue, SSEEvent
@@ -16,6 +17,7 @@ class _Loop:
 
     def __init__(self) -> None:
         self.save_count = 0
+        self._interrupt_event = Event()
 
     def _auto_save(self) -> None:
         self.save_count += 1
@@ -37,20 +39,27 @@ class _Queue:
         self.closed = True
 
 
-def test_turn_end_is_emitted_only_after_a_durable_save():
+def test_turn_end_is_emitted_only_after_a_durable_save(tmp_path, monkeypatch):
+    from data_agent.agent.execution import TurnExecution
+    from data_agent.session.run_state import RunStates
+
+    monkeypatch.setattr("data_agent.session.history._sessions_dir", lambda: tmp_path)
     loop = _Loop()
+    runs = RunStates()
+    execution = TurnExecution(loop, runs, runs.begin(loop.session_id, "turn-publication-order"))
     queue = _Queue(loop)
 
     _feed_events(
         queue,
         loop,
         "turn-publication-order",
-        iter(({"type": "text_delta", "text": "durable final answer"},)),
+        execution.stream(iter(({"type": "text_delta", "text": "durable final answer"},))),
+        runs,
     )
 
     assert [event.event for event in queue.events] == ["text_delta", "turn_end"]
     assert queue.save_count_at_turn_end == 1
-    assert queue.events[-1].data["status"] == "completed"
+    assert queue.events[-1].data["status"] == "failed"
     assert queue.closed is True
 
 
@@ -83,7 +92,7 @@ def test_event_queue_emits_comment_keepalive_without_fabricating_product_events(
 def test_a_busy_session_still_refuses_a_direct_second_request(engine):
     """Queueing is the page's behaviour; the API contract stays a refusal."""
     from data_agent.web.app import create_app
-    from data_agent.web.run_state import RunStates
+    from data_agent.session.run_state import RunStates
 
     loop, _ = engine
     app = create_app()
@@ -98,7 +107,7 @@ def test_a_busy_session_still_refuses_a_direct_second_request(engine):
 
 def test_missing_history_and_run_state_reads_have_no_filesystem_side_effect(engine):
     from data_agent.session.history import load_canonical_history, load_session
-    from data_agent.web.run_state import RunStates
+    from data_agent.session.run_state import RunStates
 
     _, cfg = engine
     path = cfg.sessions_resolved / "unstarted"

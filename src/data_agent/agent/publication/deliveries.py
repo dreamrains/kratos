@@ -202,7 +202,7 @@ def subject_row(delivery, row, expected):
     return row
 
 
-def matches(delivery, row, expected, *, explicit=False):
+def matches(delivery, row, expected, *, explicit=False, execution_input=False):
     if delivery["kind"]!=row["kind"]: return False
     if delivery["id"] not in row["declared_delivery_ids"] and not explicit:
         return False
@@ -227,7 +227,11 @@ def matches(delivery, row, expected, *, explicit=False):
         return delivery["kind"]=="table" and isinstance(row.get("catalog_binding"),dict) and row["parameters"].get("catalog_scope")=="current_visible" and all(row["data_identities"].get(n)==expected.get(n) and n in expected for n in scope.get("datasets",[]))
     sources=scope.get("datasets",[])
     if any(n not in expected for n in sources): return False
+    # A producer declares the inputs before any derived object exists. The
+    # receipt's verified lineage connects those inputs to the output subject.
     subject = row.get("subject_data_identities")
+    if execution_input and subject and not set(subject).intersection(expected):
+        subject = None
     if subject is not None and (set(subject) != set(sources) or any(subject[n] != expected[n] for n in sources)):
         return False
     actual=row["data_identities"]

@@ -10,7 +10,8 @@ from tests.test_trusted_publication_semantics import engine
 
 @pytest.mark.parametrize('proposal_index', range(5))
 def test_original_natural_proposals_cannot_reenter_retired_public_registration(engine, proposal_index):
-    from data_agent.agent.publication.turns import RequestFrame, bind_turn_owner
+    from data_agent.agent.publication.turns import RequestFrame
+    from data_agent.agent.tool_execution import bind_turn_owner
     from data_agent.tools.registry import registry
     loop, _ = engine
     loop._reset_turn_tracking()

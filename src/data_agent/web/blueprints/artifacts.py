@@ -49,6 +49,14 @@ def _receipt_file_bytes(session_id,receipt_id,path):
             if action!='export_data':
                 if action in {'load_data','reload_data'}:
                     from data_agent.agent.operation_effects import _operation_effect
+                    # The closed input effect also verifies the raw parent and
+                    # any archived object, beyond the receipt's read targets.
+                    writes = result.get('source_writes') or {result['raw_dataset']: result['raw_identity']}
+                    for name, identity in writes.items():
+                        if name not in receipt.get('data_identities', {}):
+                            context.workspace._restore_persisted_snapshot(name)
+                        if not context.workspace._receipt_identity_matches(name, identity):
+                            raise ValueError('The original load effect source is unavailable')
                     if _operation_effect(*original) is None:raise ValueError('No original input effect')
                 return file_delivery_bytes(context,receipt,result,path)
             if (resolve_export_destination(context,receipt['method_parameters']['path'])!=path
@@ -68,13 +76,10 @@ def _receipt_file_bytes(session_id,receipt_id,path):
 
 
 def _inherited_file_bytes(session_id, reply_id, path):
-    from data_agent.session.history import load_session
+    from data_agent.session.history import load_reply_records
     from data_agent.session.public_messages import accepted_artifacts, accepted_reply_message, reply_original
 
-    session = load_session(session_id)
-    if not session:
-        raise LookupError(session_id)
-    message = accepted_reply_message(session["messages"], session_id, reply_id)
+    message = accepted_reply_message(load_reply_records(session_id, reply_id), session_id, reply_id)
     if not message.get("inherited_answer_ref"):
         raise LookupError(reply_id)
     root = get_config().sessions_resolved.resolve()

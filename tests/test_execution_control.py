@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -257,7 +259,7 @@ def test_legacy_route_proposals_do_not_create_implicit_question_sync(engine):
     declare_review_original(loop,original='please analyze this dataset')
     result=loop.run_turn_structured('please analyze this dataset')
     assert not isinstance(result,SuspendedForConfirmation),result
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert answer['requirement_outcomes'][0]['status']!='answered' and not answer['source_snapshot']['claims']
     assert not state.pending_confirmations and not state.tool_receipts and len(model.audit_requests)==1
     assert state.route_proposals==[{'id':'old_route','label':'Revenue trend','direction':'trend'}]
@@ -327,7 +329,7 @@ def test_structured_loop_relationship_diagnostic_does_not_suspend(monkeypatch):
 
     assert isinstance(result, FinalResponse)
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]!="answered" and "analysis continued" not in result.content
-    assert state.accepted_answers
+    assert committed_answer_refs(state.session_id)
     assert state.pending_confirmations == []
 
 
@@ -404,7 +406,7 @@ def test_legacy_route_proposals_do_not_create_implicit_question_stream(engine):
     declare_review_original(loop,original='please analyze this dataset')
     result=list(loop.stream_turn('please analyze this dataset'))
     assert not [e for e in result if e['type'] in {'suspended','error'}],result
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert answer['requirement_outcomes'][0]['status']!='answered' and not answer['source_snapshot']['claims']
     assert not state.pending_confirmations and not state.tool_receipts and len(model.audit_requests)==1
     assert state.route_proposals==[{'id':'old_route','label':'Revenue trend','direction':'trend'}]
@@ -432,7 +434,7 @@ def test_incomplete_hypothesis_audit_fails_once_in_sync_loop(engine,monkeypatch)
     assert answer["requirement_outcomes"][0]["status"]!="answered"
     assert not loop.context.analysis_state.hypothesis_sets and len(loop.client.audit_requests)==1
     assert not [t for t in answer["render_trace"] if t["kind"]=="claim"]
-    assert len(loop.context.analysis_state.accepted_answers)==1
+    assert len(committed_answer_refs(loop.session_id))==1
 
 
 def test_incomplete_hypothesis_audit_fails_once_in_stream_loop(engine,monkeypatch):
@@ -457,7 +459,7 @@ def test_incomplete_hypothesis_audit_fails_once_in_stream_loop(engine,monkeypatc
     assert answer["requirement_outcomes"][0]["status"]!="answered"
     assert not loop.context.analysis_state.hypothesis_sets and len(loop.client.audit_requests)==1
     assert not [t for t in answer["render_trace"] if t["kind"]=="claim"]
-    assert len(loop.context.analysis_state.accepted_answers)==1
+    assert len(committed_answer_refs(loop.session_id))==1
 
 
 @pytest.mark.parametrize('bad_proposal',[True,False])
@@ -491,7 +493,7 @@ def test_annotation_never_supplies_formula_or_hidden_verification_in_normal_loop
     if bad_proposal:
         # An unbound annotation cannot create the business it tries to prove.
         assert answer['body']==result and answer['requirement_outcomes'][0]['status']!='answered'
-        assert not answer['source_snapshot']['claims'] and len(state.accepted_answers)==1
+        assert not answer['source_snapshot']['claims'] and len(committed_answer_refs(state.session_id))==1
         assert len(client.native.audit_requests)==1 and '0.1917' not in result
         refused=[m for m in loop.messages if m.get('tool_call_id')=='original_unbound_annotation']
         assert len(refused)==1,refused
@@ -501,7 +503,7 @@ def test_annotation_never_supplies_formula_or_hidden_verification_in_normal_loop
     else:
         assert answer['body']==result and answer['requirement_outcomes'][0]['status']!='answered'
         assert not answer['source_snapshot']['claims'] and '0.1917' not in result and 'final answer' not in result
-        assert state.accepted_answers and len(client.native.audit_requests)==1
+        assert committed_answer_refs(state.session_id) and len(client.native.audit_requests)==1
     main=[prompt for prompt in client.system_prompts if 'accepted_answer_contract' in prompt]
     assert main and not any('<synthesis_policy' in prompt for prompt in main)
     assert not state.evidence_records and not state.verification_reports

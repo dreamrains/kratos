@@ -3,20 +3,15 @@
 These are local request views and an adapter to the original plan owner, not
 another planner, state machine or completion store.
 """
-from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.request_requirements as _owned_request_requirements
 import data_agent.agent.request_context as _owned_request_context
 from copy import deepcopy
 from dataclasses import dataclass, field
 from contextlib import contextmanager, nullcontext
-from contextvars import ContextVar
 from data_agent.session.history import load_canonical_history
 
 from data_agent.agent.publication.contracts import ContractError, SCHEMA, encode, strict_loads, prior_delivery_products, digest
 from data_agent.tools.registry import tool_contract_fingerprints as _tool_contract_fingerprints
-
-_owner = ContextVar("main_response_owner", default=None)
-
 
 @contextmanager
 def selected_baseline_metadata(loop, frame, baseline, answer_ref, *, native_read=False):
@@ -29,7 +24,7 @@ def selected_baseline_metadata(loop, frame, baseline, answer_ref, *, native_read
     context = loop.context
     state = context.analysis_state
     from data_agent.agent.publication.answer_source import rewrite_original_targets
-    history = load_canonical_history(loop.session_id)
+    history = load_canonical_history(loop.session_id, materialize_answers=False)
     roots = rewrite_original_targets(loop, history, baseline['source_requirement_ids'])
     history_digest = history.sha256 if native_read else frame.history_digest
     proof = {'selection_kind': 'response', 'session_id': loop.session_id, 'request_id': frame.request_id,
@@ -39,7 +34,7 @@ def selected_baseline_metadata(loop, frame, baseline, answer_ref, *, native_read
         yield deepcopy(proof)
         _validate_baseline_metadata_origin(loop, frame, native_read=native_read)
         if (loop.context is not context or context.analysis_state is not state
-                or load_canonical_history(loop.session_id).sha256 != history_digest):
+                or load_canonical_history(loop.session_id, materialize_answers=False).sha256 != history_digest):
             raise ContractError('stale_answer_baseline', '选择期间原上下文或规范请求已变化。')
     except ContractError as error:
         try:
@@ -73,22 +68,6 @@ def answer_owner(requirements, request_id):
     if len(owners) != 1:
         raise ContractError('answer_owner', '当前原请求没有唯一有效的宿主回答归属。')
     return owners[0]
-
-
-@contextmanager
-def bind_turn_owner(loop, frame):
-    token = _owner.set((loop, frame))
-    try:
-        yield
-    finally:
-        _owner.reset(token)
-
-
-def current_turn_owner():
-    owner = _owner.get()
-    if owner is None:
-        raise ContractError("request_frame", "工具没有当前主响应归属。")
-    return owner
 
 
 @dataclass(frozen=True)
@@ -129,7 +108,7 @@ class RequestFrame:
     @classmethod
     def capture(cls, loop, *, tools=None, _contracts=_tool_contract_fingerprints):
         from data_agent.tools.registry import registry
-        history = load_canonical_history(loop.session_id)
+        history = load_canonical_history(loop.session_id, materialize_answers=False)
         view = getattr(loop, "_publication_request_view", {})
         sources = loop.context.workspace._publication_source_identities()
         loop._frame_written_sources = set()
@@ -176,7 +155,7 @@ class RequestFrame:
         if not any(reference == f'original_{i}' and row == candidate for i, candidate in enumerate(original)):
             raise ContractError('scope_amendment_origin','具名变更须选择本次实际提供的同业务旧原请求。',
                 path=['original_ref'],fault_scope='call',recoverability='correct_proposal')
-        _owned_request_requirements._verify_request_spans(loop.session_id, history or load_canonical_history(loop.session_id), [row])
+        _owned_request_requirements._verify_request_spans(loop.session_id, history or load_canonical_history(loop.session_id, materialize_answers=False), [row])
         return deepcopy(row)
 
     def visible_refs(self):
@@ -259,7 +238,7 @@ class RequestFrame:
         if row is None or row.get('business_id')!=business_id:
             raise ContractError('request_scope_ref','撤回须选择本次实际提供的同业务原追问。',
                 path=['scope','source_request'],fault_scope='call',recoverability='correct_proposal')
-        history = load_canonical_history(loop.session_id)
+        history = load_canonical_history(loop.session_id, materialize_answers=False)
         current = _owned_request_context.current_request_message(loop.session_id, history.messages).get('request_id')
         if _owned_request_requirements._prior_request_rows(loop.context.analysis_state, current, selected=row['id']) != [row]:
             raise ContractError('stale_request_scope','原追问已变化、撤回或不再属于当前业务。')
@@ -306,7 +285,7 @@ class RequestFrame:
                 [r for r in loop.context.analysis_state.answer_requirements
                  if r.get('lifecycle_status') == 'active'])) != committed[:2]:
             raise ContractError("stale_request_frame", "请求期间需求发生未声明变化。")
-        if load_canonical_history(loop.session_id).sha256 != self.history_digest:
+        if load_canonical_history(loop.session_id, materialize_answers=False).sha256 != self.history_digest:
             raise ContractError("stale_request_frame", "请求期间原消息或需求发生未声明变化。")
         import json
         current = loop.context.workspace._publication_source_identities()
@@ -365,211 +344,6 @@ def _admission_state(state):
     return (state.requirement_revision, encode([r for r in state.answer_requirements if r.get('lifecycle_status') == 'active']))
 
 
-def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparation=None):
-    """Bind this actual dispatch to the original request and its real outputs."""
-    from data_agent.agent.delivery_contracts import normalize_delivery
-    from data_agent.agent.execution_control import BudgetExceeded
-    from data_agent.agent.operation_contracts import INPUT_OPERATIONS, operation_spec, operation_sources
-    from data_agent.agent.execution_scope import dataset_arguments_for_tool
-    from data_agent.tools.registry import registry
-    from data_agent.agent.request_requirements import business_input_current, request_business_owners, independent_continuation
-    if loop._interrupt_event.is_set():
-        raise ContractError("cancelled", "本轮已取消。")
-    frame.require_offered_tool(loop,registry,call.name)
-    pre_scope = loop._AgentLoop__context_operation("refresh")
-    if pre_scope.phase == 'error':
-        raise ContractError(pre_scope.error_type or 'tool_scope', pre_scope.message)
-    from data_agent.tools.registry import canonical_action_arguments
-    canonical=canonical_action_arguments(loop.context,call.name,arguments)
-    if canonical is not arguments:
-        arguments.clear();arguments.update(canonical)
-    errors = tool.argument_errors(arguments)
-    if errors:
-        raise ContractError('invalid_tool_arguments', encode(errors), path=errors[0]['path'],
-                            fault_scope='call', recoverability='correct_proposal')
-    # A request that only reads back already delivered members does not also
-    # dispatch a new data computation for the same request.
-    from data_agent.agent.publication.continuation_view import selected_prior_readback
-    root = _owned_request_context.current_request_root(loop.context.analysis_state, loop.messages)
-    if (root and root.get('business_request', {}).get('arguments', {}).get('readback') and arguments
-            and dataset_arguments_for_tool(registry, tool.name, arguments) and selected_prior_readback(root)):
-        raise ContractError('prior_measurement_readback_only','本次只读回已交付成员，不再派发数据计算。',
-            fault_scope='call',recoverability='correct_proposal')
-    turn_state=getattr(loop.context,'turn_state',None)
-    if tool.name not in {'start_analysis', 'continue_analysis', 'withdraw_current_analysis', 'replace_current_analysis_source'}:
-        suspension = confirmation_runtime.confirmation_checkpoint(loop, scope=pre_scope)
-        if suspension is not None:
-            return suspension
-    from data_agent.agent.publication.continuation_view import repeated_calculation_scope, reject_repeated_calculation
-    repeated_scope = repeated_calculation_scope(loop,frame,tool,arguments)
-    if repeated_scope is not None:
-        from data_agent.agent.publication.snapshots import snapshot_for_turn
-        reject_repeated_calculation(repeated_scope, snapshot_for_turn(loop).as_dict())
-    source_version=loop._tool_source_version(tool.name,arguments)
-    if turn_state is not None:turn_state.ensure_can_call(tool.name,arguments,source_version=source_version)
-    binding=False
-    continuation=None
-    if tool.declare is not None:
-        effective=tool.effective_arguments(arguments)
-        declarations=tool.declare(loop.context,effective)
-        root=_owned_request_context.ensure_request_root(loop)
-        state=loop.context.analysis_state
-        before={key:deepcopy(getattr(state,key)) for key in
-            ('answer_requirements','requirement_revision','active_business_requirement_id','updated_at')}
-        previous_ids=list(loop.context.turn_requirement_ids)
-        input_retirement=None
-        try:
-            if tool.name in INPUT_OPERATIONS:
-                if not callable(on_input_preparation):
-                    raise ContractError('input_transaction_owner','Input preparation needs this invocation rollback owner.')
-                # The same source owner that bounds read_file decides this read,
-                # before the input transaction opens and before any bytes are read.
-                user_args=deepcopy(arguments)
-                if tool.name in {'load_data','reload_data'} and isinstance(user_args.get('source'),str):
-                    from data_agent.tools.data_io import _resolve_source
-                    from data_agent.tools.file_ops import require_readable_source
-                    candidate=_resolve_source(user_args['source']) if not user_args['source'].startswith('upload:') else None
-                    if candidate is not None:
-                        # The input producer opens its own explicit version; only
-                        # object ownership is decided before the transaction.
-                        require_readable_source(candidate,user_args['source'],require_version=False)
-                elif tool.name=='load_sql' and isinstance(user_args.get('connection_string'),str):
-                    import sqlalchemy
-                    url=sqlalchemy.engine.make_url(user_args['connection_string'])
-                    if url.get_backend_name()=='sqlite' and url.database not in (None,'',':memory:'):
-                        from pathlib import Path as _Path
-                        from data_agent.tools.file_ops import require_readable_source
-                        database=_Path(url.database).resolve()
-                        if not database.is_file():
-                            raise ContractError('sql_connection_not_granted',f'File not found: {database}',
-                                fault_scope='call',recoverability='correct_proposal')
-                        require_readable_source(database,str(database),
-                            message='数据库文件不属于本会话已直授的数据来源。',code='sql_connection_not_granted',
-                            require_version=False)
-                sources=frame.admitted_sources(loop)
-                input_retirement=loop.prepare_for_bound_upload()
-                on_input_preparation(input_retirement,sources)
-            if tool.name in {'start_analysis','continue_analysis','withdraw_current_analysis','replace_current_analysis_source'}:
-                from data_agent.tools.analysis_flow import _business_owner
-                if tool.name == 'start_analysis':
-                    from data_agent.tools.analysis_flow import _start_source_identities
-                    _start_source_identities(loop.context.workspace, effective['datasets'])
-                with bind_turn_owner(loop,frame):
-                    owner=root if tool.name=='start_analysis' else _business_owner(
-                        data=arguments.get('data') if tool.name=='replace_current_analysis_source' else None,
-                        task_id=arguments.get('task_id'))[2]
-                if tool.name=='withdraw_current_analysis':
-                    from data_agent.tools.analysis_flow import _withdrawal
-                    _withdrawal(loop,frame,owner,arguments.get('scope'))
-                if tool.name=='continue_analysis' and arguments.get('readback') is not None:
-                    from data_agent.agent.publication.continuation_view import qualify_prior_readback
-                    qualify_prior_readback(loop,frame,root,owner,arguments)
-                transition={**deepcopy(operation_spec(tool.name,arguments)),'owner_id':owner['id'],'source_message_ref':frame.request_id}
-                if tool.name=='continue_analysis' and independent_continuation(root,owner):
-                    continuation=transition
-                else:root['business_request']=transition
-            owners=request_business_owners(state,root)
-            names=set(dataset_arguments_for_tool(registry,tool.name,arguments))
-            names.update(operation_sources(tool.name,arguments))
-            if tool.name=='run_python':names.update(arguments.get('inputs',()))
-            identities={name:loop.context.workspace._publication_data_identity(name) for name in names}
-            if any(not identity for identity in identities.values()):
-                raise ContractError('source_missing','实际来源版本不可核。',fault_scope='call',recoverability='correct_proposal')
-            # This call must read the source version the request started with.
-            # Loading tools define their own source-change semantics, and a
-            # name this same frame rewrote is its own declared change.
-            if tool.name not in INPUT_OPERATIONS | {'replace_current_analysis_source'}:
-                import json as _json
-                started=_json.loads(frame.sources_json) if frame.sources_json else {}
-                rewritten=getattr(loop,'_frame_written_sources',set())
-                if any(name not in rewritten and (name in started and started[name] != identity
-                       or not loop.context.workspace._receipt_identity_matches(name, identity))
-                       for name,identity in identities.items()):
-                    raise ContractError('stale_request_source','请求期间来源版本发生变化。',
-                        fault_scope='call',recoverability='correct_proposal')
-            declaration = None
-            if tool.name == 'curve_fitting':
-                from data_agent.agent.confirmation.declared_measurements import bind_source_scale
-                declaration = bind_source_scale(loop, effective, identities)
-            if (identities or declarations) and (not owners or root.get('business_requirement_id')==root['id']
-                               and not root.get('business_request') and not root.get('business_continuation')):
-                # The canonical request and the host grant own this business.
-                # No synthetic start tool, task or model-produced plan is required.
-                from data_agent.tools.analysis_flow import _bind_business_request
-                actual=root.setdefault('source_data_identities',{})
-                for name,identity in identities.items():
-                    original_input=any(r.get('tool_name') in INPUT_OPERATIONS
-                        and r.get('request_requirement_id')==root['id']
-                        and r.get('data_identities',{}).get(name)==identity for r in state.tool_receipts)
-                    if original_input or not business_input_current(state,root,name,identity):
-                        actual.setdefault(name,deepcopy(identity))
-                if identities:root['business_scope']={'datasets':sorted(actual)}
-                if not owners:_bind_business_request(loop,root,root)
-                owners=request_business_owners(state,root)
-            business_id=root.get('business_requirement_id',root['id'])
-            invalid_inputs={}
-            if root.get('business_continuation') and identities:
-                invalid_inputs={owner['id']:{name for name,identity in identities.items()
-                    if not business_input_current(state,owner,name,identity)} for owner in owners.values()}
-                applicable=[owner for owner in owners.values() if not invalid_inputs[owner['id']]]
-                if len(applicable)!=1:
-                    if len(owners)!=1:
-                        raise ContractError('business_source_binding','实际计算没有唯一的已登记业务来源。',recoverability='correct_proposal')
-                    business_id=next(iter(owners))
-                else:business_id=applicable[0]['id']
-            if identities and tool.name!='replace_current_analysis_source':
-                business=next((r for r in state.answer_requirements if r['id']==business_id),None)
-                if business is not None and business_id not in invalid_inputs:
-                    invalid_inputs[business_id]={name for name,identity in identities.items()
-                        if not business_input_current(state,business,name,identity)}
-                if business is None or invalid_inputs[business_id]:
-                    retired={name for change in business.get('business_changes',[]) for name in change.get('invalidated_products',[])} if business else set()
-                    if business is not None and invalid_inputs[business_id].intersection(retired):
-                        raise ContractError('source_replacement_pending','旧派生对象依赖已替换来源，须基于新源重建。',recoverability='correct_proposal')
-                    raise ContractError('business_source_binding','实际计算来源不属于当前业务版本。',recoverability='correct_proposal')
-            outputs=[normalize_delivery(dict(d,requirement_id=business_id,label=tool.name+':'+str(i))) for i,d in enumerate(declarations)]
-            root['uses_data']=root.get('uses_data',False) or bool(identities)
-            state.requirement_revision+=1
-            loop.context.requirement_revision=state.requirement_revision
-            frame._validate_owner(loop)
-            state.save()
-        except BaseException:
-            if input_retirement is not None:loop.rollback_bound_upload(input_retirement)
-            for key,value in before.items():setattr(state,key,value)
-            loop.context.turn_requirement_ids=previous_ids
-            loop.context.requirement_revision=state.requirement_revision
-            state.save(touch=False)
-            raise
-        binding={'requirement_ids':list(dict.fromkeys([root['id'],business_id])),
-            'required_delivery_ids':[d['id'] for d in outputs],'execution_deliveries':outputs,
-            'method':tool.name,'method_parameters':deepcopy(effective),'input_data_identities':identities}
-        if declaration is not None:
-            binding['source_scale_declaration'] = declaration
-        frame.accept_admission(loop,{**binding,'_business_continuation':continuation})
-        loop._prompt_cache_dirty=True
-    if binding:loop._AgentLoop__context_operation('refresh')
-    from data_agent.agent.operation_contracts import operation_targets
-    try:targets=operation_targets(tool.name,tool.effective_arguments(arguments))
-    except (TypeError,ValueError):targets=[]
-    loop._grant_session_sources(write_targets=targets)
-    try:loop._frame_written_sources.update(targets)
-    except AttributeError:loop._frame_written_sources=set(targets)
-    error=loop._current_execution_scope_guard(tool.name,arguments)
-    if error:
-        payload=strict_loads(error)
-        raise ContractError(payload.get('error_type','tool_scope'),payload.get('error',error))
-    if tool.input_fields is not None:
-        declarations=binding.get('execution_deliveries',[]) if isinstance(binding,dict) else []
-        suspension=loop._confirm_native_input_fields(tool,arguments,declarations,
-            guarded_scope=loop.context.workspace_scope)
-        if suspension is not None:return suspension
-    from data_agent.agent.operation_effects import capture_execution_binding,seal_execution_binding
-    binding=seal_execution_binding(loop,capture_execution_binding(loop,tool.name,arguments,admission=binding))
-    frame.accept_admission(loop,{**binding,'_business_continuation':continuation}
-                           if continuation is not None else binding)
-    return binding
-
-
 def _bound_rewrite(loop, frame, view, bound):
     """The one exact answer a Markdown draft re-expresses, or None.
 
@@ -614,7 +388,7 @@ def _stage_rewrite(loop, frame, selection, view, products):
              and material.get('body_sha256') == digest(original['body'])))
     if not material_matches:
         raise ContractError('answer_source_read_required', '改写正文须依据本次提供的准确原答材料和范围。')
-    history = load_canonical_history(loop.session_id)
+    history = load_canonical_history(loop.session_id, materialize_answers=False)
     from data_agent.agent.publication.answer_source import rewrite_original_targets
     roots = rewrite_original_targets(loop, history, baseline['source_requirement_ids'])
     state = loop.context.analysis_state

@@ -1,6 +1,8 @@
 """System audit tests for real-data analysis quality and knowledge memory flow."""
 
 from __future__ import annotations
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import _NativeProductModel
 
 import json
@@ -129,7 +131,7 @@ def test_retention_analysis_records_quality_limits_for_descriptive_claims(audit_
     saved=loop.context.analysis_state.evidence_records[-1]
     assert saved['result_summary']==payload['result_summary'] and saved['confidence']=='high'
     assert saved['tool_receipt_ids']==[rid] and saved['statistical_inference'] is False
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
     assert not evidence.get("confidence_auto_downgraded")
     assert not evidence.get("calibration_warnings") and not evidence.get("auto_generated_limitations")

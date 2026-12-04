@@ -4,6 +4,8 @@ Offline fixtures use no Provider calls.
 The fixture checks original means 20/30 and six exact rows independently;
 the fixed reviewer supplies only finite semantic votes on its actual request.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from copy import deepcopy
 import json
@@ -139,7 +141,7 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
     effect_diagnostic['frames']=frame_diagnostics
     effect_diagnostic['source_path']=loop.context.workspace.get_metadata('original','_source_path')
     (tmp_path/'live-filter-proof.json').write_text(json.dumps(dict(proof=diagnostic,effect=effect_diagnostic,scope=vars(loop.context.workspace_scope)),ensure_ascii=False,indent=2,default=list),encoding='utf-8')
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     measurement=next(row for row in state.tool_receipts if row['id']==results[4][0])
     dispatch=load_execution_binding(loop.context,measurement)
     assert dispatch['method']=='describe_dataset'
@@ -188,7 +190,7 @@ def test_current_hypothesis_window_dependency_and_cold_proofs(engine,tmp_path,ca
     loop,cfg,root,reviewer,answer,receipt_id,_=_window_subject(engine,tmp_path,
         missing_chart=case=='blocked_chart',wrong_window=case=='wrong_window')
     state=loop.context.analysis_state
-    reference=deepcopy(state.accepted_answers[-1])
+    reference=deepcopy(committed_answer_refs(state.session_id)[-1])
     answer_path=cfg.sessions_resolved/loop.session_id/reference['path']
     original_answer=answer_path.read_bytes()
     trace,=[part for part in answer['render_trace'] if part['kind']=='hypothesis']
@@ -249,7 +251,7 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     from tests.test_n2_multiturn_context import fixed_client
     loop,cfg,root,_,old,_,inputs=_window_subject(engine,tmp_path)
     state=loop.context.analysis_state
-    original_ref=deepcopy(state.accepted_answers[-1])
+    original_ref=deepcopy(committed_answer_refs(state.session_id)[-1])
     original_path=cfg.sessions_resolved/loop.session_id/original_ref['path']
     raw=original_path.read_bytes()
     prompt='继续原窗口命题的同一业务，另计算original全表amount均值；保留窗口与全表的区别。'
@@ -264,7 +266,7 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     sdk=[]
     loop.client,loop.auxiliary_llm_client=main,fixed_client(reviewer,sdk)
     observed_turn(loop,prompt)
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert len(reviewer.requests)==1 and sum(row['purpose']=='publication_review' for row in sdk)==1
     assert any(c['dataset']=='original' and c['value']==20 and 'mean' in c['label'] for c in reviewer.requests[0]['claims'])
     from data_agent.agent.publication.facts import load_receipt_result
@@ -288,7 +290,7 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     loop.client=loop.auxiliary_llm_client=continued
     count=len(state.tool_receipts)
     observed_turn(loop,followup)
-    latest=read_answer(loop.session_id,state.accepted_answers[-1])
+    latest=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert [r['tool_name'] for r in state.tool_receipts[count:]]==['continue_analysis']
     assert any(part['kind']=='hypothesis' for req in latest['source_snapshot']['requirements'] for prior in req.get('prior_deliveries',()) for part in prior.get('text_parts',()))
     assert all(part['kind']!='hypothesis' for q in continued.audit_requests for part in q['parts'].values())
@@ -306,7 +308,7 @@ def test_cold_hypothesis_continuation_uses_real_receipts_after_old_plan_edits(en
     from tests.test_n2_multiturn_context import fixed_client
 
     loop, cfg, root, _, original, _, inputs = _window_subject(engine, tmp_path)
-    reference = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    reference = deepcopy(committed_answer_refs(loop.session_id)[-1])
     answer_path = cfg.sessions_resolved / loop.session_id / reference['path']
     answer_bytes = answer_path.read_bytes()
     state_path = _state_path(loop.session_id)
@@ -340,7 +342,7 @@ def test_cold_hypothesis_continuation_uses_real_receipts_after_old_plan_edits(en
     assert [r['tool_name'] for r in state.tool_receipts[before:]] == ['continue_analysis']
     assert len(author.audit_requests) == 1 and sum(r['purpose'] == 'publication_review' for r in sdk) == 1
     assert all(p['kind'] != 'hypothesis' for p in author.audit_requests[0]['parts'].values())
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     retained = [part for req in answer['source_snapshot']['requirements'] for prior in req.get('prior_deliveries', ())
                 for part in prior.get('text_parts', ()) if part['kind'] == 'hypothesis']
     assert len(retained) == 1 and inputs['statement'] in retained[0]['text']
@@ -360,7 +362,7 @@ def test_current_hypothesis_commit_recovery_keeps_the_same_formal_fragment_witho
     assert trace['relation']=='supported' and inputs['statement'] in span_text(answer, trace)
     assert trace['requirement_ids'] and trace['evidence_refs'] and not answer['artifact_refs']
     assert all(ref in {claim['id'] for claim in answer['source_snapshot']['claims']} for ref in trace['claim_refs'])
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     assert read_answer(loop.session_id, reference)==answer
     assert any(issue['code']=='publication_product_invalidated' for issue in answer['issues'])
 
@@ -372,7 +374,7 @@ def test_hypothesis_cold_metadata_check_uses_exact_owner_without_raw_access(engi
     from data_agent.agent.hypotheses import candidate_execution_scope
     from data_agent.session.workspace import WorkspaceProxy
     loop,cfg,root,reviewer,answer,_,_=_window_subject(engine,tmp_path)
-    reference=deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    reference=deepcopy(committed_answer_refs(loop.session_id)[-1])
     path=cfg.sessions_resolved/loop.session_id/reference['path']
     original=path.read_bytes()
     state=load_analysis_state(loop.session_id)
@@ -406,7 +408,7 @@ def test_hypotheses_use_actual_measurements_without_a_plan(core_engine):
     events=list(loop.stream_turn(original))
     assert not [e for e in events if e['type'] in {'error','suspended'}],events
     from data_agent.agent.publication.accepted_answers import read_answer
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     source=answer['source_snapshot']
     assert len(source['hypotheses'])==2
     assert source['hypothesis_execution_contexts']
@@ -468,10 +470,10 @@ def _three_original_hypothesis_requests(engine, *, read_back_trend=True):
         if content == originals[1]:
             model.terminal_content = [{"purpose": "limitation",
                 "text": "需要区分订单量因果影响。当前只观测到 amount 的描述性趋势，尚未核实订单量的独立影响。"}]
-        before=len(loop.context.analysis_state.accepted_answers)
+        before=len(committed_answer_refs(loop.session_id))
         result = observed_turn(loop,content)
-        assert len(loop.context.analysis_state.accepted_answers)==before+1 and len(model.audit_requests)==1, (content, result, model.calls)
-        answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        assert len(committed_answer_refs(loop.session_id))==before+1 and len(model.audit_requests)==1, (content, result, model.calls)
+        answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
         current=next(r for r in answer['source_snapshot']['requirements'] if r['text']==content)
         status=next(o['status'] for o in answer['requirement_outcomes'] if o['requirement_id']==current['id'])
         from data_agent.agent.publication.renderer import accepted_render_rows
@@ -499,7 +501,7 @@ def test_three_original_hypothesis_requests_keep_exact_facts_relations_and_reada
     from data_agent.session.history import load_session
     from contextvars import Context
     state=_three_original_hypothesis_requests(engine);loop,cfg=engine
-    answers=[read_answer(loop.session_id,r) for r in state.accepted_answers]
+    answers=[read_answer(loop.session_id,r) for r in committed_answer_refs(state.session_id)]
     supported=[r for a in answers for r in accepted_render_rows(a,{'hypothesis'},visible=True) if r.get('relation')=='supported']
     unresolved=[(a,r) for a in answers for r in accepted_render_rows(a,{'hypothesis'},visible=True) if r.get('relation')=='unresolved']
     assert supported and unresolved
@@ -511,13 +513,13 @@ def test_three_original_hypothesis_requests_keep_exact_facts_relations_and_reada
     assert outcome['status']=='partial'
     request_trace=next(t for t in a['render_trace'] if t['kind']=='gap' and t.get('ref')==root['id'])
     explanation=rendered_text(a,request_trace)
-    assert explanation and explanation not in {ref['answer_id'] for ref in state.accepted_answers}
+    assert explanation and explanation not in {ref['answer_id'] for ref in committed_answer_refs(state.session_id)}
     note, = [rendered_text(a, row) for row in accepted_render_rows(a, {"text"}, visible=True)
              if "订单量的独立影响" in rendered_text(a, row)]
     assert note == "需要区分订单量因果影响。当前只观测到 amount 的描述性趋势，尚未核实订单量的独立影响。"
     assert note in a["body"] and "部分完成" in explanation
     assert '候选解释：orders cause amount changes' in rendered_text(a,r) and '未决' in rendered_text(a,r)
-    before={cfg.sessions_resolved/loop.session_id/ref['path']:(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes() for ref in state.accepted_answers}
+    before={cfg.sessions_resolved/loop.session_id/ref['path']:(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes() for ref in committed_answer_refs(state.session_id)}
     app=create_app();app.config['agent_manager']=AgentManager(client_factory=lambda **_:object())
     def cold():
         with app.test_client() as http:
@@ -536,7 +538,7 @@ def test_original_hypothesis_archive_fault_preserves_independent_actual_measurem
     from data_agent.agent.publication.products import read_products
     from pathlib import Path
     state=_three_original_hypothesis_requests(engine, read_back_trend=False);loop,cfg=engine
-    before=read_answer(loop.session_id,state.accepted_answers[-1])
+    before=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     healthy=snapshot_for_turn(loop).as_dict()
     assert healthy['hypotheses'] and healthy['claims']
     original=Path(state.hypothesis_sets[0]['artifact_path']);raw=original.read_bytes()
@@ -545,7 +547,7 @@ def test_original_hypothesis_archive_fault_preserves_independent_actual_measurem
         broken=snapshot_for_turn(loop).as_dict()
         assert not broken.get('hypotheses')
         assert any(read_products(state,r)[0] for r in state.tool_receipts if r['tool_name']=='analyze_time_series')
-        assert read_answer(loop.session_id,state.accepted_answers[-1])==before
+        assert read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])==before
     finally:original.write_bytes(raw)
 
 
@@ -556,23 +558,23 @@ def test_original_hypothesis_source_change_rejects_current_measurements_and_keep
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.source_units import changed_original_data
     state=_three_original_hypothesis_requests(engine);loop,cfg=engine
-    originals=[read_answer(loop.session_id,r) for r in state.accepted_answers]
+    originals=[read_answer(loop.session_id,r) for r in committed_answer_refs(state.session_id)]
     receipt=next(r for r in state.tool_receipts if r['tool_name']=='analyze_time_series')
     assert read_products(state,receipt)[0]
     before=loop.context.workspace._publication_data_identity('orders')
     with changed_original_data(loop,'orders',pd.DataFrame({'amount':[99]})) as changed:
         assert changed.context.workspace._publication_data_identity('orders')!=before
         with pytest.raises(ValueError):read_products(changed.context.analysis_state,receipt)
-        assert [read_answer(loop.session_id,r) for r in state.accepted_answers]==originals
+        assert [read_answer(loop.session_id,r) for r in committed_answer_refs(state.session_id)]==originals
 
 
 def test_named_version_replacement_keeps_original_answers_and_publishes_only_new_measurement(engine):
     from tests.test_native_business_contracts import PublicModel
     state=_three_original_hypothesis_requests(engine);loop,cfg=engine
     from data_agent.agent.publication.accepted_answers import read_answer
-    old_ids={r['ref'] for ref in state.accepted_answers for r in read_answer(loop.session_id,ref)['render_trace'] if r['kind'] in {'claim','hypothesis'} and r['disposition']=='accepted'}
+    old_ids={r['ref'] for ref in committed_answer_refs(state.session_id) for r in read_answer(loop.session_id,ref)['render_trace'] if r['kind'] in {'claim','hypothesis'} and r['disposition']=='accepted'}
     originals={cfg.sessions_resolved/loop.session_id/ref['path']:(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
-        for ref in state.accepted_answers}
+        for ref in committed_answer_refs(state.session_id)}
     source=cfg.project_resolved/'orders-new.csv';source.parent.mkdir(parents=True,exist_ok=True)
     source.write_text('amount\n99\n',encoding='utf-8')
     from data_agent.agent.request_context import stage_local_sources
@@ -607,11 +609,11 @@ def test_named_version_replacement_keeps_original_answers_and_publishes_only_new
     from hashlib import sha256
     loop.client=loop.auxiliary_llm_client=model
     from tests.support.review_observation import observed_turn
-    before=len(state.accepted_answers);observed_turn(loop,content)
-    assert len(state.accepted_answers)==before+1 and len(model.audit_requests)==1
+    before=len(committed_answer_refs(state.session_id));observed_turn(loop,content)
+    assert len(committed_answer_refs(state.session_id))==before+1 and len(model.audit_requests)==1
     assert all(p.read_bytes()==raw for p,raw in originals.items())
     from data_agent.agent.publication.answer_source import build_view
-    answer=read_answer(loop.session_id,state.accepted_answers[-1]);view,_=build_view(answer,'turn')
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1]);view,_=build_view(answer,'turn')
     assert any(c['value']==99 for c in view['claims'])
     assert not old_ids & {c['id'] for c in view['claims']}
     assert not any(r.get('semantic_reviewed') and r.get('relation') in {'supported','refuted'} for r in answer['render_trace'] if r['kind']=='hypothesis')

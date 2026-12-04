@@ -4,6 +4,8 @@ All successful views below come from real load/analysis/transform producers and
 their original files. Hooks change actual inputs after real reads; none supplies
 a successful proof or derives the numerical oracle from a produced answer.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -316,7 +318,7 @@ def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, 
                 ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})],
                 batch_actions=True)
         assert len(changed) == len(mutated) == 1, result
-        for reference in state.accepted_answers:
+        for reference in committed_answer_refs(state.session_id):
             assert reference['answer_id'] != changed[0]
             saved = accepted_answer_owner.read_answer(loop.session_id, reference)
             assert not _amounts(saved['source_snapshot']['claims'])
@@ -331,7 +333,7 @@ def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, 
     else:
         with pytest.raises(ContractError):
             _publication_owner.publish(loop, PreparedDraft(draft(first), first.digest))
-        assert not state.accepted_answers
+        assert not committed_answer_refs(state.session_id)
 
 
 def test_native_cold_read_has_no_warm_collect_proof_authority(engine, tmp_path):
@@ -346,7 +348,7 @@ def test_native_cold_read_has_no_warm_collect_proof_authority(engine, tmp_path):
         ('start_analysis', {'datasets': ['orders']}),
         ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})],
         batch_actions=True)
-    assert loop.context.analysis_state.accepted_answers, result
+    assert committed_answer_refs(loop.session_id), result
     assert [c['value'] for c in _amounts(collect_products(loop.context.analysis_state, loop.session_id)[0])] == [30.]
     warm_context = get_current_context()
     assert warm_context is loop.context

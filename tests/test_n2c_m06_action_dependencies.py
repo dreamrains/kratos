@@ -1,4 +1,6 @@
 """M06 source, formula selection, actual computation, and recovery through HTTP."""
+
+from data_agent.session.history import committed_answer_refs
 import hashlib
 import io
 import json
@@ -43,7 +45,7 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(h
         loop = manager.get(sid)
         before = tuple(loop.context.analysis_state.tool_receipts)
         assert not any(row['tool_name'] == 'transform_data' for row in before)
-        assert not loop.context.analysis_state.accepted_answers
+        assert not committed_answer_refs(loop.session_id)
         first_load, = [row['arguments'] for row in loop.context.analysis_state.tool_receipts
                        if row['tool_name']=='load_data']
         assert first_load=={'source':'upload:'+ticket['upload_id'],'name':'m06_promo'}
@@ -99,7 +101,7 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(h
             assert rejected == {'error': f'runtime confirmation {attempted_id} not found'}
             assert len(dispatches) == calls_before
             assert tuple(loop.context.analysis_state.tool_receipts) == before
-            assert not loop.context.analysis_state.accepted_answers
+            assert not committed_answer_refs(loop.session_id)
             active = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
             assert (active['confirmation_id'], active['version']) == (card['confirmation_id'], card['version'])
             (tmp_path / 'rejected-resume.json').write_text(json.dumps(rejected, ensure_ascii=False), encoding='utf-8')
@@ -110,7 +112,7 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(h
             assert not [value for kind, value in rejected if kind == 'turn_end'
                         and value['status'] == 'completed']
             assert tuple(loop.context.analysis_state.tool_receipts) == before
-            assert not loop.context.analysis_state.accepted_answers
+            assert not committed_answer_refs(loop.session_id)
             return
         events = _events(resumed)
         end, = [value for kind, value in events if kind == 'turn_end']

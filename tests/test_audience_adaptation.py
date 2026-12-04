@@ -1,5 +1,7 @@
 """P6 (D07): audience adaptation separated from proficiency (A01–A08)."""
 
+from data_agent.session.history import committed_answer_refs
+
 import pytest
 from tests.test_trusted_publication_semantics import engine
 
@@ -53,8 +55,8 @@ def test_explicit_expression_modes_keep_original_scope_through_sdk_review_and_co
     declare_review_original(loop, original=original)
     events = list(loop.stream_turn(original))
     state = loop.context.analysis_state
-    assert state.accepted_answers, events
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert committed_answer_refs(state.session_id), events
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     assert wording in answer['body'] and answer['audit_status'] == 'reviewed'
     assert all(row['status'] == 'answered' for row in answer['requirement_outcomes'])
     assert any(row['source_request'] == original for row in answer['source_snapshot']['requirements'])
@@ -63,7 +65,7 @@ def test_explicit_expression_modes_keep_original_scope_through_sdk_review_and_co
     assert any(row.get('role') == 'user' and row.get('content') == original for row in main['messages'])
     assert len([row for row in requests if row['purpose'] == 'publication_review']) == 1
     restored = load_analysis_state(loop.session_id)
-    assert read_answer(loop.session_id, restored.accepted_answers[-1]) == answer
+    assert read_answer(loop.session_id, committed_answer_refs(restored.session_id)[-1]) == answer
 
 
 @pytest.mark.parametrize('audience,heading,markers', [

@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from tests.support.scope_probe import require_session_scope
 """Business-scope authorization and direct native calculation regressions."""
@@ -42,10 +44,11 @@ def test_ordinary_count_and_sum_deliver_without_start_plan_or_task(engine, monke
     state = loop.context.analysis_state
     assert not hasattr(state, 'analysis_plan')
     assert 'start_analysis' not in author.native.calls
-    assert state.accepted_answers
+    assert committed_answer_refs(state.session_id)
     receipts = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
     assert len(receipts) == 1
-    from data_agent.agent.publication.facts import load_receipt_result, load_execution_binding
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.tool_execution import load_execution_binding
     _, receipt, result, _ = load_receipt_result(session_id=loop.session_id, receipt_id=receipts[0]['id'])
     assert result['shape']['rows'] == 12
     assert next((field['stats']['sum'] for field in result['field_statistics'] if field['name'] == 'amount')) == 180
@@ -69,7 +72,7 @@ def test_later_round_filter_uses_real_parent_receipt_and_keeps_complete_result(e
     events = list(loop.stream_turn(original))
     assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
     state = loop.context.analysis_state
-    assert state.accepted_answers
+    assert committed_answer_refs(state.session_id)
     assert 'start_analysis' not in author.native.calls
     receipt = next((r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'))
     from data_agent.agent.publication.facts import load_receipt_result
@@ -94,13 +97,13 @@ def test_saved_answer_and_complete_products_survive_cold_read(engine):
     declare_review_original(loop, original=original)
     events = list(loop.stream_turn(original))
     assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
-    warm = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    warm = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     cold = load_analysis_state(loop.session_id)
     receipt = next((r for r in cold.tool_receipts if r['tool_name'] == 'describe_dataset'))
     from contextvars import Context
 
     def cold_read():
-        return (read_answer(loop.session_id, cold.accepted_answers[-1]), read_products(cold, receipt))
+        return (read_answer(loop.session_id, committed_answer_refs(cold.session_id)[-1]), read_products(cold, receipt))
     answer, (claims, gaps) = Context().run(cold_read)
     assert answer == warm
     assert any((c['value'] == 12 and c['target'].get('statistic') == 'rows' for c in claims))
@@ -225,7 +228,7 @@ def test_actual_primary_result_is_delivered_with_current_selection_without_regis
     events=list(loop.stream_turn(original))
     assert not [e for e in events if e['type'] in {'error','suspended'}],events
     state=loop.context.analysis_state
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['requirement_outcomes']
     shown={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
     assert any(c['id'] in shown and c['value']==12 and c['target'].get('statistic')=='rows'

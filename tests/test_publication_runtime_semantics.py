@@ -1048,7 +1048,7 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
     import io
     from scripts.testing.run_p08_real_matrix import _write_fixtures
     from data_agent.web.app import create_app
-    from data_agent.web.run_state import RunStates
+    from data_agent.session.run_state import RunStates
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=http_engine
@@ -1476,7 +1476,7 @@ def test_ambiguous_selected_objects_preserve_original_demand_without_formula_aut
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.web.app import create_app
-    from data_agent.web.run_state import RunStates
+    from data_agent.session.run_state import RunStates
     from tests.support.publication_inputs import load_original_input
     loop,cfg=engine
     text="分别替换两个对象并计算账面净收益"
@@ -1528,17 +1528,18 @@ def test_ambiguous_selected_objects_preserve_original_demand_without_formula_aut
     assert not answer['source_snapshot']['claims'] and loop.context.analysis_state.tool_receipts == preparation
 
 
-@pytest.mark.skip(reason='P4-01 tail: this witness still speaks the retired typed finalization round (submit_answer) and spins to the round cap; re-express on the Markdown terminal, plan 7.7')
-def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveries(engine):
+def test_original_b07_table_formula_and_chart_share_one_review_and_reply(engine):
     from scripts.testing.run_p7_browser_rehearsal import _write_fixtures
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
-    from data_agent.llm.client import Response,ToolCall
+    from data_agent.llm.client import Response
+    from data_agent.tools.registry import registry
     from tests.support.publication_runtime import expand_answer_references
     loop,cfg=engine
     cfg.workspace_resolved.joinpath('inbox').mkdir(parents=True,exist_ok=True)
     _write_fixtures(cfg.workspace_resolved.parent)
     original='【CONTENT-B07】展示表格与公式和图表，保留当前原值与范围。'
+    expected_display = '## 当前数据概览\n\n| 指标 | 数值 | 口径 |\n|---|---:|---|\n| 订单金额 | 120 | 当前导入的 12 条订单 |\n| 订单数 | 12 | 当前导入记录数 |\n\n计算关系为：$$\\text{平均订单金额}=\\frac{120}{12}=10$$\n\n该结果只描述当前导入的 12 条记录，不能外推总体。'
     class PresentationClient(_NativeProductModel):
         review_count=0
         def chat(self,messages,system='',tools=None,**kwargs):
@@ -1560,9 +1561,14 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
                     {'text':'}{'},rows,{'text':'}='},average,{'text':'$$\n\n该结果只描述当前导入的 '},rows,
                     {'text':' 条记录，不能外推总体。'}]
                 from tests.support.publication_runtime import public_product_slots
-                return Response(tool_calls=[ToolCall('presentation_terminal','submit_answer',
-                    {'content':[{'purpose':'interpretation','runs':runs}],
-                     'products':public_product_slots(view,None)})])
+                from tests.support.markdown_emitter import markdown_from_typed
+                return Response(text=markdown_from_typed({
+                    'content': [{'purpose': 'interpretation', 'runs': runs}],
+                    'products': public_product_slots(view, [
+                        {'kind': 'claim', 'tool': 'run_python'},
+                        {'kind': 'artifact', 'tool': 'create_chart'},
+                    ]),
+                }))
             return super().chat(messages,system=system,tools=tools,**kwargs)
         def observe_host_review(self,request):
             super().observe_host_review(request);self.review_count+=1
@@ -1573,8 +1579,11 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
                 and (c['target'].get('statistic'),c['target'].get('metric'),c['value']) in
                     {('sum','amount',120),('rows',None,12),('mean','amount',10)}]
             assert len(native)==3
-            texts=[p['text'] for p in request['parts'] if p.get('kind')=='text']
-            assert any('| 订单金额 | 120 |' in text and '\\frac{120}{12}=10' in text and '不能外推总体' in text for text in texts)
+            text_parts = [p['text'] for p in request['parts'] if p.get('kind') == 'text']
+            reviewed = " ".join(" ".join(text_parts).split())
+            normalized = reviewed.replace(r"\frac{120}{12}=10.0$$", r"\frac{120}{12}=10$$")
+            assert normalized == " ".join(expected_display.split()), reviewed
+            self.review_texts.update(text_parts)
             assert len([a for a in request['answer_context']['artifacts'] if a['id'] in root['support_refs']])==1
     code="df=get_dataset('presentation_sales')\nresult={'amount_sum':float(df['amount'].sum()),'records':len(df),'average_amount':float(df['amount'].mean())}\nresult"
     client=PresentationClient(original,None,None,None,[],[
@@ -1583,7 +1592,11 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
         ('run_python',{'code':code,'inputs':['presentation_sales'],'outputs':[{'key':key,'kind':'measurement'} for key in ['amount_sum','records','average_amount']]}),
         ('describe_dataset',{'name':'presentation_sales','record_count':True,'sum_columns':['amount']})],expected_root_kind='result',
         )
-    client.review_texts.add('## 当前数据概览\n\n| 指标 | 数值 | 口径 |\n|---|---:|---|\n| 订单金额 | 120 | 当前导入的 12 条订单 |\n| 订单数 | 12 | 当前导入记录数 |\n\n计算关系为：$$\\text{平均订单金额}=\\frac{120}{12}=10$$\n\n该结果只描述当前导入的 12 条记录，不能外推总体。')
+    client.review_execution_data.update(map(encode, [
+        {"amount_sum": 120.0}, {"records": 12}, {"average_amount": 10.0},
+        {"presentation_sales": {"fields": ["order_id", "date", "channel", "amount"]}},
+        {"presentation_sales": {"rows": 12}}, {"presentation_sales": {"row_scopes": []}},
+    ]))
     _,loaded=execute(loop,'load_data',{'source':'F-SALES.csv','name':'presentation_sales'})
     assert not loaded.get('error')
     _,preview=execute(loop,'preview_data',{'name':'presentation_sales','n':12})
@@ -1615,7 +1628,10 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
     selected={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
     for key,claim in program.items():
         proof=claim['basis_refs'][0]
-        assert claim['id'] in selected and proof['receipt_id']==receipt['id'] and proof['tool_name']=='run_python'
+        assert claim['id'] in selected, [(p['presentation_position']['path'], p['text'])
+            for request in client.audit_requests for p in request['parts'].values()
+            if p.get('presentation_position', {}).get('readonly')]
+        assert proof['receipt_id'] == receipt['id'] and proof['tool_name'] == 'run_python'
         assert proof['session_id']==loop.session_id and proof['result_path']==['result_data',key]
         assert set(proof['data_identities'])=={'presentation_sales'}
         assert result[proof['result_path'][0]][proof['result_path'][1]]==claim['value']==expected[key]
@@ -1637,10 +1653,12 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
     assert len(chart_receipts)==1
     chart_receipt=chart_receipts[0]
     assert chart_ref['target']['receipt_id']==chart_receipt['id']
-    assert chart_ref['target']['parameters']==chart_receipt['arguments']=={
+    expected_chart = {
         'chart_type':'bar','data':'presentation_sales','title':'日期金额原值',
         'x_col':'date','y_col':'amount','purpose':'evidence','scale_mode':'raw',
         'evidence_ids':'presentation_source_original'}
+    assert chart_receipt['arguments'] == expected_chart
+    assert chart_ref['target']['parameters'] == registry.get('create_chart').effective_arguments(expected_chart)
     source_identity=answer['source_snapshot']['data_identities']['presentation_sales']
     assert chart_ref['target']['data_identities']=={'presentation_sales':source_identity}
     session_root=(cfg.sessions_resolved/loop.session_id).resolve()
@@ -1674,8 +1692,15 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
     chart_trace=[t for t in answer['render_trace'] if t['kind']=='artifact'
         and t['disposition']=='accepted' and t['ref']==chart_ref['id']]
     assert len(chart_trace)==1
-    assert '[日期金额原值]' in answer['body'][chart_trace[0]['start']:chart_trace[0]['end']]
-    assert '[日期金额原值]' in answer['body'] and '渠道金额对比' not in answer['body']
+    span = chart_trace[0]
+    assert '日期金额原值' in answer['body'][span['start']:span['end']]
+    assert '渠道金额对比' not in answer['body']
+    from data_agent.web.reply_presentation import accepted_reply_presentation
+
+    reply = load_session(loop.session_id)['messages'][-1]
+    artifacts, placements = accepted_reply_presentation(reply, loop.session_id)
+    assert [(record['id'], record['sha256']) for record in artifacts] == [(chart_ref['id'], chart_ref['sha256'])]
+    assert placements == [{'artifact_id': chart_ref['id'], 'start': span['start'], 'end': span['end']}]
 
 
 def test_knowledge_with_registered_data_example_uses_audit_for_actual_data(engine):

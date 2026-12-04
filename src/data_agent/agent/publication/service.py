@@ -3,6 +3,7 @@
 This service has no tool executor, planner, storage or Provider transport. The
 application owns receipt resolution, the one turn instance and durable commit.
 """
+from collections import deque
 from copy import deepcopy
 import re
 from data_agent.agent.publication.audit import review_parts, source_gap_products
@@ -11,11 +12,28 @@ from .contracts import (AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, di
                         strict_loads, text_unit_spans, prior_delivery_records, prior_delivery_products)
 from .deliveries import chart_publication_gap
 from .answer_references import selected_inline_claim_refs, slice_host_bindings
-from .renderer import Renderer, preview_has_rows
+from .renderer import Renderer, accepted_render_rows, preview_has_rows, rendered_text
 from data_agent.agent.publication.live_review import analyze_literals, literal_identity, quantity_binding_context
 
 
 _HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+[^\n]*|[ \t]*)\Z")
+_DELIVERY_MEMBERS = frozenset({'claim', 'artifact', 'effect', 'text', 'hypothesis', 'continuation'})
+
+
+def _delivery_members(rows, text, *, retained=False):
+    members = {}
+    for row in rows:
+        kind = row['kind']
+        if kind not in _DELIVERY_MEMBERS or row['disposition'] != 'accepted' or not (value := text(row)):
+            continue
+        if kind == 'text' and _HEADING.fullmatch(value):
+            continue
+        ref = row.get('ref') or row['part_id']
+        if retained and kind == 'text':
+            ref = ref.removeprefix('retained:')
+        for rid in row['requirement_ids']:
+            members.setdefault(rid, set()).add((kind, ref))
+    return members
 
 
 def _assembly_origin(node):
@@ -32,12 +50,13 @@ def _assembly_origin(node):
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None,
                  prior_context=None, retained_text=(), current_request_id=None, execution_texts=(), product_detail_paths=None,
-                 quantity_refs=None, retained_presentation=()):
+                 quantity_refs=None, retained_presentation=(), reviewed_delivery=None):
         from .contracts import HostSnapshot
         if not isinstance(snapshot, HostSnapshot):
             raise ContractError('snapshot_origin', '当前发布须消费域构造属主已核的快照。')
         self.retained_text = retained_text
         self.retained_presentation = deepcopy(retained_presentation)
+        self.reviewed_delivery = reviewed_delivery
         self.execution_texts = deepcopy(execution_texts)
         self.product_detail_paths = deepcopy(product_detail_paths)
         self.quantity_refs = quantity_refs
@@ -578,8 +597,39 @@ class PublicationService:
             target.bind_products(claim for cid, claim in claims.items() if cid in displayed_claims)
             target.bind_reviewed_source_scales(accepted_scales)
 
+            def add_retained(part):
+                owners = part['requirement_ids']
+                target.add(part['text'], part_id=(part['part_id'] if part['kind']=='hypothesis' else 'retained:' + part['part_id']), kind=part['kind'], ref=part.get('ref'),
+                             requirement_ids=owners, purpose=part.get('purpose'), claim_refs=part.get('claim_refs', ()),
+                             semantic_reviewed=True, reason=part['reason'],
+                             source_turns=[active[rid]['source_turn'] for rid in owners])
+                target.trace[-1].update({key: deepcopy(part[key]) for key in
+                    ('host_bindings','semantic_sources','mechanical_sources','professional_proofs','professional_status',
+                     'segment_sources_only','relation','evidence_refs','limitations')
+                    if key in part})
+                if part.get('stop_gap') is True:
+                    target.trace[-1].update(stop_gap=True, semantic_reviewed=True)
+                if part['kind'] == 'text':
+                    parent_trace=target.trace[-1]
+                    eligible = {cid: [rid for rid in rids if rid in product_owners.get(('claim', cid), ())]
+                                for cid, rids in admit_inline(owners).items()}
+                    add_inline_products(target, parent_trace, part.get('host_bindings', []), eligible)
+                    if parent_trace['disposition']=='accepted' and parent_trace.get('rendered_text'):
+                        for context in part.get('method_contexts',()):
+                            target.add_saved_reference_context(context,source_part_id=parent_trace['part_id'],requirement_ids=owners)
+
+            pending = deque(sorted(self.retained_text, key=lambda part: part['start']))
+            positions = {}
+            if pending and self.reviewed_delivery:
+                for row in accepted_render_rows(self.reviewed_delivery, available_products, visible=True):
+                    if not row.get('inline'):
+                        positions.setdefault((row['kind'], row['ref']), row['start'])
+
             for node, owners, disposition, reason, decision in entries:
                 pid, kind, ref = node['part_id'], node['kind'], node.get('ref')
+                if (position := positions.get((kind, ref))) is not None:
+                    while pending and pending[0]['start'] < position:
+                        add_retained(pending.popleft())
                 if kind in available_products and disposition == 'accepted':
                     target.add_product(kind, available_products[kind][ref], context=render_context,
                                        part_id=pid, requirement_ids=owners)
@@ -624,26 +674,8 @@ class PublicationService:
                     evidence_refs=list(decision.get('evidence_refs', [])),
                     limitations=list(decision.get('limitations', [])),
                     claim_refs=list(part['claim_refs']), purpose='interpretation')
-            for part in self.retained_text:
-                owners = part['requirement_ids']
-                target.add(part['text'], part_id=(part['part_id'] if part['kind']=='hypothesis' else 'retained:' + part['part_id']), kind=part['kind'], ref=part.get('ref'),
-                             requirement_ids=owners, purpose=part.get('purpose'), claim_refs=part.get('claim_refs', ()),
-                             semantic_reviewed=True, reason=part['reason'],
-                             source_turns=[active[rid]['source_turn'] for rid in owners])
-                target.trace[-1].update({key: deepcopy(part[key]) for key in
-                    ('host_bindings','semantic_sources','mechanical_sources','professional_proofs','professional_status',
-                     'segment_sources_only','relation','evidence_refs','limitations')
-                    if key in part})
-                if part.get('stop_gap') is True:
-                    target.trace[-1].update(stop_gap=True, semantic_reviewed=True)
-                if part['kind'] == 'text':
-                    parent_trace=target.trace[-1]
-                    eligible = {cid: [rid for rid in rids if rid in product_owners.get(('claim', cid), ())]
-                                for cid, rids in admit_inline(owners).items()}
-                    add_inline_products(target, parent_trace, part.get('host_bindings', []), eligible)
-                    if parent_trace['disposition']=='accepted' and parent_trace.get('rendered_text'):
-                        for context in part.get('method_contexts',()):
-                            target.add_saved_reference_context(context,source_part_id=parent_trace['part_id'],requirement_ids=owners)
+            for part in pending:
+                add_retained(part)
             add_prior_deliveries(target)
 
         review_requests = list(request_parts)
@@ -833,6 +865,22 @@ class PublicationService:
             if trace['kind'] in available_products and trace['disposition'] == 'accepted' and trace.get('rendered_text'):
                 for rid in trace['requirement_ids']:
                     delivered[rid][trace['kind']].add(trace['ref'])
+        reviewed_complete = set()
+        explanation_missing = set()
+        if self.reviewed_delivery is not None:
+            spans = {}
+            original = _delivery_members(accepted_render_rows(self.reviewed_delivery, _DELIVERY_MEMBERS),
+                lambda row: rendered_text(self.reviewed_delivery, row, spans=spans))
+            final = _delivery_members(renderer.trace, lambda row: row.get('rendered_text'), retained=True)
+            for outcome in self.reviewed_delivery['requirement_outcomes']:
+                rid = outcome['requirement_id']
+                if outcome['status'] != 'answered' or not original.get(rid):
+                    continue
+                missing = original[rid] - final.get(rid, set())
+                if not missing:
+                    reviewed_complete.add(rid)
+                elif any(kind == 'text' for kind, _ in missing):
+                    explanation_missing.add(rid)
         outcomes = []
         public_gaps = []
         from .continuation_view import exact_rewrite_scope
@@ -892,9 +940,10 @@ class PublicationService:
                 delivered_only = declared and declared <= (own['claim'] | own['artifact'] | own['effect'] | prior_refs[rid]) \
                     and not any(claims[cid]['value'] is None or claims[cid].get('target', {}).get('completion_gap')
                                 for cid in own['claim'] | prior_refs[rid] if cid in claims)
-                interrupted_root = (req.get('request_root') and self.model_view_issue
-                                    and self.model_view_issue['code'] == 'execution_stopped')
-                complete = not (gap or coverage_gaps[rid] or interrupted_root) and (rid in semantic_coverage or delivered_only)
+                stopped = (req.get('request_root') and self.model_view_issue
+                           and self.model_view_issue['code'] == 'execution_stopped')
+                complete = not gap and (rid in reviewed_complete
+                    or not (stopped or coverage_gaps[rid]) and (rid in semantic_coverage or delivered_only))
                 if complete:
                     status,reason = "answered",""
                 else:
@@ -944,6 +993,7 @@ class PublicationService:
         renderer.add_requirement_gaps(public_gaps, audit_status=audit_status,
                                      issue_code=(self.model_view_issue or {}).get('code'),
                                      stopped_chart=stopped_chart, lost_charts=lost_charts,
+                                     withheld_explanation=explanation_missing,
                                      delivery_scope_unknown=((self.model_view_issue or {}).get('code') == 'execution_stopped'
                                          and not any(part.get('stop_gap') is True for part in self.retained_text)))
         final_body = renderer.body

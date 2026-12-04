@@ -17,6 +17,8 @@ session store, not against a fixture's model of them:
 belongs to the new session"; these tests check that the Web entry actually
 behaves that way.
 """
+
+from data_agent.session.history import committed_answer_refs
 import json
 import pathlib
 
@@ -51,7 +53,7 @@ def test_branch_inherits_chat_and_no_analysis_authority(engine):
     _seed_session(loop)
     parent = load_session(loop.session_id)
     parent_messages = list(parent['messages'])
-    parent_answers = list(loop.context.analysis_state.accepted_answers)
+    parent_answers = list(committed_answer_refs(loop.session_id))
 
     response = _client().post('/api/sessions/%s/branch' % loop.session_id,
                               json={'branch_name': 'try-another-window'})
@@ -69,11 +71,11 @@ def test_branch_inherits_chat_and_no_analysis_authority(engine):
     # receipts and no requirements are copied across.
     from data_agent.agent.analysis_state import load_analysis_state
     branch_state = load_analysis_state(branch_id)
-    assert branch_state.accepted_answers == []
+    assert committed_answer_refs(branch_state.session_id) == []
     assert branch_state.tool_receipts == []
     assert branch_state.answer_requirements == []
     # The parent's own answer list is untouched by branching.
-    assert loop.context.analysis_state.accepted_answers == parent_answers
+    assert committed_answer_refs(loop.session_id) == parent_answers
 
 
 def test_branching_does_not_rewrite_the_parent_or_claim_a_rollback(engine):
@@ -157,7 +159,7 @@ def test_the_branch_actually_continues_with_its_own_valid_history(engine):
     # new request starts from the branch's real identity rather than a copy.
     branch_state = load_analysis_state(branch_id)
     assert branch_state.answer_requirements == []
-    assert branch_state.accepted_answers == []
+    assert committed_answer_refs(branch_state.session_id) == []
     assert branch_state.tool_receipts == []
     # And the parent is still exactly what it was.
     parent_state = load_analysis_state(loop.session_id)
@@ -303,7 +305,7 @@ def test_the_page_rewind_entry_forks_the_chat_instead_of_truncating_it(engine):
     # which the host refuses on purpose.
     from data_agent.agent.analysis_state import load_analysis_state
     branch_state = load_analysis_state(branch_id)
-    assert branch_state.tool_receipts == [] and branch_state.accepted_answers == []
+    assert branch_state.tool_receipts == [] and committed_answer_refs(branch_state.session_id) == []
 
 
 def test_a_boundary_beyond_the_history_is_refused(rw_branch_engine=None):

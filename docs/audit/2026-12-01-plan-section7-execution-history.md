@@ -2143,3 +2143,108 @@ VP-N03 保留原问「预测未来三期金额」、原 orders 十二天（六�
 - 按原 VP／IC／CP、三份 PRD 与两份改进设计核覆盖。保留 Q17-DELIVERY 在前、Q17-PERSIST 迁移后同候选联验的安排。
 - 按最终组成明示 D12 已提交、已审未提交和仅有回执三条路径。既有成文前 `stop_chart` 真实取证为负，需求交接与证据不足时的产品行为待裁决，具体对照列入正式设计。
 - 现行验收逐行对齐 2026-12-03 的公开过程裁决。原编号、原判据和历史运行证据保留。补原问质量、工作交接、真实 SDK 取证与旧权责退出边界。本轮仅修订文档与队列判据，生产、回放、浏览器和 Provider 行为验收待后续候选。
+
+#### Q17-DELIVERY 接手、执行规格与缺图边界修订（2026-12-04）
+
+- 目标分支 `codex/core-convergence-20261122` 位于用户指定的文档检查点，主工作区索引为空。盘点表和三份未跟踪审计草稿由原所有者继续持有。文档在独立工作树起草，队列镜像首项为 Q17-DELIVERY。Q19 原冻结树与原账本只读核对，原账本为两次物理启动，HTTP 停在 M01 原第 1 问 `publication:1`，由原操作端继续处理。
+- 复核原 VP-S07／E10、IC-Q03／05／13／14、CP-AC17／18、PROD-C01／O02 和可信回复 PRD §7。用户明确要求由智能体直接处理已说明的需求，不为制图再确认或把交接责任转给用户。撤下初稿的结构化用户选项，修订为沿正常原问、有效回复、实际制图回执及一次审核处理，提议同包退出 `stop_chart`。保原自然运行最后成图、前八轮无标记的观察，首次制图前硬停的具名见证仍待验证。[缺图处理](../superpowers/specs/2026-12-04-q17-prewrite-chart-decision.md)
+- [细化执行规格](../superpowers/specs/2026-12-04-q17-delivery-execution-design.md)列生产者、准入与呈现、三种 D12 路径、原审核基准与最终组成、执行和 Web 权责退出、原问及正反例。待规格确认后实施。当前只有文档和队列核对，生产、测试及真实派发未发生变更。
+
+#### Q17-DELIVERY 现行提交接口的本地出口（2026-12-04）
+
+- 用户确认执行规格后在本次独立工作树实施。筛选后的真实行数由 `transform_data` 声明，发布消费同次回执及父子来源，删除止损的筛选行数特判。拟合叶点和 `effective_n` 的同一回执等价由 Renderer 结算。`Registry`、直接生产者、读者、确认与回退消费者移到执行属主提供的准入和派发原件，退出发布模块的两处旧执行入口。Web 构造已核文件引用的 URL，实时与冷读使用同一回执，文件端从现存规范来源恢复原始父版本后再验字节。
+- 普通提交、审核后止损及再次收窄一直引用同一原审核组成。正常 HTTP 重验未选图丢失、两次收窄各丢一张图、已答全后硬停、原问要求的正文说明被扣、提交后丢通知、仅有回执及无资格结果。已保存原答读回、撤权、保存失败和明确取消的对照保原终态。止损后无额外模型调用、工具派发和重算。退出 `stop_chart` 私有协议，普通文本直做；成文前仅按实际尝试和产物具名，尚无制图证据时保准确停止和覆盖未知。
+- [合并定点](../../tmp/r/q17dr/i5/result.json)在新增混合曲线之前为 98 通过、1 失败。省钱卡 `bad_reference` 在[实施前基线](../../tmp/r/q17dbs/result.json)同一审核断言失败；该红例保留。原 S1b、S2、Flash 与省钱卡的现有阶段用例通过。新增 D9 后在[封存原件复验](../../tmp/r/q17dr/d9/result.json)为 7／7，同 S2 封存样本、权重和零值口径下核默认三族及显式指数／幂律×指数两族，未验证参数情景保持未知。Flash 首条实际 SDK 回包核 32 队列、730,657 权重、原日期窗及五项原值。[曲线相邻入口](../../tmp/r/q17dr/cur/result.json) 13 通过、1 失败。365 个叶点的根外组稿断言在[实施前基线](../../tmp/r/q17dby/result.json)同样失败，保原见证。
+- [M01 原双窗及并列行动条件](../../tmp/r/q17dr/m2/result.json)走正常 HTTP 和冷读，核原窗口金额、净贡献、成本每单及触发与暂停；修复其夹具中引用未定义变量的重复装载断言。M04 原两问的定点证据见合并定点，观察实际 v1 检验、v2 换版、竞争解释和旧答冷读。另用[局部 HTTP 矩阵](../../tmp/r/q17dr/m0/)诊断，M01 前两问技术完成，整组在第 2 问缺机械评分后停止；M04 第 1 问在独立低配额回放触发保守容量估算，整组未闭合。两份结果均未用于签自然验收。
+- [Web 定点](../../tmp/r/q17dr/f2/result.json) 6／6，含同回执实时与冷读文件、有效下载字节和错误回执拒绝。[实际 Edge](../../tmp/r/q17dr/browser2/observation.json)观察同会话刷新、过程默认折叠／展开和剩余图文件的摘要及渲染。成文前自然早停具名仍无自然见证。Q19 原冻结批未更改或重发，本轮无真实 Provider 派发。用户另确认 Q17-PERSIST 规格，最终同候选的确认恢复、图与数据及续问联验在该迁移完成后执行。
+
+#### Q17-PERSIST 会话持久化接口联验（2026-12-04）
+
+- 用户确认后从 Q17-DELIVERY 的本地出口接续。会话层持有实际尝试、操作系统锁和 SQLite 状态。普通请求与答卡恢复共用原请求身份，分别登记物理尝试。首次发送键关联原问及附件，失联后的相同输入定位原会话；处理中拒绝重入，答复已提交时重放同一引用。同步、流式、CLI、Web 及恢复入口由核心结算。Web 消费终态、公开事件和正式引用。
+- 正式提交在短事务内比较会话修订、摘要、请求、尝试及运行状态。正式答复由规范消息引用及原件摘要确定。删除分析状态的正式答复列表和正式答复的产物清单登记，历史原件仍保留。列表和运行状态不展开答复原件，单条证据按回复身份读取。坏答复在所在位置显示缺口，独立历史继续可读。模型摘要不改规范历史和完整工具对。
+- [Windows 两进程对照](../../tmp/r/q17p/qpl/observation.json)验证实际锁持有、宿主进程退出后恢复为未知、同一未知请求拒绝重入及旧尝试无法结算后继。[冷热读取](../../tmp/r/q17p/qpg/read-observation.json)在有三份正式答复的原六源会话对照，冷热列表和运行状态均读取零份答复原件，指定一条证据均读取一份。[准确读回](../../tmp/r/q17p/qph/result.json)核原中位数 15、真实原结果的统计量身份和零重算。
+- 真实配置根只读盘点识别 291 份有档会话、30 个无历史档的目录和零份 SQLite 规范记录。导入正例用原 JSON 后紧接 JSONL 的真实顺序，核完整工具对、稳定回复身份、旧运行字节及 SQLite 导入后独立读回；旧运行快照保持档案数据。PERSIST 本地测试使用隔离库。
+- [M03 分支及精确撤权](../../tmp/r/q17p/qpn/observation.json)从保有六图的正常原链复制测试库。真实路由建分支、删父后，子会话仍保原答复及六图字节。再撤销一个准确来源版本，原答复身份及原件摘要保持，证据显示缺项，旧图地址拒绝，另五图原字节保持。独立撤权回放从冷恢复的实际拟派发验证被撤图退出、其余来源保留。
+- 既有非持久化登记错误在 [Q17-DELIVERY 目标分支基线](../../tmp/r/qpb0/result.json)同样出现，工具报 `invalid_evidence_arguments`，旧断言要求 `invalid_tool_arguments`。保留红例及原始故障，不作为本包通过项。提交时独立原件复查用实际绑定的两份上传重验，保单侧失效、双侧失效及其原答复边界。
+
+- [最终接口同候选定点 56／56](../../tmp/r/q17p/qpg/result.json)包括原 S1b、S2、Flash、省钱卡、M03 原六源及短续问、M04 竞争解释与换版、M05 原答改写、M06 五问三卡、正式提交前真实 SQLite COMMIT 前硬退出 61、实际 COMMIT 返回后通知前硬退出 62。前者在冷进程读为未知且零正式行，后者为一条同身份正式行。实际保存失败、取消、迟到终结、用户必需解释扣留与二次收窄分别核对。
+- [同候选实际 Edge](../../tmp/r/q17p/qpm/observation.json)点开 Plotly 图，在原数据文件会话点下 CSV 下载并核实际文件字节。分别刷新，答复、产物身份和 SHA 保持，过程仍可重开。固定传输、直接读面及浏览器证据分记。本轮零 Provider 派发，成文前自然早停具名及最终自然验收仍归后续冻结。Q19 原批继续归原操作端。Q17-PERSIST 本地出口通过，下一项按唯一队列进入 Q17-D6。
+
+#### Q17-D6 原场景承接及默认收集切换（2026-12-04）
+
+- 以[原行为与能力复核](../../artifacts/test-system-redesign-20261202/original-witness-review.json)、原程序盘点、原收集与本次基线核同一场景。原收集相比本次基线少了 49 个历史节点，其中 21 个为完整函数名退场，其余 28 个属于八组现有函数的参数展开或已退出状态。以下保原场景和独有条件，通过范围看各自运行。[切换前默认收集](../../tmp/r/q17d6/before/collection.json)
+- 现有原见证中补回 IC-Q12 的全表计数与无关卡结果、IC-B05 的具名便携 F5 只读及新会话跳过、VP-E10 的原停损请求。已批准会话文档导出退出仍以原裁决及现有能力反查为据。其余具名去向沿原逐项记录，原红例及历史运行完整保留。
+
+| 已从原默认收集离开的条件 | 具名承接或产品裁决 |
+| --- | --- |
+| `test_answer_draft_stream.py` 的忙态和四类审前草稿发布 | `test_sse_publication_order.py::test_a_busy_session_still_refuses_a_direct_second_request` 保活运行拒绝并发；阶段 A 和 Q17-PERSIST 正式端验证候选只在审核及提交后公开。逐片发布未审核正文、半个引用及旧草稿标记按可信回复 PRD 退出。 |
+| `test_answer_expressions_variadic.py` 的单组曲线、混组拒绝及独立可选标量 | `test_sum_refuses_unrelated_curve_operands_and_allows_a_repeated_scalar`，保同组、其他组和不适用标量的独立判断。 |
+| `test_canonical_history_compaction.py` 的忙态分支、追加修订和压缩后无答续问 | `test_session_history_edit_refuses_active_or_unknown_run`、`test_canonical_append_changes_hash_and_repeated_save_keeps_revision`、`test_unanswered_followup_after_a_summary_remains_canonical`。写 JSONL 原追加协议已退出，旧档按 PERSIST 导入。 |
+| `test_s3_q12_claimed_all_operations_cannot_block_unrelated_fixed_result` | `test_unnecessary_window_card_suspends_original_count_without_expanding_permission`、`test_s3_q12_host_irrelevance_requires_exact_original_count_scope`。真实全表计数与独立权限按原业务核；固定作者强发无关卡如实计首次交付失败。 |
+| `test_unselected_seven_points_are_host_included_from_the_original_duty` | `test_omitted_seven_observations_leave_a_reviewed_gap_and_keep_the_actual_fits`。七个原观测均准确，未选时不自行加入已发布正文，正式缺项仍交给同次审核和结果结算。 |
+| `test_native_business_contracts.py` 的原合计与独立会话导出 | `test_original_total_keeps_real_sum_when_one_review_drops_invalid_text`、`test_retired_export_clause_preserves_the_original_date_and_saved_ten`。保原数值、一次审核与不缩窄的原范围，退出会话文档及专属格式。 |
+| `TestCompactSystem::test_write_transcript`、`test_same_archived_early_range_is_not_summarized_again` | `test_same_canonical_early_range_is_not_summarized_again` 及 `test_original_b03_six_sources_real_compaction_cold_followup_and_exact_evidence`，保摘要复用和全序消息；原另写 transcript 只作档案。 |
+| `test_publication_runtime_tabular_preview.py` 的实际上传、精确预览数、审后呈现 | `test_normal_app_preview_original_count_sse_review_save_and_refresh`、`test_preview_original_values_order_and_explicit_requested_returned_source_scope`，保原顺序、输入和准确行数。原强制计划与会话导出按已批准范围退出。 |
+| `test_presentation_repair_can_only_replace_its_named_original_position` | `test_a_mis_bound_number_is_corrected_only_through_explicit_host_handles`，保原位置、来源和限定数值，经同次有限审核。 |
+| `test_original_b05_named_portable_f5_is_readonly_and_new_skip_keeps_original` | `test_original_s06_normal_unresolved_choice_preserves_independent_original[skipped]` 的具名 F5 便携夹具和新原问。旧原件字节与不可恢复保留，跳过时不补未知口径。 |
+| `test_web_overhaul.py` 的动态文件及响应状态 | `test_live_artifact_updates_are_scoped_to_current_session`、`test_streamed_reply_keeps_process_and_formal_body_separate`。正式图与数据文件在 PERSIST 的实际 Edge 案例读同一引用，工具文本解析式路径退出。 |
+| 同函数的 28 个旧参数节点 | 原 AC22、AC23 的拒绝与正例、两种原均值方法、非执行态预览拒绝、建议无执行权、四种显示位置、CLI 原忙态及确认分组均保留在同名当前函数。旧 `planning`／`synthesis` 预览对应当前非执行态；回退和分支各自有当前参数。 |
+
+- 本次默认收集只替换 E10 的四个旧参数节点和 B07 的一个旧节点。E10 用原四行 CSV 原件核行数 4、排序未执行、无追加调用、故障不冒充正式提交；B07 保原表 12 条、总额 120、均值 10、范围、Python 原回执、同一审核及原图文件。改用现行 Markdown 和正式提交，移除五个旧节点同时直接收集五个承接节点，没有加入默认忽略条件。
+
+- [定点 68／68](../../tmp/r/q17d6/d6f/result.json)实跑承接及受影响的原判据，另有[前后集合及完整节点清单](../../tmp/r/q17d6/collection-delta.json)。切换前后各 9587 节点，无收集错误，移出与新增各 5。36 个不再使用原函数名的具名历史见证中，35 个有现行承接，一项会话文档专属能力按 G07／P5-08 批准退出。既有历史终态和本轮失败定位保原项，Q37 的最终冻结验收仍列原入口。
+
+
+#### Q17-CLOSE 原范围、决定权与联合证据复核（2026-12-04）
+
+- 实际接手为 `codex/core-convergence-20261122` 的 `21eb43d2`，索引无暂存。共有一份已改盘点表、三份未跟踪审计草稿及一个未跟踪审计目录，均留原所有者。§7.6.2 和队列镜像首项为 Q17-CLOSE。本轮使用独立工作树复验，Q19 的冻结身份 `06b6a0c3` 只读核对，原批由原操作端持有。Provider 派发为零。
+- [逐项原范围索引](../../tmp/r/q17c/scope.json) 对回 §3 全 96 项（16／15／22／15／28）、VP／IC／CP 84／56／40 条、77 原入口、附录 A 的 104 个原见证条目、B.0—B.10、C 的 169 个原失败及九项批准退出。现行默认收集仍有 C 的原名 130 个，其余 39 个保原 ID，按各行已记录的承接和退出补证。能力查实际 Registry 声明：28 个批准周边退出均未注册，47 个原入口同名在役，`record_analysis_plan`、`record_answer_targets` 两个旧语义登记无注册。`record_analysis_spec`、`record_data_requirement` 仍有显式写记录入口，单独核其对执行、事实和发布的影响。枚举、目录和现行节点匹配只记到实际覆盖的条件。
+- 同一生产候选的 [56 项联合包](../../tmp/r/q17c/c3/result.json) 全通过。以实际回放原 S1b、S2、Flash 和省钱卡，核 M03 六源原附件、M04 两个竞争解释及换版、M05 原 12／120、M06 真实确认恢复，另核正常 Loop／HTTP、SQLite 提交前后故障、刷新冷读、源撤回、原数据文件及旧答续问的实际 SDK 帧。对照原持久化联合包的 34 个 Git 源码 blob、一个已删路径及整棵生产树均一致；其中浏览器沿用[实际 Edge 图和 CSV](../../tmp/r/q17p/qpm/observation.json) 和[分支继承及单源撤权](../../tmp/r/q17p/qpn/observation.json)原件，现轮没有新增浏览器运行。D6 同一候选的[具名承接 68 项](../../tmp/r/q17c/c6/result.json)全通过。
+- [退役和正常入口初测](../../tmp/r/q17c/c7/result.json)为 53 过、9 个旧测具失败；分别沿历史卡的拒绝原因、零回执、无正式答复、旧确认文件逐字节相等，以及恢复后规范历史和分析状态不变修正原断言。[旧附件 10 项](../../tmp/r/q17c/c9/result.json)全通过，[实际 REPL／HTTP](../../tmp/r/q17c/projects-probe.json)核空间新建、列出、选中及稳定会话归属，切到退役子命令、HTTP 管理路径和该会话的报告、导出时无新效果。[时序及证据参数](../../tmp/r/q17c/ck/result.json) 5 项，[清洗 HTTP](../../tmp/r/q17c/c8/result.json) 9 项均通过。清洗分别核原表、真实派生表、精确数字、记录原件摘要，以及原 `fill_mode` 输入中的实际字段卡和恢复；缺原件情况保真实候选回执、来源无法核验和正式缺项。该字段卡的语义必要性只按这份输入和真实产品继续判定。
+
+| 原批准退出 | 正常、回退与保留见证本轮核对 |
+| --- | --- |
+| P2-04 DAG／结构配额 | 生产目录无 `formal_plan_required`／DAG 提交入口；普通无计划统计经过 Registry、Loop 和 HTTP。完整 1—16 多源及各物理预算的保留覆盖仍按各原见证。 |
+| P2-05 workflow projection／commit plan | 旧符号无活定义；自然入口为原请求和当前回执，显式方案记录可写但无任务前置。旧确认恢复不会激活旧上传动作。 |
+| P2-08 task complete／reconcile | 固定 D12、正式提交复查、存储拒绝与断点恢复分别核已答、部分答、无答；发布和运行终态不调用任务结算。 |
+| P2-15 旧计划 schema 和作者 | 当前请求和 D12 回退以同一真实回执与正式引用，旧任务/作者入口未发现。附录 C 保留部分旧回放与当前延期对照失败。 |
+| P5-01 Task CRUD | 实际 Registry、REPL 和 Web 入口无新任务命令；同候选旧回执、正式答复及确认恢复仍可用。 |
+| P5-02 MCP 管理与通用调用 | 工具注册、配置、HTTP 和公开能力负例通过；保静态方法原文及摘要，SQL 原见证按既有配置数据根及重启结果使用。 |
+| P5-05 知识／规则／检索 | Web 管理和工具注册负例通过；正常旧答续问与错源拒绝用正式答复及真实源版。外围剩余消费者依原具名路径核。 |
+| P5-06 自动长期记忆／EvidenceStore 管理 | 原入口无注册及可执行管理类；M04 的竞争关系随实际记录与仅受影响源失效。后台及外围回退按实际入口继续核。 |
+| P5-09 空间重命名／删除／搬迁 | 实际 REPL 与 HTTP 对照使用同一会话，试退役动作后项目、会话归属和规范历史摘要保持。 |
+
+- 生产调用链由 `registry._require_current_call` 到 `agent.tool_execution.require_current_call`；普通 Loop、直接 Registry 拒绝及 D12 回退具名见证通过。工具层的 `file_delivery_links` 无活引用；HTTP 受控引用转换及冷读验证原文件实际字节。成文前截至首个制图派发前只按已核结果、已知缺项及未知覆盖结算。已审图丢失、图撤权与止损零新增在固定传输观察，成文前自然模型行为仍归最终自然验收。
+- 反证保留。正常 HTTP 纯改标题在[继续业务](../../tmp/r/q17c/cd/result.json)得到 `chart_evidence_reference_unknown`；显式[读回原答](../../tmp/r/q17c/cc/result.json)时实际制图被 `prior_measurement_readback_only` 拒绝，续问只引用了旧图。原图、原数据和旧引用保留，新图没有正式交付。[复现代码](../../tmp/r/q17c/chart-display-probe.py)附加在既有 Stage A HTTP 场景运行并从默认收集移除。预测／时序 [143 项初测](../../tmp/r/q17c/c1/result.json) 为 104 过、39 败；清洗／受限字段 [268 项初测](../../tmp/r/q17c/c2/result.json) 为 234 过、34 败。四个时序拒绝旧字符串已迁，预测训练细节、清洗字段限制的原用例条件并未进入真实派发。其余真实输出及旧语义断言按逐节点原件留存，其中明确全表计数遇固定作者无关卡照实记首次交付偏离。
+- 附录 C 的[首轮同名 130 项](../../tmp/r/q17c/ca/result.json)为 60 过、70 败。52 个确认原见证首次卡在重开会话的测试夹具未恢复规范历史；修正原夹具后 [52／52](../../tmp/r/q17c/ce/result.json)，不变更版本校验、卡权限或恢复逻辑。按[摘要核对的六份源工作区原件](../../tmp/r/q17c/appendix-c-originals.json)补齐缺件，[9 个原例补跑](../../tmp/r/q17c/cf/result.json)有 7 项通过；同源比较的[六组原数与共享窗口](../../tmp/r/q17c/ci/result.json)和注册证据参数拒绝另已修复。[单批复跑](../../tmp/r/q17c/cl/result.json)达到 121／130。随后[准确旧答](../../tmp/r/q17c/cm/result.json)沿精确成员和零重算复验、[golden](../../tmp/r/q17c/cp/result.json)用实际 `load_data` 及原上传值修正来源、[历史请求边界](../../tmp/r/q17c/cr/result.json)沿固定作者和审核提出准确日期缺项。按原节点内最新结果合并，129 过、1 败。保留 `test_original_partial_answer_defers_only_current_delivered_products` 的原断言，其六张历史图在当前资格校验下未进入延期集合。真实当前 M03 图的持久读面证据单独使用。另做[默认收集](../../tmp/r/q17c/cn/collection.json)，与 D6 按原顺序同为 9,587 项，收集无错。
+- Q17-CLOSE 仍是首项。本轮交付同生产候选联合证据、原节点修复和已复现的反证，保留预测／清洗受限披露、跨答纯显示图、旧登记执行边界及原失败余项。Q19 原批不变，Q37 保留最终同一冻结候选的独立验收。
+
+
+#### Q17-CLOSE 纯显示改图、真实披露与延期资格复验（2026-12-04）
+
+- 从 `a74c9a74` 接手时，计划与镜像首项一致，目标分支索引无暂存。原盘点表及四个未跟踪审计路径继续由原所有者持有。在独立工作树实施。Q19 冻结树 `06b6a0c3` 只核身份，本轮实际 Provider 派发为零。
+- **纯显示改图。** 正常 HTTP 续问用已有 `continue_analysis` 选择准确原答和已公开图，沿现行 `create_chart.result_ref` 使用该产物的受控引用。生产者验证正式绑定、源版和当前读权，从原 Plotly figure 只更换标题，写新文件和回执。主循环、现行一次审核、正式提交与 Web／SDK 读面消费新图。旧图 HTML／元数据原字节及原答引用保持；无统计或数据重载。原为折线时试以柱图配同一旧图引用在执行前拒绝，正常只改标题的图、源、坐标和值逐项一致。[正式入口及相邻 47 项](../../tmp/r/q17zr/zk/result.json)；[真实 Edge 加载旧图和新图并刷新](../../tmp/r/q17zr/zb/observation.json)。
+- **预测真实授权与公开边界。** 原已获准上传路径的正式回执绑定所属会话、CSV SHA、实际日期列和金额列。独立正反审核选择第二预测点 32，始终保未校准限制。获准公开时保该点的 10 月 2 日与 27／3 训练和留出点数，受限时两项均未公开。首轮反例发现工具进度及其持久副本在审核前泄露训练与预测详情，已将实时进度、历史进度和在途选中结果收敛到现有正式发布决定。真实请求帧、审核、正式正文、证据、刷新和 Edge 分别核，实际线性拟合计数始终为两次。跨会话票据拒绝与已登记业务拒读训练源两个反向路径在算法前停止。[HTTP 组](../../tmp/r/q17zr/zk/result.json)、[预测执行资格及独立原方法](../../tmp/r/q17zr/zf/result.json)、[预测与清洗正式详情 15 项](../../tmp/r/q17zr/zp/result.json)。
+- **清洗受限字段。** 原上传真实进入 HTTP 和已封存派发，执行 `columns=amount`，原 `[10, 空, 30]` 实得 `[10, 20, 30]`，填充一项、剩余零项。`private_segment` 原列保存在业务对象中且逐个值未变化，未成为本轮清洗审计成员。正式正文与证据只披露实际选中列。具名原例另让已授权类别列在填充失败时保留真实计数并由同次审核扣除包含私有字面量的原因，未选字段继续不公开。真实跨会话附件拒绝后无清洗或预测成功回执。[原问与附录 C 联验](../../tmp/r/q17zr/zk/result.json)。
+- **历史六图延期。** [封存原件核验](../../tmp/r/q17zr/historical-chart-eligibility.json)逐份核原 HTML 和元数据摘要。六份元数据自记 `result_bound`，正式答复内六项 `target` 都没有 `chart_binding`，其原生产回执也缺现行派发绑定，无法把历史原件重认成满足现行资格的新交付。原 HTML 继续按既有正式答复链接及原字节读回；延期选择只保有现行证明的原成员，精确抽掉变动产品后仍保独立未失效事实。旧资格不回填。现行正式 M03 六源多图和断点、撤权、刷新读面仍由同候选正链验证。
+- **同一候选。** 联合原问／持久化 [56／56](../../tmp/r/q17zr/zj/result.json)，D6 原场景 [68／68](../../tmp/r/q17zr/zd/result.json)，附录 C 收集中 130 个同名原节点 [130／130](../../tmp/r/q17zr/zc/result.json)，注册、正常和回退相邻入口 [66／66](../../tmp/r/q17zr/zn/result.json)。外围的显式方案与需求记录按用户请求保原件，实际原问计算和权限从正常业务入口、运行帧、票据和源版决定；未恢复旧登记前置。39 个非同名附录 C 节点保留原归属、具名替代或批准退出。固定回复、实际 Edge 和自然行为分记，Q19 原批继续归原操作端，最终冻结验收仍归 Q37。
+- 扩围对照 [时序／配置 143 项](../../tmp/r/q17zr/zt/result.json)为 114 过、29 个既有红例。[转换／清洗 268 项](../../tmp/r/q17zr/zu/result.json)初次 241 过、27 个既有红例；清洗部分新表和独立旧答零重算的两个见证按 [现行语义审核与准确 read_file 读回](../../tmp/r/q17zr/zz/result.json)追加验证后，原节点内最新为 243 过、25 败。两组对上轮同节点均无新增失败。原 365 日曲线、整日比较的时钟边界、时序／因子详情、转换血缘与 Q12 并发／不必要卡等红例仍按实际判据留队。三项指定缺口已核，Q17-CLOSE 总项保留。当前[默认收集 9593 项](../../tmp/r/q17zr/zx/collection.json)，较 D6 后增六个具名反例和正例，收集无错，未执行 Q37 整库。
+
+#### Q17-CLOSE 原 54 个红例及同一候选出口（2026-12-04）
+
+- 从目标分支 `347d73bf` 接手，索引无暂存。原盘点表、三份审计草稿和一个审计目录留原所有者。独立工作树使用 13 份按既有摘要复核的本地封存输入。原范围仍以 [96 项、180 行为、77 能力及附录对照](../../tmp/r/q17c/scope.json) 为索引，批准退出沿前述九项逐一核正常、回退和兼容入口。
+- **实际缺陷。** 日序列对齐的进度从原回执投影了其他日期和来源的值。收窄工具进度后，作者已选全表但审核尚未完成时，Web 在途读面仍可取回 10／100、20／200 两行。复用现有公开进度和正式答复边界，两条进度入口与刷新只显示已对齐状态。完整派发回执、SDK 作者候选、一次审核依据及正式结果继续按原身份消费。用实际普通和部分结果成对观察，确认原答仅保首日 10、算术负值 −10 和必要口径，冷读不带邻值。 [工具进度反例](../../tmp/r/q17v/v7/junit.xml) · [在途读面反例](../../tmp/r/q17v/vw/junit.xml) · [最终候选与逐节点索引](../../tmp/r/q17v/remaining-54.json)
+
+| 原红例 | 个数 | 旧判据去向及当期现行见证 |
+| --- | ---: | --- |
+| `original_year_window` | 1 | 退出根外组稿强制绑定 365 个逐点义务。核原回执字节、365 个唯一叶点及真实观测公式。伴随正常入口核年度整表、全部坐标和数量、作者引用与 HTTP 准确读回。 |
+| `period_parameter_domain` | 2 | 原仅设断言开关，改用实际绑定的另一数据源，明确在执行器前拒绝，零比较回执。已授权整日正例仍验日内参数、三行／一行、50／40／−10 及实际方法参数。 |
+| `relative_disclosure` | 8 | 修测试中未定义的产品和遗漏的冷读返回。对照两方法于九月取 30／70／40。比较采用十月 1 日的原参考，贡献分解排除无效行后采用九月 10 日。正式图以见证的日期及同次审核决定读取成员，实际派发及冷读保准确来源。 |
+| `actual_time_series_and_factor_method_roles` | 18 | 原测试缺少详情路径及引用变量，且把夹具开关当成权限。实际回执核时序统计 20／8.165／10／30、斜率 10、因子样本 8 和关联上限。具名方法、诊断与受限详情核真实组稿、审核输入、证据及冷读。方法字段缺失、布尔计数、添字段和角色错绑继续拒绝。 |
+| `transform_resample_partial`、`resample_metadata`、`resample_real_default_and_alias`、`resampled_table_method_members` | 8 | 旧业务交付登记、行数标题路径和虚拟权限已退出。保实际原方法、W／ME／QE／YE、部分三桶 1／未知／未知、排除原因、实作事件及源版血缘。独立业务实际只绑定原表，读越界派生表在执行前拒绝。受限披露用实际正式作者送审并保具名缺口。 |
+| `fresh_daily_leaf` | 2 | 旧作者的 `negate` 表示已退出。用现行标量 10 加入受一次审核的 −10 解释，保原数据、父产物与邻值的边界。工具进度、在途读面和冷读复验实际漏出路径。 |
+| `real_filtered_child_count`、`native_transform_method`、`transform_configuration`、`transform_from_daily_child` | 9 | 以真实变换结果与公开产物替换旧文案、配置自动披露和未生效的时钟开关。保筛选计数 2 与私有谓词、按私有列按降序得到的 10／30／20、字面字段、选列计数、原 09:00 和 10:00 两笔相加为 30。仅午夜或仅覆盖一笔时，原方案的整日数不能作为该窗的正式答案，保实际派发与具名未交付说明。 |
+| Q12 全表计数和并发卡恢复 | 6 | 退役的 `host_necessary_scope.v1` 无本轮决定权。正例上传后直接给记录数 3。反例固定作者发无关窗口卡，记首次交付偏离。跳过后全表计数一次，外部对象未进实际权限。明确要求选择窗口的原问沿真卡并发请求、重启和幂等恢复，实际两窗口各六日、差值 60，仅一份比较回执。实际字段映射在其独立入口复验。 |
+
+- **同一候选。** 原 54 项逐个通过。[时序／配置 143 项](../../tmp/r/q17v/ft/result.json) 和[转换／清洗前 134 项](../../tmp/r/q17v/fu1/result.json)、[后 134 项](../../tmp/r/q17v/fu2/result.json)覆盖相同的原节点。另核[联合原问及持久读面 56 项](../../tmp/r/q17v/fj/result.json)、[D6 承接 68 项](../../tmp/r/q17v/fd/result.json)、[附录 C 同名 130 项](../../tmp/r/q17v/fc/result.json)、[注册及正常／回退 66 项](../../tmp/r/q17v/fn/result.json)、[改图、真实披露及正式边界 47 项](../../tmp/r/q17v/fk/result.json)和[实际映射及 CSV 7 项](../../tmp/r/q17v/fe/result.json)。附录 C 另 39 个原节点及历史六图沿前两轮原身份和具名承接使用。默认收集保持 9,593 项。固定传输复验覆盖封存 S1b、S2、Flash、省钱卡，并分别观察现行 Loop、HTTP、SDK 供料、确认、冷读、图与文件。 [候选摘要](../../tmp/r/q17v/candidate.json) · [默认节点集合](../../tmp/r/q17v/fz/collection.json)
+- **浏览器与冻结。** 边界按[实际 Edge](../../tmp/r/q17v/vb/observation.json)核标题改图、旧图及新图准确字节、预测受限详情、CSV 下载、日序列进度和同一答复刷新。[Q12 实际 Edge 卡](../../tmp/r/q17v/vb/q12e/observation.json)使用与离线测试相同的固定传输容量，重开待答会话后点选六日范围，真实恢复一次比较、差值 60，并刷新同一答复。退出核对另给旧缓存卡真实版本及幂等键。内部英文报错已不作公开判据，实际恢复拒绝保持已存账本原字节、零后续执行和零新答复。[相邻确认与退役 15 项](../../tmp/r/q17v/fs/result.json)通过。真实 Provider 派发为零。Q19 冻结原批继续归原操作端，Q37 保留最终全库和同冻结候选 HTTP、实际浏览器及两次完整自然矩阵。

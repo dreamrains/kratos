@@ -1,4 +1,6 @@
 """Current A consumers; original inputs and business oracles stay independent."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
@@ -267,7 +269,7 @@ def test_current_m01_windows_and_explicit_difference_share_live_and_saved_select
     loop.client = loop.auxiliary_llm_client = main
     from tests.support.review_observation import observed_events
     events = observed_events(loop, 'stream_turn', prompt)
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     claims = answer['source_snapshot']['claims']
     selected = set(published_refs(answer, 'claim'))
     quantities = {r['id']: r['quantity'] for r in catalogue(claims)}

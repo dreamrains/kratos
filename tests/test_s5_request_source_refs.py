@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.source_units import external_source_write
 """Original diag04 failures and the same host-owned proposal at both interfaces."""
 from tests.support.publication_runtime import declare_review_original
@@ -14,7 +16,8 @@ from tests.support.markdown_emitter import markdown_from_typed
 
 
 def _admit(loop, frame, proposal, interface):
-    from data_agent.agent.publication.turns import bind_turn_owner, prepare_terminal_draft
+    from data_agent.agent.publication.turns import prepare_terminal_draft
+    from data_agent.agent.tool_execution import bind_turn_owner
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.registry import registry
     if interface == 'tool':
@@ -76,15 +79,15 @@ def test_reuse_and_typed_presentation_share_current_request_owner(engine, stream
         ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})])
     state=loop.context.analysis_state
     before=deepcopy(state.answer_requirements)
-    original=read_answer(loop.session_id,state.accepted_answers[-1])
+    original=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     receipts=deepcopy(state.tool_receipts)
     command='请改成业务负责人表达，数字和范围保持。'
     model=NativeRewriteModel('business');loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original=command)
     result=list(loop.stream_turn(command)) if streaming else loop.run_turn_structured(command)
-    assert len(state.accepted_answers)==2,result
-    current=read_answer(loop.session_id,state.accepted_answers[-1])
-    assert original==read_answer(loop.session_id,state.accepted_answers[0])
+    assert len(committed_answer_refs(state.session_id))==2,result
+    current=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
+    assert original==read_answer(loop.session_id,committed_answer_refs(state.session_id)[0])
     assert receipts==state.tool_receipts
     assert all(next(r for r in state.answer_requirements if r['id']==r0['id'])==r0 for r0 in before)
     owner=next(r for r in state.answer_requirements if r.get('request_root') and r.get('source_answer_id')==original['answer_id'])

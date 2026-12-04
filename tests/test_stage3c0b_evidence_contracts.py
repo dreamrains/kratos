@@ -1,4 +1,6 @@
 """Original measurement and research-note witnesses; plan completion retired."""
+
+from data_agent.session.history import committed_answer_refs
 import json
 import pytest
 
@@ -69,7 +71,7 @@ def test_record_evidence_record_treats_null_measurements_as_legacy_evidence(engi
     result=json.loads(native_method_call(loop,'record_evidence_record',json.dumps({**legacy_evidence,'tool_calls':['preview_data']})))
     record=loop.context.analysis_state.evidence_records[-1]
     assert record['measurements'] is None and record['tool_receipt_ids']==[receipt]
-    assert record['statistical_inference'] is False and not loop.context.analysis_state.accepted_answers
+    assert record['statistical_inference'] is False and not committed_answer_refs(loop.session_id)
 
     assert "error" not in result
     assert result["type"] == "evidence_record"
@@ -133,6 +135,6 @@ def test_concise_measurements_remain_notes_and_retired_plan_fields_are_rejected(
     invalid=json.loads(native_method_call(loop,'record_evidence_record',dict(payload,plan_id='plan_current')))
     saved=loop.context.analysis_state.evidence_records[-1]
     assert saved['claim']==payload['claim'] and saved['tool_receipt_ids']==[receipt]
-    assert saved['sample_size']==3 and not loop.context.analysis_state.accepted_answers
+    assert saved['sample_size']==3 and not committed_answer_refs(loop.session_id)
     assert 'error' not in result and result['type']=='evidence_record'
     assert invalid['error_type']=='invalid_evidence_arguments'

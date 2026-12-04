@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from data_agent.llm.client import ToolCall
 from tests.support.source_units import unit_request as request,external_source_write
 from tests.support.publication_inputs import persist_original_data
@@ -327,7 +329,7 @@ def test_catalog_metadata_commit_rechecks_namespace_after_render(engine):
     record,=records
     assert record['error'],record
     assert record['before'].messages==record['after'].messages
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
 
 

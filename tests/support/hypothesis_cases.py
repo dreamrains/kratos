@@ -3,6 +3,8 @@
 This component setup supplies no execution permission or semantic verdict.
 Normal entry cases register candidates through propose_hypotheses instead.
 """
+
+from data_agent.session.history import committed_answer_refs
 import pandas as pd
 
 
@@ -104,7 +106,7 @@ def publish_original_candidate(loop,frame,*,original,candidates,action,arguments
     body,error=component_candidate(loop,snapshot=snapshot,sections=[])
     assert error is None,error
     assert persist_component_answer(loop,{'role':'assistant'},body) is None
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert answer['body']==body and len(reviewer.audit_requests)==1
     assert all(c['statement'] in body for c in candidates)
     assert not any(c['target'].get('statistic')=='hypothesis_status' for c in answer['source_snapshot']['claims'])

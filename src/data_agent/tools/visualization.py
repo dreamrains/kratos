@@ -33,7 +33,7 @@ def _chart_text(metadata, key):
     return escape((metadata or {}).get('chart_text', {}).get(key, CHART_TEXT_DEFAULTS[key]))
 
 
-def _save_chart(fig: go.Figure, title: str = "chart", metadata: dict | None = None):
+def _save_chart(fig: go.Figure, title: str = "chart", metadata: dict | None = None, *, composed=False):
     """Publish chart files and the existing manifest together; retain the first PNG failure."""
     from data_agent.session.history import register_artifact, _artifact_manifest_lock
     from data_agent.utils.atomic_files import rollback_atomic_writes, write_text_atomic, write_bytes_atomic, unlink_with_rollback
@@ -41,7 +41,7 @@ def _save_chart(fig: go.Figure, title: str = "chart", metadata: dict | None = No
     from data_agent.tools.registry import ToolResult, ArtifactRef
     import hashlib
 
-    if metadata is not None:
+    if metadata is not None and not composed:
         exploratory = metadata.get("purpose") == "exploratory"
         metadata["publication_level"] = "exploratory" if exploratory else "result_bound"
         fig.add_annotation(text=_chart_text(metadata, 'exploratory_note' if exploratory else 'result_bound_note'),
@@ -305,7 +305,7 @@ def _chart_evidence(evidence_ids, dataset, result_binding):
     """Resolve current product IDs and research annotations to source proofs."""
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.tool_execution import current_turn_owner
 
     context = get_current_context()
     state = getattr(context, 'analysis_state', None)
@@ -676,10 +676,64 @@ def _default_chart_dataset(datasets):
     return 'main' if 'main' in datasets else max(datasets.items(),key=lambda item:item[1].get('rows',0))[0] if datasets else ''
 
 
+def chart_redraw_reference(arguments):
+    ref = arguments.get('result_ref')
+    return ref if isinstance(ref, str) and ref.startswith('artifact_') else None
+
+
+def _chart_redraw_source(reference):
+    from data_agent.agent.publication.answer_source import _baseline_product_views
+    from data_agent.agent.publication.continuation_view import selected_prior_readback
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.deliveries import chart_publication_gap
+    from data_agent.agent.publication.facts import read_chart_metadata
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.agent.tool_execution import current_turn_owner
+    from data_agent.session.history import committed_answer_refs
+
+    loop, frame = current_turn_owner()
+    root = current_request_root(loop.context.analysis_state, loop.messages)
+    selection = selected_prior_readback(root)
+    if (not selection or root['source_message_ref'] != frame.request_id
+            or reference not in selection['product_refs']):
+        raise ContractError('chart_redraw_selection', '只可重绘本请求从准确原答显式选中的正式图。',
+                            fault_scope='call', recoverability='correct_proposal')
+    refs = [ref for ref in committed_answer_refs(loop.session_id) if ref['answer_id'] == selection['answer_ref']]
+    if len(refs) != 1:
+        raise ContractError('chart_redraw_selection', '正式图的原答不再可核。',
+                            fault_scope='call', recoverability='correct_proposal')
+    try:
+        artifact = _baseline_product_views(loop, refs[0], members={('artifact', reference)})['artifact'][reference]
+        proof = artifact['target']['chart_binding']
+        if artifact['target']['tool'] != 'create_chart' or chart_publication_gap(artifact):
+            raise ValueError('Not a qualified formal chart')
+        metadata, _ = read_chart_metadata(artifact['session_id'], proof['metadata_ref'], proof['metadata_sha256'])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ContractError('chart_redraw_source', '原图、证据绑定或来源版本已不可核。',
+                            fault_scope='call', recoverability='correct_proposal') from exc
+    return artifact, metadata
+
+
 def chart_input_arguments(context,arguments):
     from data_agent.agent.publication.contracts import ContractError
 
     resolved=dict(arguments)
+    if reference := chart_redraw_reference(resolved):
+        artifact, _ = _chart_redraw_source(reference)
+        original = artifact['target']['parameters']
+        inherited = {key: original[key] for key in ('chart_type', 'purpose', 'scale_mode', 'scatter_mode', 'chart_text')}
+        inherited['data'] = artifact['target']['dataset']
+        defaults = registry.get('create_chart').effective_arguments({'chart_type': inherited['chart_type']})
+        editable = {'result_ref', 'title'}
+        if any(value != inherited.get(key) and value != defaults.get(key)
+               for key, value in resolved.items() if key not in editable and key != 'chart_type') or (
+                resolved.get('chart_type') != inherited['chart_type']):
+            raise ContractError('chart_redraw_parameters', '复用正式图只接受标题改动，原图种及绘图参数保持一致。',
+                                fault_scope='call', recoverability='correct_proposal')
+        if not isinstance(resolved.get('title'), str) or not resolved['title'].strip():
+            raise ContractError('chart_redraw_parameters', '请给出重绘标题。',
+                                fault_scope='call', recoverability='correct_proposal')
+        return {**resolved, **inherited}
     if resolved.get('data_json') and (resolved.get('data') or resolved.get('result_ref')):
         raise ContractError('chart_source_conflict', 'data_json cannot be combined with data or result_ref',
                             path=['data_json'], fault_scope='call', recoverability='correct_proposal')
@@ -706,6 +760,9 @@ def chart_input_arguments(context,arguments):
 
 def chart_deliveries(context, arguments):
     from data_agent.agent.publication.contracts import ContractError
+    if chart_redraw_reference(arguments):
+        return [{'kind': 'chart', 'scope': {'datasets': [arguments['data']],
+                  'parameters': {'chart_type': arguments['chart_type']}}}]
     arguments=chart_input_arguments(context,arguments)
     name=arguments.get('data','')
     parameters={'chart_type':arguments['chart_type']}
@@ -765,6 +822,8 @@ def _admit_chart_input(frame, arguments, data_name):
 
 
 def chart_input_fields(context, arguments):
+    if chart_redraw_reference(arguments):
+        return {}  # Only the previously published figure is read.
     arguments = chart_input_arguments(context, arguments)
     name = arguments.get('data', '')
     if arguments.get('result_ref'):
@@ -868,7 +927,7 @@ def _chart_frame_field_uses(frame,arguments,prepared,actual_x,labels,contract):
         "chart_text": {"description": "Sparse natural text for the chart's existing labels and notes. Host values, methods, scope and evidence level remain authoritative; no templates or figure paths.", "type": ["object", "null"], "properties": {key: {"type": "string", "minLength": 1, "maxLength": 12000} for key in CHART_TEXT_DEFAULTS}, "additionalProperties": False},
         "purpose": {"description": "默认exploratory仅供探索查看，不能作为正式答案产品或补足正式图义务。正式图显式用evidence/insight，沿原合同绑定当前会话证据及注册数据集", "enum": ["exploratory", "evidence", "insight"]},
         "evidence_ids": {"description": "本次实际提供的已核 claim ID，或当前会话已有的研究 evidence_id，多个 ID 使用英文逗号分隔。每个 ID 均须经原回执绑定当前数据完整身份；同时使用 result_ref 时，还须绑定同一个生产者回执及结果 SHA。同来源同版本的其他预览或统计不能混用。purpose=evidence/insight须显式选择本次提供的准确证据ID；缺ID按原提案修正通道返回，不从图点或标题猜测证据。普通图表无需另登记研究备注。"},
-        "result_ref": {"description": "工具返回的 tool_outputs/..._detail.json 引用。须有唯一当前数据来源，直接绘制其chart_data；可附data作同源身份断言，不得与data_json并用。purpose=evidence/insight时所有evidence_ids须绑定本result_ref的同一生产者receipt、结果SHA及当前数据完整身份；仅同源同版不充分。curve_fitting 使用 x_col=x、y_col=actual,power_fit（或工具返回的最佳族）。"},
+        "result_ref": {"description": "只改图标题时，先用 continue_analysis 的 readback 指定原答和正式图，再以图的产物 ID 作为 result_ref，传原 chart_type 与新 title。其他情况用工具返回的 tool_outputs/..._detail.json 引用。须有唯一当前数据来源，直接绘制其chart_data；可附data作同源身份断言，不得与data_json并用。purpose=evidence/insight时所有evidence_ids须绑定本result_ref的同一生产者receipt、结果SHA及当前数据完整身份；仅同源同版不充分。curve_fitting 使用 x_col=x、y_col=actual,power_fit（或工具返回的最佳族）。"},
     },
 )
 def create_chart(
@@ -889,6 +948,15 @@ def create_chart(
     chart_text: dict | None = None,
 ) -> str | ToolResult:
     input_arguments=locals().copy()
+    if reference := chart_redraw_reference(input_arguments):
+        _, metadata = _chart_redraw_source(reference)
+        figure = go.Figure(metadata.pop('figure'))
+        figure.update_layout(title_text=title)
+        metadata['title'] = title
+        try:
+            return _save_chart(figure, title, metadata, composed=True)
+        except OSError:
+            return _chart_error('图表重绘文件写入失败。', [], error_code='chart_write_failed', local_failure=True)
     parameter_error = chart_parameter_error(chart_type, x_col or label_columns,
         [c.strip() for c in y_col.split(',') if c.strip()], color_col, aggregation, scatter_mode, chart_text)
     if parameter_error:
@@ -937,7 +1005,7 @@ def create_chart(
     correctable_evidence_input = False
     if isinstance(purpose, str) and purpose.strip().lower() in {'evidence', 'insight'}:
         from data_agent.agent.publication.contracts import ContractError
-        from data_agent.agent.publication.turns import current_turn_owner
+        from data_agent.agent.tool_execution import current_turn_owner
         try:
             loop, frame = current_turn_owner()
         except ContractError:

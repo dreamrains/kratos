@@ -6,6 +6,8 @@ RED 素材为 r2 批次 M02 真实轨迹（08c2ac223941）：
 - 被拒候选全文却作为 evidence 记录泄漏进 knowledge.sqlite3（且因散文
   含"不是"被误分类为 user_correction），可被检索注入未来上下文。
 """
+
+from data_agent.session.history import committed_answer_refs
 from data_agent.session.history import load_session
 from tests.support.publication_runtime import declare_review_original
 import json as _component_json
@@ -61,7 +63,7 @@ def test_second_rejected_candidate_is_persisted_for_audit(engine):
     declare_review_original(loop,original='计算当前记录数')
     events=list(loop.stream_turn('计算当前记录数'))
     assert author.invalid==[first,second] and any(e.get('code')=='typed_terminal_required' for e in events)
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
     assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset'])==1
     assert any('12' in r['result_preview'] for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset')
     records=[json.loads(p.read_text(encoding="utf-8")) for p in (cfg.sessions_resolved/loop.session_id/"publication_rejected").glob("candidate_*.json")]
@@ -113,7 +115,7 @@ def test_normal_terminal_first_and_last_shell_failures_keep_exact_originals(engi
     declare_review_original(loop,original='解释留存的观察与外推边界。')
     events=list(loop.stream_turn('解释留存的观察与外推边界。'))
     assert author.count==2 and any(e.get('code')=='typed_terminal_required' for e in events)
-    assert not loop.context.analysis_state.accepted_answers and not loop.context.analysis_state.tool_receipts
+    assert not committed_answer_refs(loop.session_id) and not loop.context.analysis_state.tool_receipts
     rows=[json.loads(p.read_text('utf-8')) for p in (cfg.sessions_resolved/loop.session_id/'publication_rejected').glob('candidate_*.json')]
     assert {r['raw_draft'] for r in rows}==set(originals)
     assert all(r['draft_digest']==digest(r['raw_draft']) and r['reasons'][0]['code']=='typed_terminal_required' for r in rows)

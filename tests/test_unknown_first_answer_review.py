@@ -3,6 +3,8 @@
 Fixed decisions test transport and ownership, never natural semantic quality.
 No tool/intent/scope owner is patched or bypassed.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import is_publication_review, decode_review_request
 from copy import deepcopy
 import json
@@ -106,12 +108,12 @@ def test_original_consultation_and_review_share_one_physical_budget(engine, tmp_
     state = loop.context.analysis_state
     assert [r['tool_name'] for r in state.tool_receipts] == (['describe_dataset'] if proposes_computation else [])
     if cap >= len(expected):
-        answer = read_answer(loop.session_id, state.accepted_answers[-1])
+        answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
         assert answer['audit_status'] == 'reviewed'
         assert (explanation in answer['body']) == (not proposes_computation)
         assert all((r['status'] == 'answered') == (not proposes_computation) for r in answer['requirement_outcomes'])
-    elif state.accepted_answers:
-        answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    elif committed_answer_refs(state.session_id):
+        answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
         assert all(r['status'] != 'answered' for r in answer['requirement_outcomes'])
 
 
@@ -174,7 +176,7 @@ def test_original_consultation_observes_the_actual_proposal_and_dataset_use(engi
     else:
         assert 'tool_issue' not in attempt and state.tool_receipts[0]['arguments']['name'] == 'orders'
     assert read_original_frame(loop, 'orders').equals(before)
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     assert body == answer['body'] and answer['audit_status'] == 'reviewed'
     assert (explanation in body) == (tool == 'run_python')
     assert all((r['status'] == 'answered') == (tool == 'run_python') for r in answer['requirement_outcomes'])
@@ -457,7 +459,7 @@ def test_one_review_corrects_open_text_before_formal_delivery(engine, fault):
     author.review_texts = {original}
     _install(loop, author, 'sdk')
     body = _run(loop, author.request, True)
-    saved = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    saved = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert saved['body'] == body and original not in body and '37%' not in body
     if fault != 'none':
         assert corrected not in body
@@ -493,8 +495,8 @@ def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_em
     if expected_reviews:
         reviewed, = author.audit_requests
         assert [p['text'] for p in reviewed['parts'].values() if p['kind']=='request']==[author.request]
-    assert len(state.accepted_answers) == 1
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert len(committed_answer_refs(state.session_id)) == 1
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     assert body == answer["body"] and not answer["source_snapshot"]["claims"]
     assert not [t for t in answer["render_trace"] if t["kind"] == "claim"]
     root_outcome = next(o for o in answer["requirement_outcomes"] if o["requirement_id"] == roots[0]["id"])
@@ -511,7 +513,7 @@ def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_em
         assert answer["audit_status"] == "reviewed"
     if case == "review_unavailable":
         assert answer["audit_status"] == "unavailable" and CONCEPT_TEXT not in body
-    assert read_answer(loop.session_id, state.accepted_answers[-1]) == answer
+    assert read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1]) == answer
     assert len(author.audit_requests) == expected_reviews, "Reading AcceptedAnswer adds no review"
 
 
@@ -523,11 +525,11 @@ def test_same_concept_in_new_request_cannot_borrow_prior_request_review(engine, 
     author = _FixedFirstAnswer("concept")
     _install(loop, author, client_route)
     first_body = _run(loop, author.request, streaming)
-    first_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    first_ref = deepcopy(committed_answer_refs(loop.session_id)[-1])
     first_answer = read_answer(loop.session_id, first_ref)
     assert first_answer["body"] == first_body and len(author.audit_requests) == 1
     second_body = _run(loop, author.request, streaming)
-    second = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    second = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert second["body"] == second_body and all(o["status"] == "answered" for o in second["requirement_outcomes"])
     assert second["source_snapshot"]["turn_id"] != first_answer["source_snapshot"]["turn_id"]
     assert read_answer(loop.session_id, first_ref) == first_answer

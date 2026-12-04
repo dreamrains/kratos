@@ -40,6 +40,11 @@ class CanonicalHistorySnapshot:
     message_count: int
     metadata: dict = field(default_factory=dict, compare=False)
 
+    def matches_records(self) -> bool:
+        if self.metadata.get("history_hash_kind") == "canonical_rows":
+            return self.sha256 == _history_sha256(self.messages)
+        return self.sha256 in {_history_sha256(self.messages), _serialized_history_sha256(self.messages)}
+
 
 class CanonicalHistoryConflict(RuntimeError):
     """Raised when a caller tries to replace a stale history snapshot."""
@@ -77,23 +82,11 @@ def _session_dir(session_id: str) -> Path:
 
 # ── 封存历史读取 ─────────────────────────────────────────
 
-def _read_jsonl(path: Path) -> list[dict]:
-    """Read the original JSONL tail for a session saved by the previous writer."""
-    messages = []
-    if not path.exists():
-        return messages
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            messages.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    return messages
-
-
 def _history_sha256(messages: list[dict]) -> str:
+    return _serialized_history_sha256(_message_records(messages))
+
+
+def _serialized_history_sha256(messages: list[dict]) -> str:
     payload = json.dumps(
         messages,
         default=str,
@@ -122,38 +115,129 @@ def _read_archived_metadata(sdir: Path) -> dict:
         return {}
 
 
-def _read_canonical_snapshot(sdir: Path) -> CanonicalHistorySnapshot:
+def _read_canonical_snapshot(sdir: Path, *, materialize_answers=False) -> CanonicalHistorySnapshot:
     stored = history_store.read_history(sdir.parent, sdir.name)
-    if stored is not None:
-        meta, messages = stored
-        if meta.get("deleted"):
-            return CanonicalHistorySnapshot([], 0, _history_sha256([]), 0, meta)
-        for message in messages:
-            if message.get("answer_ref") or message.get("inherited_answer_ref"):
-                message["content"] = _referenced_body(sdir, message)
-        return CanonicalHistorySnapshot(messages, meta["history_revision"], _history_sha256(messages), len(messages), meta)
-    messages: list[dict] = []
-    conv_path = sdir / "conversation.json"
-    if conv_path.exists():
+    if stored is None:
+        return _read_archived_snapshot(sdir)
+    meta, messages = stored
+    if meta.get("deleted"):
+        return CanonicalHistorySnapshot([], 0, _history_sha256([]), 0, meta)
+    if materialize_answers:
+        _materialize_replies(sdir, messages)
+    return CanonicalHistorySnapshot(messages, meta["history_revision"], meta["history_sha256"], len(messages), meta)
+
+
+def _archived_records(sdir: Path):
+    messages = []
+    meta = {}
+    hashes = {}
+    failures = []
+    for name in ("meta.json", "conversation.json", "conversation.jsonl", "run_state.json"):
+        path = sdir / name
+        if not path.is_file():
+            continue
         try:
-            value = json.loads(conv_path.read_text(encoding="utf-8"))
-            if isinstance(value, list):
-                messages.extend(item for item in value if isinstance(item, dict))
-        except (json.JSONDecodeError, OSError):
-            pass
-    messages.extend(_read_jsonl(sdir / "conversation.jsonl"))
-    meta = _read_archived_metadata(sdir)
+            raw = path.read_bytes()
+            hashes[name] = "sha256:" + hashlib.sha256(raw).hexdigest()
+            if name == "run_state.json":
+                continue  # Historical evidence, never an execution owner.
+            text = raw.decode("utf-8")
+            if name == "meta.json":
+                meta = json.loads(text)
+                if not isinstance(meta, dict):
+                    meta = {}
+                    raise ValueError("metadata is not an object")
+            elif name == "conversation.json":
+                value = json.loads(text)
+                if not isinstance(value, list) or any(not isinstance(item, dict) for item in value):
+                    raise ValueError("conversation is not an array of messages")
+                messages.extend(value)
+            else:
+                for line_number, line in enumerate(text.splitlines(), 1):
+                    if not line.strip():
+                        continue
+                    try:
+                        message = json.loads(line)
+                        if not isinstance(message, dict):
+                            raise ValueError("message is not an object")
+                        messages.append(message)
+                    except ValueError as exc:
+                        failures.append(f"{name}:{line_number}: {exc}")
+        except (ValueError, OSError) as exc:
+            failures.append(f"{name}: {exc}")
+    return messages, meta, hashes, failures
+
+
+def _read_archived_snapshot(sdir: Path) -> CanonicalHistorySnapshot:
+    messages, meta, _, _ = _archived_records(sdir)
     try:
         revision = max(0, int(meta.get("history_revision", 0)))
     except (TypeError, ValueError):
         revision = 0
-    return CanonicalHistorySnapshot(
-        messages=messages,
-        revision=revision,
-        sha256=_history_sha256(messages),
-        message_count=len(messages),
-        metadata=meta,
-    )
+    return CanonicalHistorySnapshot(messages, revision, _serialized_history_sha256(messages), len(messages), meta)
+
+
+def history_migration_record(sdir: Path) -> dict:
+    """Report archived order, surviving original references and actual migration state."""
+    from data_agent.agent.compact import validate_tool_message_sequence
+
+    archived, _, hashes, failures = _archived_records(sdir)
+    stored = history_store.read_history(sdir.parent, sdir.name)
+    status = "canonical" if stored is not None else "damaged" if failures else "archive" if hashes else "absent"
+    messages = stored[1] if stored is not None else archived
+    reply_ids = []
+    for message in messages:
+        if message.get("answer_ref") or message.get("inherited_answer_ref"):
+            try:
+                _referenced_body(sdir, message)
+                reply_ids.append(message.get("reply_id"))
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                failures.append(f"reply {message.get('reply_id')}: {exc}")
+    return {"status": status, "files": hashes, "messages": len(messages),
+            "roles": [message.get("role") for message in messages],
+            "request_ids": [message["request_id"] for message in messages if message.get("request_id")],
+            "tool_pair_issues": validate_tool_message_sequence(messages), "answer_reply_ids": reply_ids,
+            "issues": failures}
+
+
+def load_reply_records(session_id: str, reply_id: str) -> list[dict]:
+    """Read a requested reply without materializing its unrelated predecessors."""
+    sdir = _session_location(session_id)
+    rows = history_store.read_reply_rows(sdir.parent, session_id, reply_id)
+    if rows or session_is_deleted(session_id):
+        return rows
+    from data_agent.session.public_messages import _expanded_public_history
+
+    snapshot = _read_canonical_snapshot(sdir)
+    return [message for message in _expanded_public_history(snapshot.messages, session_id)
+            if message.get("reply_id") == reply_id]
+
+
+def committed_answer_refs(session_id: str) -> list[dict]:
+    """Read locally owned formal answer references from canonical message rows."""
+    sdir = _session_location(session_id)
+    rows = history_store.read_answer_rows(sdir.parent, session_id)
+    if rows is None:
+        rows = _read_archived_snapshot(sdir).messages
+    if any("canonical_transcript" in row for row in rows):
+        from data_agent.session.public_messages import _expanded_public_history
+
+        rows = _expanded_public_history(rows, session_id)
+    return [m["answer_ref"] for m in rows if m.get("role") == "assistant"
+            and isinstance(m.get("answer_ref"), dict) and isinstance(m.get("reply_id"), str)
+            and m.get("answer_id") == m["answer_ref"].get("answer_id")
+            and not (m.get("inherited_from") or m.get("publication_rejected") or m.get("execution_internal"))]
+
+
+def _materialize_replies(sdir, messages):
+    for message in messages:
+        if not (message.get("answer_ref") or message.get("inherited_answer_ref")):
+            continue
+        try:
+            message["content"] = _referenced_body(sdir, message)
+        except (ValueError, OSError, KeyError, TypeError):
+            # Keep the canonical reference. The owning reply projection reports the gap.
+            message.pop("content", None)
 
 
 def _referenced_body(sdir: Path, message: dict) -> str:
@@ -166,10 +250,11 @@ def _referenced_body(sdir: Path, message: dict) -> str:
 
 
 @_history_synchronized
-def load_canonical_history(session_id: str, *, sessions_root: Path | None = None) -> CanonicalHistorySnapshot:
+def load_canonical_history(session_id: str, *, sessions_root: Path | None = None,
+                           materialize_answers: bool = True) -> CanonicalHistorySnapshot:
     """Read the exact persisted history identity used by compaction and CAS."""
     root = _sessions_dir() if sessions_root is None else sessions_root.resolve()
-    return _read_canonical_snapshot(_session_path(root, session_id))
+    return _read_canonical_snapshot(_session_path(root, session_id), materialize_answers=materialize_answers)
 
 
 def load_model_context(session_id: str, *, sessions_root: Path | None = None) -> dict:
@@ -291,53 +376,64 @@ def save_session(
             )
 
     from data_agent.session.public_messages import assign_reply_ids, public_messages
-    assign_reply_ids(messages)
+    is_committed = history_store.read_metadata(sdir.parent, session_id) is not None
+    assign_reply_ids(messages, legacy_session_id=session_id if not is_committed and current.message_count else None)
+    if completed_run is not None:
+        if messages[-1].get("answer_id") != completed_run["answer_id"]:
+            raise ValueError("The terminal attempt does not match the committed reply.")
+        completed_run = {**completed_run, "reply_id": messages[-1]["reply_id"]}
     conv = _serialize_messages(messages)
-    change_at = next((index for index, (old, new) in enumerate(zip(current.messages, conv)) if old != new),
-                     min(len(conv), current.message_count))
+    canonical = _message_records(conv)
+    current_records = _message_records(current.messages)
+    if not is_committed:
+        assign_reply_ids(current_records, legacy_session_id=session_id)
+    change_at = next((index for index, (old, new) in enumerate(zip(current_records, canonical)) if old != new),
+                     min(len(canonical), current.message_count))
     if expected_history_revision is None and expected_history_sha256 is None:
-        if change_at < min(len(conv), current.message_count):
+        if change_at < min(len(canonical), current.message_count):
             raise CanonicalHistoryConflict("Changing committed history requires its original revision.")
-        if len(conv) < current.message_count:
+        if len(canonical) < current.message_count:
             raise CanonicalHistoryConflict("The save is based on an older canonical history.")
-    next_sha256 = _history_sha256(conv)
+    archived_files = {}
+    if not is_committed:
+        archived, _, archived_files, failures = _archived_records(sdir)
+        if failures or _serialized_history_sha256(archived) != current.sha256:
+            raise CanonicalHistoryConflict("Archived history is damaged or changed before import.")
+    for index, item in enumerate(canonical):
+        if not (item.get("answer_ref") or item.get("inherited_answer_ref")):
+            continue
+        if not is_committed or index >= change_at:
+            original_body = _referenced_body(sdir, item)
+            if "content" in conv[index] and original_body != conv[index]["content"]:
+                raise ValueError("Accepted answer body does not match its immutable reference")
     recorded_sha256 = str(previous_meta.get("history_sha256") or "")
+    unchanged = is_committed and canonical == current_records
+    next_sha256 = recorded_sha256 if unchanged else _history_sha256(canonical)
     next_revision = current.revision + (1 if next_sha256 != recorded_sha256 else 0)
-
-    # 提取会话摘要：第一条非命令用户消息的前 100 字符
-    summary = _extract_summary(public_messages(conv, session_id))
 
     meta = {
         "session_id": session_id,
         "saved_at": _now_str(),
         "tag": previous_meta.get("tag", "") if tag is None else tag,
         "data_file": previous_meta.get("data_file", "") if data_file is None else data_file,
-        "message_count": len(conv),
-        "history_revision": next_revision,
-        "history_sha256": next_sha256,
-        "summary": summary,
+        "summary": _extract_summary(conv),
         "project_name": selected_project,
     }
-    # History edits must retain the protocol identity established by the owner.
-    # Otherwise rewind silently turns a current session into a legacy read-only one.
-    for key in ("forked_from", "branch_name", "publication_schema", "source_delivery"):
+    for key in ("forked_from", "branch_name", "branch_boundary", "publication_schema", "source_delivery"):
         if key in previous_meta:
             meta[key] = previous_meta[key]
     meta.update(extra)
-    # Callers may carry legacy metadata, but canonical identity is server-owned.
+    if archived_files:
+        meta["archive_import"] = archived_files
+    elif "archive_import" in previous_meta:
+        meta["archive_import"] = previous_meta["archive_import"]
+    if not unchanged:
+        meta["history_hash_kind"] = "canonical_rows"
+    elif "history_hash_kind" in previous_meta:
+        meta["history_hash_kind"] = previous_meta["history_hash_kind"]
     meta["history_revision"] = next_revision
     meta["history_sha256"] = next_sha256
-    meta["message_count"] = len(conv)
-    # AcceptedAnswer owns the body. Only its validated reference belongs in the
-    # message row. Normal readers recover the exact original when needed.
-    canonical = []
-    for index, message in enumerate(conv):
-        item = dict(message)
-        if item.get("answer_ref") or item.get("inherited_answer_ref"):
-            body = item.pop("content")
-            if (index >= change_at or not previous_meta.get("history_sha256")) and _referenced_body(sdir, item) != body:
-                raise ValueError("Accepted answer body does not match its immutable reference")
-        canonical.append(item)
+    meta["message_count"] = len(canonical)
     try:
         history_store.replace_history(sdir.parent, session_id, meta, canonical,
             (current.revision, current.sha256), replace_from=change_at, completed_run=completed_run)
@@ -347,10 +443,10 @@ def save_session(
 
 
 @_history_synchronized
-def load_session(session_id: str) -> Optional[dict]:
+def load_session(session_id: str, *, materialize_answers: bool = True) -> Optional[dict]:
     """Load one committed metadata and message snapshot."""
     sdir = _session_location(session_id)
-    snapshot = _read_canonical_snapshot(sdir)
+    snapshot = _read_canonical_snapshot(sdir, materialize_answers=materialize_answers)
     meta = snapshot.metadata
     if meta.get("deleted"):
         return None
@@ -510,9 +606,20 @@ def branch_rounds(messages, session_id):
     return conversation_rounds(_expanded_public_history(messages, session_id, strict=True))
 
 
-@_history_synchronized
-@_history_synchronized
 def branch_session(parent_id: str, branch_name: str = "", *, through_round: int | None = None) -> dict:
+    from data_agent.session.run_state import SessionBusy, session_runs
+
+    try:
+        with session_runs.hold_idle_session(parent_id):
+            return _branch_session(parent_id, branch_name, through_round=through_round)
+    except SessionBusy as exc:
+        return {"success": False, "error_type": "session_busy", "message": str(exc)}
+    except CanonicalHistoryConflict as exc:
+        return {"success": False, "error_type": "branch_source_unavailable", "message": str(exc)}
+
+
+@_history_synchronized
+def _branch_session(parent_id: str, branch_name: str, *, through_round: int | None) -> dict:
     """Inherit chat only; analysis authority belongs to the new session.
 
     ``through_round`` is the number of original-question rounds inherited. The
@@ -525,13 +632,18 @@ def branch_session(parent_id: str, branch_name: str = "", *, through_round: int 
     from copy import deepcopy
     from data_agent.agent.publication.contracts import SCHEMA
     try:
-        parent_data = load_session(parent_id)
-        current = parent_data is not None and parent_data.get("publication_schema") == SCHEMA
-        conv = deepcopy(parent_data["messages"] if current else load_canonical_history(parent_id).messages)
+        parent = load_canonical_history(parent_id, materialize_answers=False)
+        parent_data = parent.metadata
+        current = parent_data.get("publication_schema") == SCHEMA
+        if parent_data.get("deleted") or not (parent_data or parent.message_count):
+            return {"success": False, "message": f"Session {parent_id} not found"}
+        if history_store.read_metadata(_sessions_dir(), parent_id) is None:
+            save_session(parent.messages, parent_id, extra_meta=parent_data,
+                expected_history_revision=parent.revision, expected_history_sha256=parent.sha256)
+            parent = load_canonical_history(parent_id, materialize_answers=False)
+        conv = deepcopy(parent.messages)
     except (ValueError, OSError, KeyError, TypeError) as exc:
         return {"success": False, "error_type": "branch_source_unavailable", "message": str(exc)}
-    if parent_data is None:
-        return {"success": False, "message": f"Session {parent_id} not found"}
     boundary_question = ""
     if through_round is not None:
         if type(through_round) is not int or through_round < 0:
@@ -560,7 +672,7 @@ def branch_session(parent_id: str, branch_name: str = "", *, through_round: int 
             for message in conv:
                 if message.get("answer_ref"):
                     answer = read_answer(parent_id, message["answer_ref"])
-                    if answer["body"] != message.get("content"):
+                    if "content" in message and answer["body"] != message["content"]:
                         raise ValueError("Parent accepted body mismatch")
                     message["inherited_answer_ref"] = dict(message["answer_ref"], session_id=parent_id)
                     for key in ("answer_ref", "answer_id", "answer_sha256"):
@@ -578,7 +690,10 @@ def branch_session(parent_id: str, branch_name: str = "", *, through_round: int 
         for name, raw in archives.items():
             (sdir / "transcripts" / name).write_bytes(raw)
     extra = {"forked_from": parent_id, "branch_name": branch_name,
-             "project_name": parent_data.get("project_name")}
+             "project_name": parent_data.get("project_name"),
+             "branch_boundary": {"parent_revision": parent.revision, "parent_sha256": parent.sha256,
+                 "through_round": through_round, "message_count": len(conv),
+                 "prefix_sha256": _history_sha256(_message_records(conv))}}
     if current:
         extra["publication_schema"] = SCHEMA
     save_session(conv, new_id, tag=branch_name or f"branch-{new_id[:6]}",
@@ -810,6 +925,16 @@ def _extract_summary(messages: list[dict]) -> str:
 
 # ── 序列化辅助 ────────────────────────────────────────────
 
+def _message_records(messages):
+    canonical = []
+    for message in messages:
+        item = dict(message)
+        if item.get("answer_ref") or item.get("inherited_answer_ref"):
+            item.pop("content", None)
+        canonical.append(item)
+    return canonical
+
+
 def _serialize_messages(messages: list[dict]) -> list[dict]:
     # Large tool results already carry a verified reference when the loop
     # substitutes a preview. Persist the canonical message without a second cut.
@@ -873,46 +998,46 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
         current=_read_canonical_snapshot(sdir)
         if answer["schema"]!=SCHEMA or answer["session_id"]!=session_id or digest(answer["body"])!=answer["content_sha256"]:
             raise ValueError("Invalid accepted answer identity")
-        old_refs, old_updated = state.accepted_answers, state.updated_at
-        path=sdir/"analyses"/("answer_"+answer["answer_id"][-24:]+".json")
+        path = sdir / "analyses" / ("answer_" + answer["answer_id"][-24:] + ".json")
         original_bytes = path.read_bytes() if path.exists() else None
         if original_bytes is not None and encode(json.loads(original_bytes)) != encode(answer):
             raise ValueError("Immutable accepted answer identity collision")
         existing = [m for m in current.messages if m.get("answer_id") == answer["answer_id"]]
         if existing:
-            if len(existing) != 1 or existing[0].get("content") != answer["body"]:
+            if len(existing) != 1 or _referenced_body(sdir, existing[0]) != answer["body"]:
                 raise ValueError("Conflicting accepted answer replay")
             return copy.deepcopy(current.messages)
-        if (current.revision,current.sha256)!=(expected_history.revision,expected_history.sha256):
+        if (current.revision, current.sha256) != (expected_history.revision, expected_history.sha256):
             raise CanonicalHistoryConflict("History changed before accepted answer commit")
         path_from_session = path.relative_to(sdir).as_posix()
-        try:
-            with rollback_atomic_writes():
-                if original_bytes is None:
-                    _write_json_atomic(path, answer)
-                raw = path.read_bytes()
-                if (original_bytes is not None and raw != original_bytes
-                        or encode(json.loads(raw)) != encode(answer)):
-                    raise OSError("Accepted answer could not be read back")
-                reference = {key: answer[key] for key in ("answer_id", "snapshot_digest", "content_sha256")}
-                reference.update(path=path_from_session, sha256="sha256:"+hashlib.sha256(raw).hexdigest())
-                state.accepted_answers = [r for r in old_refs if r["answer_id"] != reference["answer_id"]] + [reference]
-                state_path = state.save()
-                if encode(json.loads(state_path.read_bytes())) != encode(state.to_dict()):
-                    raise OSError("Accepted answer state could not be read back")
-                message = dict(assistant_msg, content=answer["body"], answer_id=answer["answer_id"],
-                               answer_ref=reference, answer_sha256=answer["content_sha256"])
-                committed = copy.deepcopy(messages + [message])
-                register_artifact(session_id, f"sessions/{session_id}/{path_from_session}",
-                                  "accepted_answer", "当前接受答案与事实引用")
-                if interrupt_event.is_set():
-                    raise ContractError("cancelled", "本轮已停止。")
-                save_session(committed,session_id,extra_meta=metadata,
-                    expected_history_revision=current.revision,expected_history_sha256=current.sha256,
+        with rollback_atomic_writes():
+            if original_bytes is None:
+                _write_json_atomic(path, answer)
+            raw = path.read_bytes()
+            if (original_bytes is not None and raw != original_bytes
+                    or encode(json.loads(raw)) != encode(answer)):
+                raise OSError("Accepted answer could not be read back")
+            reference = {key: answer[key] for key in ("answer_id", "snapshot_digest", "content_sha256")}
+            reference.update(path=path_from_session, sha256="sha256:" + hashlib.sha256(raw).hexdigest())
+            state_path = state.save()
+            if encode(json.loads(state_path.read_bytes())) != encode(state.to_dict()):
+                raise OSError("Analysis state could not be read back before publication.")
+            message = dict(assistant_msg, content=answer["body"], answer_id=answer["answer_id"],
+                           answer_ref=reference, answer_sha256=answer["content_sha256"])
+            committed = copy.deepcopy(messages + [message])
+            if interrupt_event.is_set():
+                raise ContractError("cancelled", "本轮已停止。")
+            try:
+                save_session(committed, session_id, extra_meta=metadata,
+                    expected_history_revision=current.revision, expected_history_sha256=current.sha256,
                     completed_run=completed_run)
-        except BaseException:
-            state.accepted_answers, state.updated_at = old_refs, old_updated
-            raise
+            except Exception:
+                if committed_answer_refs(session_id).count(reference) != 1:
+                    raise
+                # COMMIT may have succeeded before the caller observed an error.
+                # Keep original bytes and return the committed identity.
+                recovered = _read_canonical_snapshot(sdir)
+                return recovered.messages
         return committed
 
 

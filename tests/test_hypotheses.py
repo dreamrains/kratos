@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.hypothesis_cases import declared_revenue_candidates
 from tests.test_trusted_publication_semantics import engine
 from data_agent.agent.analysis_state import AnalysisSessionState
@@ -144,7 +146,7 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
     from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
     from data_agent.agent.hypotheses import hydrate_hypothesis_refs
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     loop,cfg=engine
     source=cfg.workspace_resolved/'inbox'/'original-revenue.csv';source.parent.mkdir(parents=True,exist_ok=True)
     pd.DataFrame({'date':pd.date_range('2026-09-01',periods=3),
@@ -208,7 +210,7 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
     body,error=component_candidate(loop,snapshot=snapshot,sections=[])
     assert error is None,error
     assert persist_component_answer(loop,{'role':'assistant'},body) is None
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     public={row['ref']:row for row in answer['render_trace'] if row['kind']=='hypothesis'}
     assert set(public)=={h['id'] for h in registered['hypotheses']}
     if case == 'H12_open_alternatives':
@@ -219,4 +221,4 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
     assert all(c['statement'] in answer['body'] for c in candidates)
     assert not any(c['target'].get('statistic')=='hypothesis_status' for c in answer['source_snapshot']['claims'])
     assert len(reviewer.audit_requests)==1
-    assert read_answer(loop.session_id,state.accepted_answers[-1])['body']==body
+    assert read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])['body']==body

@@ -55,8 +55,8 @@ def test_evidence_nested_parameter_errors_precede_missing_receipts(engine):
     # The registered entry rejects the same two fields before a producer or receipt lookup.
     receipt,result=native_tool_receipt(loop,'automatic','record_evidence_record',{'record_json':json.dumps(payload,ensure_ascii=False)})
     assert not receipt and not loop.context.analysis_state.evidence_records
-    assert result['error_type']=='invalid_tool_arguments' and result['phase']=='admission'
-    assert {tuple(item['path']) for item in json.loads(result['error'])}=={('record_json','tool_calls'),('record_json','confidence')}
+    assert result['error_type'] == 'invalid_evidence_arguments' and result['phase'] == 'admission', result
+    assert {item['path'] for item in result['details']} == {'record_json.tool_calls', 'record_json.confidence'}
 
 
 def test_artifact_references_resolve_with_session_isolation(tmp_path):
@@ -74,15 +74,18 @@ def test_artifact_references_resolve_with_session_isolation(tmp_path):
 def test_error_event_cannot_end_as_completed(tmp_path, monkeypatch):
     from data_agent.web.blueprints import chat
     from data_agent.web.event_bus import EventQueue
-    from data_agent.web import run_state
-    monkeypatch.setattr(run_state, "_session_dir", lambda sid: tmp_path / sid)
+    from data_agent.session import run_state
+    monkeypatch.setattr("data_agent.session.history._sessions_dir", lambda: tmp_path)
     monkeypatch.setattr(chat, "_token_usage", lambda loop: None)
     runs = run_state.RunStates()
-    runs.begin("one", "turn")
+    from data_agent.agent.execution import TurnExecution
+    from threading import Event
+
     saved = []
-    loop = NS(session_id="one", messages=[], _auto_save=lambda: saved.append(True))
+    loop = NS(session_id="one", messages=[], _interrupt_event=Event(), _auto_save=lambda: saved.append(True))
+    execution = TurnExecution(loop, runs, runs.begin("one", "turn"))
     eq = EventQueue()
-    chat._feed_events(eq, loop, "turn", iter([{"type": "error", "message": "Provider failed"}]), runs)
+    chat._feed_events(eq, loop, "turn", execution.stream(iter([{"type": "error", "message": "Provider failed"}])), runs)
     text = "".join(eq.iter())
     assert '"status": "failed"' in text and '"status": "completed"' not in text
     assert runs.snapshot("one")["status"] == "failed"
@@ -93,8 +96,8 @@ def test_error_event_cannot_end_as_completed(tmp_path, monkeypatch):
 
 
 def test_cancelling_stays_busy_until_terminal_state(tmp_path, monkeypatch):
-    from data_agent.web import run_state
-    monkeypatch.setattr(run_state, "_session_dir", lambda sid: tmp_path / sid)
+    from data_agent.session import run_state
+    monkeypatch.setattr("data_agent.session.history._sessions_dir", lambda: tmp_path)
     runs = run_state.RunStates()
     runs.begin("one", "turn1")
     runs.request_stop("one", "turn1", lambda: None)
@@ -103,7 +106,9 @@ def test_cancelling_stays_busy_until_terminal_state(tmp_path, monkeypatch):
     runs.finish("one", "turn1", "cancelled")
     assert run_state.RunStates().snapshot("one")["status"] == "cancelled"
     runs.begin("one", "turn2")
-    assert run_state.RunStates().snapshot("one")["status"] == "unknown"
+    observer = run_state.RunStates()
+    assert observer.snapshot("one")["status"] == "running"
+    runs.finish("one", "turn2", "completed")
 
 
 def test_failed_annotation_keeps_error_budget_and_corrected_arguments_can_recover():

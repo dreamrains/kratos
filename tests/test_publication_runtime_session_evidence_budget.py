@@ -1,4 +1,6 @@
 """Original evidence references, cache revalidation, and tool budgets across sessions."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.component_drafts import model_product_slots
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
@@ -353,61 +355,56 @@ def test_s3_original_e09_normal_app_late_evidence_change_cannot_commit_old_packa
  assert seen[0]['commit_product_failure']==({'type':'ContractError','code':'result_file_digest'}
    if change=='tamper' else {'type':'FileNotFoundError','code':None})
  assert 'publication_snapshot' in seen[0]['commit_error']
- assert not loop.context.analysis_state.accepted_answers
+ assert not committed_answer_refs(loop.session_id)
 
 
-@pytest.mark.skip(reason='P4-01 tail: this witness still speaks the retired typed finalization round (submit_answer) and spins to the round cap; re-express on the Markdown terminal, plan 7.7')
-@pytest.mark.parametrize('behavior',['answer','tool_again','transport','savefail'])
-def test_s3_original_e10_normal_app_tool_budget_preserves_independent_fact_and_missing_goal(http_engine,monkeypatch,behavior):
- from data_agent.agent.loop import AgentLoop
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- _,cfg=http_engine;original=AgentLoop._prepare_analysis_turn;sid='e10_'+hashlib.sha256(behavior.encode('utf-8')).hexdigest()[:8]
- def prepare(loop,*a,**kw):
-  result=original(loop,*a,**kw)
-  if loop.session_id==sid:loop.context.turn_state.budget.max_tool_calls=2
-  return result
- monkeypatch.setattr(AgentLoop,'_prepare_analysis_turn',prepare)
- class FinalizationModel(_S3OriginalBudgetModel):
-  def chat(self,messages,system='',tools=None,**kw):
-   from tests.support.fixed_compaction import fixed_compaction_response
-   _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
-   if _summary_response is not None:
-       return _summary_response
-   names={(t.get('function') or t)['name'] for t in tools or []}
-   if '<accepted_answer_contract>' in system and names and names<={'submit_answer'}:
-    self.observe(messages,system,tools)
-    if behavior=='transport':raise ConnectionError('controlled terminal transport failure')
-    from data_agent.llm.client import Response,ToolCall
-    if behavior=='tool_again':return Response(tool_calls=[ToolCall('closed_attempt','top_n',self.args)])
-    from tests.support.publication_runtime import public_product_slots
-    view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-    return Response(text=markdown_from_typed({'content':[],'products':public_product_slots(view,[{'kind':'claim','tool':'describe_dataset','statistic':'rows'}])}))
-   return super().chat(messages,system=system,tools=tools,**kw)
- if behavior=='savefail':
-  import data_agent.session.history as store
-  monkeypatch.setattr(store,'commit_accepted_answer',lambda *a,**kw:(_ for _ in ()).throw(OSError('controlled final save failure')))
- text='分析上传数据，将其命名为experiment；报告原表行数和按amount降序的全部四组记录，保留无法计算的具体缺口。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount'],'topn_output':'records'};model=FinalizationModel(text, 'experiment', 'top_n', {'name': 'experiment', 'n': 4, 'sort_by': 'amount', 'ascending': False, 'columns': 'group,amount'}, [{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'rows'}}, {'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['group', 'amount'], 'parameters': params}}], preparatory_calls=[('describe_dataset', {'name': 'experiment','record_count':True,'sum_columns':[]})], expected_result_available=False, batch_actions=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;raw=b'group,amount\nA,1\nB,2\nC,3\nD,999\n'
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;response=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;state=manager.get(sid).context.analysis_state;turn=manager.get(sid).context.turn_state
- _s3_budget_output(cfg,'normal_tool_budget_'+behavior,{'events':events,'saved':saved,'refresh':refresh,'answer':answer,'receipts':state.tool_receipts,'calls':model.calls,'requests':model.requests,'executed_nonmeta_calls':turn.tool_calls,'max_tool_calls':turn.budget.max_tool_calls,'provider_calls':0},model=model)
- assert model.requests and model.requests[-1]['tools_closed']
- assert model.requests[-1]['offered_tools']==['submit_answer']
- assert len(model.requests)<=5, 'A closed tool response cannot request repeated main rounds.'
- ends=[v for k,v in events if k=='turn_end'];assert len(ends)==1
- if behavior in {'transport','savefail','tool_again'}:
-  assert not answer and ends[0]['status']=='failed'
-  assert turn.tool_calls==2 and not any(r['tool_name']=='top_n' for r in state.tool_receipts)
-  return
- assert answer and answer['requirement_outcomes'][0]['status']=='partial',events
- assert ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']==msg['content']
- assert turn.tool_calls==2 and not any(r['tool_name']=='top_n' for r in state.tool_receipts)
- assert manager.get(sid)._turn_budget_exhaustion['code']=='tool_calls'
- assert '4' in answer['body'] and '| D | 999 |' not in answer['body']
- assert len([v for k,v in events if k=='turn_end'])==1
+@pytest.mark.parametrize("behavior", ["answer", "tool_again", "transport", "savefail"])
+def test_original_e10_stop_delivers_the_count_and_keeps_the_uncomputed_ranking_open(
+    http_engine, monkeypatch, tmp_path, behavior,
+):
+    from data_agent.session import history
+    from tests.support import turn_script as ts
+
+    source = tmp_path / "experiment.csv"
+    source.write_bytes(b"group,amount\nA,1\nB,2\nC,3\nD,999\n")
+    question = "分析上传数据，将其命名为experiment；报告原表行数和按amount降序的全部四组记录，保留无法计算的具体缺口。"
+    counts = {"name": "experiment", "record_count": True, "sum_columns": []}
+    ranking = {"name": "experiment", "n": 4, "sort_by": "amount", "ascending": False,
+               "columns": "group,amount"}
+    additional = [ts.Tool("describe_dataset", counts)] if behavior == "tool_again" else []
+    if behavior == "transport":
+        tail = [ts.Fail(ConnectionError("controlled transport failure before ranking"))]
+        stop_code = "provider_request_failed"
+    else:
+        tail = [ts.Tool("top_n", ranking, also=additional)]
+        stop_code = "tool_calls"
+
+    if behavior == "savefail":
+        def fail_commit(*args, **kwargs):
+            raise OSError("controlled final save failure")
+        monkeypatch.setattr(history, "commit_accepted_answer", fail_commit)
+
+    script = ts.Script([
+        ts.Tool("load_data", {"source": ts.TICKET, "name": "experiment"}),
+        ts.Tool("describe_dataset", counts),
+        *tail,
+    ], tool_budget=2)
+    turn = ts.run(script, f"e10_current_{behavior}", question, source, monkeypatch=monkeypatch)
+    assert script.requests == ["main"] * 3
+    assert [tool for tool, _ in script.dispatched] == ["load_data", "describe_dataset"]
+    assert turn.loop.context.turn_state.tool_calls == 2
+    assert all(receipt["tool_name"] != "top_n" for receipt in turn.loop.context.analysis_state.tool_receipts)
+    assert "| D | 999 |" not in turn.public_text()
+    assert turn.events and [event for event, _ in turn.events].count("turn_end") == 1
+    assert any(message.get("execution_error", {}).get("code") == stop_code for message in turn.loop.messages)
+
+    if behavior == "savefail":
+        assert turn.status == "failed" and not turn.saved
+    else:
+        assert turn.status == "completed" and turn.end["run_state"]["execution_stopped"]
+        assert "记录数：4 条" in turn.body and "部分完成" in turn.body
+        assert turn.formal()["requirement_outcomes"][0]["status"] == "partial"
+        assert turn.saved[0]["content"] == turn.body
 
 
 @pytest.mark.parametrize('route',['sync','stream'])
@@ -426,13 +423,8 @@ def test_s3_original_e10_cross_executor_budget_reason_and_closure(engine,monkeyp
  # Execution-guard refusal also closes this loop's execution phase; the
  # BudgetExceeded capacity classification itself remains a separate rule.
  assert BudgetExceeded('guard',code=cause).closes_tools == (cause in {'tool_calls','elapsed_time','fallback_calls'})
- closes=True
- assert bool(loop._turn_budget_exhaustion)==closes and bool(loop._turn_finalization_mode)==closes
- offered={t['name'] for t in loop._tools_for_current_round()}
- if closes:
-  assert offered=={'submit_answer'}
-  assert not any(e['type']=='error' for e in events)
- else:assert 'describe_dataset' in offered
+ assert loop._turn_budget_exhaustion['code'] == cause
+ assert not any(e['type'] == 'suspended' for e in events)
  messages=[m for m in loop.messages if m.get('tool_call_id')=='blocked'];assert len(messages)==1
  issue=json.JSONDecoder().raw_decode(messages[0]['content'])[0]
  assert issue['code']==cause and issue['phase']=='admission'

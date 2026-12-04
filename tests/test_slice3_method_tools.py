@@ -325,7 +325,8 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(http
     from copy import deepcopy
     from decimal import Decimal
     from data_agent.agent.context import get_current_context
-    from data_agent.agent.publication.facts import load_receipt_result, load_execution_binding
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.agent.publication.products import read_products
     from data_agent.session.history import list_artifacts
     from tests.support.publication_runtime import published_refs
@@ -794,7 +795,8 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(http_eng
     from copy import deepcopy
     from decimal import Decimal
     from data_agent.agent.context import get_current_context
-    from data_agent.agent.publication.facts import load_receipt_result, load_execution_binding
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.agent.publication.products import read_products
     from data_agent.session.history import list_artifacts
     from tests.support.publication_runtime import published_refs

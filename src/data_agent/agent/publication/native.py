@@ -733,6 +733,12 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 or result['effective_n']!=metadata['effective_n']
                 or result['observed_x_range']!=metadata['observed_x_range']):
             raise ContractError('result_contract_mismatch','曲线原结果成员与同次执行的方法范围不一致。')
+        if (families := args.get('families')) is not None:
+            included = [fit['family'] for fit in result['fits']]
+            excluded = result['excluded_families']
+            if (metadata['configuration'].get('families') != families or metadata.get('excluded_families') != excluded
+                    or len(included) + len(excluded) != len(families) or set(included) | set(excluded) != set(families)):
+                raise ContractError('result_contract_mismatch', '实际曲线比较范围与原派发及排除原因不一致。')
         if not args.get("compare_weights") and "sensitivity" in result:
             raise ContractError("result_contract_mismatch", "未请求敏感性比较，原件不能自报独立比较值。")
         if args.get("compare_weights") and result["sensitivity"]["max_absolute_difference"] is not None:
@@ -1363,6 +1369,8 @@ def _minimal_business_product(claim,receipt,result):
         args=receipt["method_parameters"]
         from data_agent.tools.curve_fitting import curve_business_parameters
         parameters=curve_business_parameters(args)
+        if result.get('parameters', {}).get('families') != args.get('families'):
+            raise ContractError('result_contract_mismatch', '曲线候选族与原派发不一致。')
         for argument,business,default in (("value_scale","curve_value_scale","unknown"),("compare_weights","curve_compare_weights",False)):
             if result.get("parameters",{}).get(argument,default)!=args.get(argument,default):
                 raise ContractError("result_contract_mismatch", "曲线声明呈现或敏感性参数与原执行不一致。")
@@ -1446,7 +1454,7 @@ def _measurement_candidates(context, matches):
             continue
         try:
             if history is None:
-                history = load_canonical_history(session_id)
+                history = load_canonical_history(session_id, materialize_answers=False)
                 from data_agent.agent.request_requirements import confirmation_ids_for_request
                 eligible = confirmation_ids_for_request(context.analysis_state, history.messages, records.records)
             if eligible is not None and record.confirmation_id not in eligible:

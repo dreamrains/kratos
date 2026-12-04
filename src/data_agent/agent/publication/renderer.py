@@ -1625,7 +1625,7 @@ class Renderer:
                     continue
                 if self._presentation_signature(group[0]) != self._presentation_signature(other[0]):
                     continue
-                if all(self._curve_cell_covered(c, other) for c in group):
+                if all(self._curve_cell_covered(c, other) or self._curve_count_covered(c, other) for c in group):
                     matches.append(other_key)
                 elif (all(c['target'].get('metric') is None and not c['scope']['time_scope']
                           and c['basis_refs'][0]['result_path'][0] not in ('points','fits','scenarios')
@@ -1658,6 +1658,23 @@ class Renderer:
                 return True
         return False
 
+    def _curve_count_covered(self, claim, group):
+        basis = claim['basis_refs']
+        if (claim['target'].get('tool') != 'curve_fitting' or len(basis) != 1
+                or basis[0]['result_path'] != ['effective_n']):
+            return False
+        for table in group:
+            if (_curve_table_kind(table) != 'points'
+                    or table['basis_refs'] != [{**basis[0], 'result_path': ['points']}]
+                    or claim['scope']['dataset'] != table['scope']['dataset']
+                    or claim['scope']['time_scope'] not in ('', table['scope']['time_scope'])
+                    or claim['target']['parameters'] != table['target']['parameters']):
+                continue
+            path = ['target', 'curve_observation', 'effective_n']
+            return (table['target'].get('curve_observation', {}).get('effective_n') == claim['value']
+                    and (self._product_detail_paths is None or path in self._product_detail_paths.get(table['id'], ())))
+        return False
+
     @staticmethod
     def _comparison_cell_covered(claim, group):
         if claim.get('target', {}).get('tool') != 'compare_periods':
@@ -1688,7 +1705,8 @@ class Renderer:
         if key not in self._receipt_spans:
             pieces, scalars = [], []
             for item in group:
-                if self._comparison_cell_covered(item, group) or self._curve_cell_covered(item, group):
+                if (self._comparison_cell_covered(item, group) or self._curve_cell_covered(item, group)
+                        or self._curve_count_covered(item, group)):
                     continue
                 if type(item['value']) in (int, float, type(None)):
                     with _presenting({'kind':'claim','ref':item['id']}, labels=self._labels, method_members=self._method_members):
@@ -1723,9 +1741,11 @@ class Renderer:
                 pieces.append('、'.join(_cell(label) for label in owners) + '：' + content)
                 for item in group:self._record_emitted_limits(item,notes)
             for item in group:
-                if item.get('target',{}).get('curve_point') is not None:
+                if item.get('target',{}).get('curve_point') is not None and not self._curve_cell_covered(item, group):
                     pieces.append(_cell(self._product_label(item))+'\n\n'+self._claim_scope(item,context))
-            scope_first=next((item for item in group if item.get('target',{}).get('curve_point') is None),first)
+            scope_first = next((item for item in group if _curve_table_kind(item) == 'points'), None)
+            if scope_first is None:
+                scope_first = next((item for item in group if item.get('target', {}).get('curve_point') is None), first)
             scope_text='' if scope_first.get('target',{}).get('curve_point') is not None else self._claim_scope(scope_first,context,include_time=scope_first['id'] not in self._comparison_scopes)
             pieces += [scope_text, '' if first['id'] in self._unknown_unit_shared else _cell(self._claim_label(first, ['unit'], '未声明的单位保持未知。', 'limitation')),
                        '；'.join(_cell(note) for note in limits)]
@@ -1897,7 +1917,7 @@ class Renderer:
             if location not in previous['owner_ranges']:previous['owner_ranges'].append(dict(location))
 
     def add_requirement_gaps(self, gaps, *, audit_status=None, issue_code=None,
-                             stopped_chart=None, delivery_scope_unknown=False, lost_charts=()):
+                             stopped_chart=None, delivery_scope_unknown=False, lost_charts=(), withheld_explanation=()):
         """One public block per canonical request; every child keeps its trace."""
         groups={}
         for req,status,missing,coverage,reason in gaps:
@@ -1922,13 +1942,14 @@ class Renderer:
                     elif issue_code == 'execution_stopped':
                         notice = '执行已停止。已保留本轮可核的结果'
                         chart_notice = {
-                            'not_generated': '图表在停止前尚未生成',
                             'failed': '图表生成失败，未交付',
-                            'not_published': '本轮已有图产物，所求图表尚未随正式答复交付',
+                            'not_published': '本轮已经生成图表，尚未随正式答复交付',
                             'unverified': '图表未交付，停止前未能核验图产物',
                         }.get(stopped_chart)
                         if chart_notice and first.get('request_root'):
                             notice += '。' + chart_notice
+                        if any(req['id'] in withheld_explanation for req, *_ in group):
+                            notice += '。已审正文说明未随正式答复交付'
                         if delivery_scope_unknown and first.get('request_root'):
                             notice += '。原问其余交付范围尚未核定'
                     else:

@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from data_agent.agent.publication.renderer import accepted_render_rows
 from tests.support.component_drafts import model_product_slots
@@ -31,10 +33,10 @@ def test_archived_answer_component_excludes_old_products_and_preserves_originals
     before={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
     app,manager=_app(object(),object());loop=manager.get_or_create(session_id=sid)
     with use_agent_context(loop.context):
-        old=[read_answer(sid,ref) for ref in loop.context.analysis_state.accepted_answers]
+        old=[read_answer(sid,ref) for ref in committed_answer_refs(loop.session_id)]
         original=max(old,key=lambda a:len(a['body']))
         # Verify the exact observed historical AA, not a simplified substitute.
-        member='tmp/n2-real-1110-r3a/sessions/'+sid+'/'+next(r['path'] for r in loop.context.analysis_state.accepted_answers if r['answer_id']==original['answer_id'])
+        member='tmp/n2-real-1110-r3a/sessions/'+sid+'/'+next(r['path'] for r in committed_answer_refs(loop.session_id) if r['answer_id']==original['answer_id'])
         with ZipFile('artifacts/n2-natural-20261110-r3/natural-run.zip') as z:sealed=z.read(member)
         assert json.loads(sealed)==original
         stale=next(t for t in original['render_trace'] if t['kind']=='text' and t.get('part_id')=='s19p0')

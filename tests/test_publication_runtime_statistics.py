@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.source_units import external_source_write
 from tests.support.publication_inputs import persist_original_data
 from data_agent.tools.registry import registry
@@ -83,7 +85,7 @@ def test_uncomputed_selected_cost_and_insufficient_incremental_effect_have_disti
     assert statuses=={"not_computed","evidence_insufficient"}
     assert any(c["target"].get("statistic")=="sum" and c["value"]==180 for c in snap.as_dict()["claims"])
     assert persist_component_answer(loop,{"role":"assistant"},body) is None
-    assert {p["status"] for p in read_answer(loop.session_id,state.accepted_answers[-1])["requirement_outcomes"]}==statuses
+    assert {p["status"] for p in read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])["requirement_outcomes"]}==statuses
 
 
 @pytest.mark.parametrize("values,statistic,expected",[([0.051,0.01417],"min",0.01417),([0.051,0.01417],"mean",0.032585),([9007199254740993,9007199254740994],"min",9007199254740993)])
@@ -194,7 +196,7 @@ def test_confirmed_accounting_formula_uses_only_original_group_sums(engine, monk
         current = service.get(loop.session_id, record.confirmation_id)
         assert current.status.value == 'expired' and current.response is None
         assert not any((r['tool_name'] == 'transform_data' for r in loop.context.analysis_state.tool_receipts))
-        assert not loop.context.analysis_state.accepted_answers and (not calculation_author.native.calls)
+        assert not committed_answer_refs(loop.session_id) and (not calculation_author.native.calls)
         return
     terminal = load_session(loop.session_id)['messages'][-1]
     accepted = read_answer(loop.session_id, terminal['answer_ref'])
@@ -267,7 +269,7 @@ def test_no_data_prompt_preserves_consultation_route(http_engine,monkeypatch,kin
     declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))
     assert not [e for e in events if e['type'] in {'error','suspended'}],events
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert len(author.audit_requests)==1
     assert [p['text'] for p in author.audit_requests[0]['parts'].values() if p['kind']=='request']==[original]
     assert not any(r['tool_name'] not in {'list_data','tool_search'} for r in loop.context.analysis_state.tool_receipts)
@@ -310,7 +312,7 @@ def test_confirmation_record_change_before_commit_preserves_prior_history(engine
         loop.resume_turn(record.confirmation_id,'raw',expected_version=record.version,idempotency_key='original_choice')
     assert len(records)==1 and records[0]['error'],records
     assert records[0]['before'].messages==records[0]['after'].messages
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
 
 @pytest.mark.parametrize('prior_message', [False, True])
@@ -473,7 +475,7 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
     child_context=Context()
     child=child_context.run(AgentManager(client_factory=lambda **kw:object()).get_or_create,child_id)
     state=child.context.analysis_state
-    assert not state.accepted_answers and not state.tool_receipts and not state.evidence_records and not state.answer_requirements
+    assert not committed_answer_refs(state.session_id) and not state.tool_receipts and not state.evidence_records and not state.answer_requirements
     def verify_child():
         with use_agent_context(child.context):
             assert child.context.workspace.list_datasets()=={}
@@ -863,7 +865,7 @@ def test_data_export_failure_cannot_grant_current_delivery(engine,fault):
         before=list(loop.context.analysis_state.tool_receipts)
         assert not loop._record_turn_tool_result('export_data',result.summary,args,'export-rejected',structured)
         assert loop.context.analysis_state.tool_receipts==before
-        assert not loop.context.analysis_state.accepted_answers
+        assert not committed_answer_refs(loop.session_id)
         return
     seed(loop)
     original='只导出当前表';args={'name':'orders','path':'output/current.csv'}
@@ -892,9 +894,9 @@ def test_data_export_failure_cannot_grant_current_delivery(engine,fault):
     record,=records
     if record['error']:
         assert record['before'].messages==record['after'].messages
-        assert not loop.context.analysis_state.accepted_answers
+        assert not committed_answer_refs(loop.session_id)
     else:
-        saved=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        saved=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
         assert not saved['artifact_refs'] and all(o['status']!='answered' for o in saved['requirement_outcomes'])
         assert 'tampered' not in saved['body'] and '99' not in saved['body']
 
@@ -928,7 +930,7 @@ def test_independent_data_exports_keep_unchanged_file_after_other_source_changes
     with observe_commit(change_before_commit) as records:
         result=observed_turn(loop,original)
     assert len(records)==1 and records[0]['error'] is None,records
-    saved=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    saved=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert result.content==saved['body'] and all(o['status']=='partial' for o in saved['requirement_outcomes'])
     artifact,=saved['artifact_refs']
     assert artifact['target']['dataset']=='second'

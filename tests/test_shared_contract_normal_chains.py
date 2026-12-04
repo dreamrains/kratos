@@ -3,6 +3,8 @@
 These are deterministic contract witnesses, not natural semantic or browser
 acceptance. The original 180/77 and adjacent numerical matrices remain required.
 """
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.component_drafts import model_product_slots
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import is_publication_review, decode_review_request
@@ -606,7 +608,7 @@ def test_full_table_count_with_original_time_window_counterexample(engine, tmp_p
             repeated, = [value for name, value in replay if name == "turn_end"]
             assert repeated["status"] == "completed" and repeated["reply_id"] == saved["reply_id"]
             assert author.calls == attempts and attempts.count("describe_dataset") == 1
-            assert len(loop.context.analysis_state.accepted_answers) == 1
+            assert len(committed_answer_refs(loop.session_id)) == 1
             assert service.get(sid, record.confirmation_id).status.value == "resolved"
             _write(tmp_path, "count-card-recovery", stale=stale, resumed=events, replay=replay,
                    record=service.get(sid, record.confirmation_id).to_dict(), calls=attempts)
@@ -1060,7 +1062,8 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     from data_agent.web.blueprints.chat import _feed_events
     from data_agent.web.event_bus import EventQueue
     queue = EventQueue()
-    _feed_events(queue, loop, 'disclosure', loop.stream_turn(original))
+    execution = loop.begin_execution()
+    _feed_events(queue, loop, execution.turn_id, loop.stream_turn(original, execution=execution), execution.runs)
     events = ''.join(queue.iter())
     (tmp_path / 'public-sse.txt').write_text(events, encoding='utf-8')
     assert 'event: error' not in events and 'event: suspended' not in events
@@ -1075,7 +1078,7 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     assert raw['data'] == [{'person': 'Alice', 'amount': 40}, {'person': 'Bob', 'amount': 50}, {'person': 'Carol', 'amount': 60}]
     assert preview['id'] != computed['id']
     assert any((claim['value'] == 150 and claim['target'].get('statistic') == 'sum' for claim in read_products(state, computed)[0]))
-    reference = deepcopy(state.accepted_answers[-1])
+    reference = deepcopy(committed_answer_refs(state.session_id)[-1])
     answer = read_answer(loop.session_id, reference)
     root = next((req for req in state.answer_requirements if req.get('request_root') and req['original_text'] == original))
     private_path = cfg.sessions_resolved / loop.session_id / preview['detail_ref']['path']

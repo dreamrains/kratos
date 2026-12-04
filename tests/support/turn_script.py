@@ -164,6 +164,7 @@ class Script:
         self.request_policy = request_policy or ONE_SHOT
         self.requests = []  # 'main' or 'review', in SDK order
         self.views = []  # author views offered with each main request
+        self.tool_messages = []  # actual tool messages delivered to each main SDK request
         self.reviews = []  # views sent to the one review
         self.dispatched = []  # (tool name, deadline reached) for every real dispatch
         self.rebindings = []
@@ -206,6 +207,7 @@ class Script:
             f'next step is {type(step).__name__ if step else None}')
         if not reviewed:
             self.views.append(publication_view(request))
+            self.tool_messages.append([message['content'] for message in request['messages'] if message['role'] == 'tool'])
         self.requests.append('review' if reviewed else 'main')
         if reviewed:
             self.reviews.append(review_view(request))
@@ -384,12 +386,6 @@ def product_ref(view, **fields):
     from tests.support.component_drafts import model_product_slots
     slot, = product_slots(view, **fields)
     return model_product_slots(view)[slot]['ref']
-
-
-def chart_control(request_view, intent, *, source_ref=None):
-    """The private stop_chart line a main model may send with a tool round."""
-    offered = request_view['stop_chart_input']
-    return 'stop_chart: ' + json.dumps({'intent': intent, 'source_ref': source_ref or offered['source_ref']})
 
 
 def accept_all(part, view):

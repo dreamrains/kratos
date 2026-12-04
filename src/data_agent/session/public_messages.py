@@ -10,6 +10,12 @@ import uuid
 _ACK_CONTENT = "好的，继续。"
 PUBLIC_EXECUTION_FAILURE = "本轮执行未完成。已保存的结论仍保留；内部诊断已记录，未完成项不代表有效结论。"
 PREVIEW_PROGRESS = "已读取数据预览；本轮展示的行和字段以正式答复为准。"
+FORECAST_PROGRESS = "预测结果已计算；公开的预测点和方法详情以正式答复为准。"
+REVIEWED_RESULT_PROGRESS = {
+    'preview_data': PREVIEW_PROGRESS,
+    'forecast': FORECAST_PROGRESS,
+    'synthesize_time_series': '时间序列已对齐；公开的日期、来源和结果以正式答复为准。',
+}
 _COMPACTED_MARKER = "[Context compressed at turn boundary"
 
 # One public clause per stop cause. Provider text and tool diagnostics stay in
@@ -37,12 +43,13 @@ def stop_notice(code, *, tool_name=None):
     return "工具执行中止了本轮" if tool_name else "模型请求失败"
 
 
-def stopped_delivery_notice(code, *, tool_name=None):
+def stopped_delivery_notice(code, *, tool_name=None, complete=False):
     """The notice of a stopped turn that still delivered verifiable results.
 
     It is saved with the committed answer, so the live stream and a cold read show the same text.
     """
-    return "**执行停止：** " + stop_notice(code, tool_name=tool_name) + "。已保留本轮可核的结果，未完成项见答复。"
+    delivery = "本轮所求结果已交付。" if complete else "已保留本轮可核的结果，未完成项见答复。"
+    return "**执行停止：** " + stop_notice(code, tool_name=tool_name) + "。" + delivery
 
 
 def _is_compaction_ack(messages: list[dict], index: int) -> bool:
@@ -77,16 +84,22 @@ def drop_compaction_acks(messages: list[dict]) -> list[dict]:
     ]
 
 
-def assign_reply_ids(messages: list[dict]) -> None:
+def assign_reply_ids(messages: list[dict], *, legacy_session_id=None) -> None:
     """Persist one server-owned identity per assistant reply across tool steps."""
     current = None
+    originals = [dict(message) for message in messages] if legacy_session_id else ()
     for index, message in enumerate(messages):
         if _is_compaction_ack(messages, index):
             continue
         if message.get("role") == "user":
             current = None
         elif message.get("role") == "assistant":
-            current = current or message.get("reply_id") or "reply_" + uuid.uuid4().hex
+            current = current or message.get("reply_id")
+            if not current and legacy_session_id:
+                anchor = json.dumps([legacy_session_id, index, originals[:index + 1]], sort_keys=True,
+                                    ensure_ascii=False, default=str)
+                current = "legacy_" + hashlib.sha256(anchor.encode()).hexdigest()
+            current = current or "reply_" + uuid.uuid4().hex
             message["reply_id"] = current
             if message.get("answer_ref"):
                 current = None
@@ -153,9 +166,9 @@ def _validate_reply_reference(message: dict, reference=None) -> None:
     if reference is None:
         reference = message.get('answer_ref')
     body = message.get('content')
-    if (not isinstance(reference, dict) or not isinstance(body, str)
+    if (not isinstance(reference, dict) or ("content" in message and not isinstance(body, str))
             or not isinstance(reference.get('answer_id'), str) or not reference['answer_id']
-            or digest(body) != reference.get('content_sha256')
+            or ('content' in message and digest(body) != reference.get('content_sha256'))
             or message.get('answer_id', reference['answer_id']) != reference['answer_id']
             or message.get('answer_sha256', reference['content_sha256']) != reference['content_sha256']):
         raise ValueError('Accepted answer body or identity mismatch')
@@ -169,7 +182,7 @@ def read_accepted_reply(message: dict, session_id: str, *, answer=None) -> dict:
     _validate_reply_reference(message, reference)
     if answer is None:
         answer = read_answer(owner, reference)
-    if (answer["body"] != message.get("content")
+    if (("content" in message and answer["body"] != message["content"])
             or message.get("answer_id", answer["answer_id"]) != answer["answer_id"]
             or message.get("answer_sha256", answer["content_sha256"]) != answer["content_sha256"]):
         raise ValueError("Accepted answer body or identity mismatch")
@@ -262,25 +275,34 @@ def accepted_chart_artifacts(message: dict, session_id: str, *, answer=None) -> 
     return [row for row in accepted_artifacts(message,session_id,answer=answer) if row['type']=='chart']
 
 
-def model_history_inputs(messages: list[dict], session_id: str) -> list[dict]:
-    """Remove withdrawn material before sending any model history or summary input."""
+def history_revocations(messages, session_id):
     from data_agent.session.source_revocation import revoked_versions
-    from data_agent.agent.publication.accepted_answers import public_answer_access
 
-    revoked = {sid: revoked_versions(sid) for sid in {
+    return {sid: revoked_versions(sid) for sid in {
         session_id, *(m["inherited_from"] for m in messages if m.get("inherited_from")),
         *(m["inherited_answer_ref"]["session_id"] for m in messages if m.get("inherited_answer_ref")),
     }}
-    if not any(revoked.values()):
+
+
+def model_history_inputs(messages: list[dict], session_id: str, *, revoked=None) -> list[dict]:
+    """Remove withdrawn material before sending any model history or summary input."""
+    from data_agent.agent.publication.accepted_answers import public_answer_access
+
+    revoked = history_revocations(messages, session_id) if revoked is None else revoked
+    if not any(revoked.values()) and all("content" in message or not (message.get("answer_ref") or
+           message.get("inherited_answer_ref")) for message in messages):
         return messages
     projected = []
     for message in messages:
         own = message.get("inherited_from", session_id)
         if message.get("answer_ref") or message.get("inherited_answer_ref"):
             own, _ = reply_original(message, session_id)
-            body, restricted = public_answer_access(read_accepted_reply(message, session_id))
-            # Keep the trusted link only when the entire saved disclosure is readable.
-            projected.append({"role": "assistant", "content": body} if restricted else message)
+            try:
+                answer = read_accepted_reply(message, session_id)
+                body, restricted = public_answer_access(answer) if revoked.get(own) else (answer["body"], False)
+            except (ValueError, OSError, KeyError, TypeError):
+                body, restricted = "此条正式答复的原件不可核。", True
+            projected.append({"role": "assistant", "content": body} if restricted else {**message, "content": body})
         elif revoked.get(own) and message.get("role") != "user":
             row = {"role": message["role"], "content": "原过程涉及已撤销访问的数据。"}
             if "tool_call_id" in message:
@@ -442,23 +464,34 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
             continue
         formal = item.get('role') == 'assistant' and (item.get('answer_ref') or item.get('inherited_answer_ref'))
         if formal:
-            owner, reference = reply_original(item, session_id)
-            _validate_reply_reference(item, reference)
-            item['answer_id'] = reference['answer_id']
-            item['answer_sha256'] = reference['content_sha256']
-            if owner and withdrawn(owner):
-                from data_agent.agent.publication.accepted_answers import public_answer_access
-                item['content'], restricted = public_answer_access(read_accepted_reply(item, session_id))
-                if restricted:
-                    item['source_access'] = 'restricted'
+            try:
+                owner, reference = reply_original(item, session_id)
+                if "content" not in item or owner and withdrawn(owner):
+                    answer = read_accepted_reply(item, session_id)
+                    if owner and withdrawn(owner):
+                        from data_agent.agent.publication.accepted_answers import public_answer_access
+                        item["content"], restricted = public_answer_access(answer)
+                        if restricted:
+                            item["source_access"] = "restricted"
+                    else:
+                        item["content"] = answer["body"]
+                else:
+                    _validate_reply_reference(item, reference)
+                item["answer_id"] = reference["answer_id"]
+                item["answer_sha256"] = reference["content_sha256"]
+            except (ValueError, OSError, KeyError, TypeError):
+                for key in ("answer_ref", "inherited_answer_ref", "answer_id", "answer_sha256"):
+                    item.pop(key, None)
+                item["content"] = "此条正式答复的原件暂不可核。"
+                formal = False
         item.pop("execution_error", None)
         if item.get('role') == 'tool':
             item['progress_label'] = tool_progress_label(item.get('name', ''))
             item['progress_status'] = 'failed' if item.get('tool_issue') else (
                 'done' if isinstance(item.get('tool_receipt_ref'), dict) else 'recorded')
-        if (item.get('role') == 'tool' and item.get('name') == 'preview_data'
+        if (item.get('role') == 'tool' and item.get('name') in REVIEWED_RESULT_PROGRESS
                 and isinstance(item.get('tool_receipt_ref'), dict) and not item.get('tool_issue')):
-            item['public_summary'] = PREVIEW_PROGRESS
+            item['public_summary'] = REVIEWED_RESULT_PROGRESS[item['name']]
         if item.get('role') == 'tool' and isinstance(item.get('public_summary'),str):
             item['content']=item['public_summary']
         elif item.get('role') == 'tool' and isinstance(item.get('tool_receipt_ref'),dict):
@@ -475,6 +508,7 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
         if item.get('role') == 'tool' and session_id and withdrawn(item.get('inherited_from') or session_id):
             item['content'] = '部分数据已删除或撤权。保留的结果可在正式答复中查看。'
             item.pop('public_summary', None)
+            item.pop('public_file_refs', None)
         if _is_compaction_ack(messages, index):
             continue
         # Provider history retains actual calls for execution and reproduction.
@@ -549,9 +583,19 @@ def assistant_replies(messages: list[dict], session_id: str = "") -> list[dict]:
                 current["answer_id"] = message["answer_id"]
                 current["answer_ref"] = dict(message["answer_ref"])
                 current["answer_sha256"] = message["answer_sha256"]
+                if message.get("source_access"):
+                    current["source_access"] = message["source_access"]
                 # One accepted terminal body owns the public reply, never pre-tool prose.
                 current["content"] = message["content"]
                 current["chart_paths"] = []
         elif role == "tool" and current is not None and not current.get("answer_ref") and isinstance(content, str):
             current["chart_paths"].extend(re.findall(r"Chart saved:\s*(sessions/\S+\.html)", content))
     return [reply for reply in replies if reply["content"].strip() or reply["chart_paths"]]
+
+
+def public_reply(session_id: str, reply_id: str) -> dict:
+    from data_agent.session.history import load_reply_records
+
+    records = load_reply_records(session_id, reply_id)
+    matches = [reply for reply in assistant_replies(records, session_id) if reply["reply_id"] == reply_id]
+    return matches[0] if len(matches) == 1 else {}

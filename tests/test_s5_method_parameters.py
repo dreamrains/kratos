@@ -42,7 +42,7 @@ def _dispatch(loop, response, round_num):
 
 
 def test_original_diag03_parameters_are_rejected_atomically_by_the_actual_tool(engine):
-    from data_agent.agent.publication.turns import admit_native_call
+    from data_agent.agent.tool_execution import admit_native_call
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.registry import registry
     from data_agent.llm.client import ToolCall

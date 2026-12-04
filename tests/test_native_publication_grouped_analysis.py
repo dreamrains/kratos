@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from copy import deepcopy
 from tests.support.publication_inputs import verified_dispatch_original
 from tests.support.publication_inputs import persist_original_data, read_original_frame
@@ -1061,7 +1063,7 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
     assert (group in visible_text(body)) == (disclosure != 'amount_only')
     assert ('<details><summary>源整体审计</summary>' in body) == (disclosure == 'full_source')
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     answer = read_answer(loop.session_id, reference)
@@ -1116,7 +1118,7 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
     loop.client = fixed_client(rewrite, sdk)
     loop.auxiliary_llm_client = fixed_client(rewrite, sdk)
     observed_turn(loop, '仅改写原正式变化量与已发表方法范围，不新增计算、分组或源整体审计。')
-    newer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    newer = read_answer(loop.session_id, committed_answer_refs(loop.session_id)[-1])
     assert has_numeric_literal(newer['body'], 30) and marker not in newer['body']
     assert ('2026-11-09' in newer['body']) == (disclosure == 'full_source')
     assert sorted(accepted_product_detail_paths(newer, 'claim', total['id'])) == sorted(paths)
@@ -1257,7 +1259,7 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump_publica
     public = build_view(answer, 'turn')[0]
     assert marker not in encode(public) and private not in encode(public)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     assert read_answer(loop.session_id, reference) == answer
@@ -1344,7 +1346,7 @@ def test_topn_observation_uses_metadata_and_original_source_range_publication(co
     public = build_view(answer, 'turn')[0]
     assert ('源表记录数' in public['body']) is allowed
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     assert read_answer(loop.session_id, reference) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
 
@@ -1506,7 +1508,7 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
     public = build_view(answer, 'turn')[0]
     assert marker not in encode(public)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     assert read_answer(loop.session_id, reference) == answer
@@ -1684,7 +1686,7 @@ def test_funnel_actual_branch_and_original_operands_follow_formal_member_publica
     public = build_view(answer, 'turn')[0]
     assert marker not in encode(public)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     assert read_answer(loop.session_id, reference) == answer
@@ -1772,7 +1774,7 @@ def test_group_source_calendar_days_keeps_its_own_field_endpoints_and_same_answe
     if route != 'registry':
         return
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     file = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = file.read_bytes()
     assert read_answer(loop.session_id, reference) == answer

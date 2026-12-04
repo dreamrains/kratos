@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 """Independent grade/continuation boundaries and sealed-feedback local replays.
 
@@ -94,7 +96,7 @@ def test_actual_bar_receipt_keeps_grade_in_normal_and_review_unavailable_consume
     assert data['publication_level']==('result_bound' if purpose=='evidence' else 'exploratory')
     metadata=json.loads((cfg.sessions_resolved/loop.session_id/data['chart_metadata_ref']).read_bytes())
     assert metadata['purpose']==purpose
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert len(answer['artifact_refs'])==int(purpose=='evidence' and review_available)
     if purpose=='evidence' and not review_available:
         assert any(t['kind']=='artifact' and t['disposition']=='unassessed' for t in answer['render_trace'])
@@ -148,7 +150,7 @@ def test_real_method_feedback_is_corrected_without_a_host_word_filter_or_new_rev
     loop.run_turn_structured('报告记录数与金额合计，说明可做分析的条件和边界。')
     assert not main.errors and len(review.wire)==1
     assert all(METHOD_SCOPE_GUIDANCE in v['model_view_instruction'] for v in main.views)
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert good in answer['body'] and failed not in answer['body']
     assert '不适用任何趋势方法' not in answer['body']
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
@@ -176,7 +178,7 @@ def test_commit_rechecks_exact_grade_metadata_after_the_single_review(engine,mon
     events=list(loop.stream_turn('比较两日原金额并展示正式图。'))
     assert len(review.wire)==1 and review.original
     from data_agent.agent.publication.accepted_answers import read_answer
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert answer['audit_status']=='unavailable' and not answer['artifact_refs']
     assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
     assert any(i['code']=='publication_product_invalidated' for i in answer['issues'])
@@ -220,7 +222,7 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(htt
         refresh=http.get('/api/sessions/'+sid);assert refresh.status_code==200
         loop=manager.get_or_create(session_id=sid)
         # The original false-completion objects stay readable and immutable.
-        for ref in loop.context.analysis_state.accepted_answers:
+        for ref in committed_answer_refs(loop.session_id):
             assert read_answer(sid,ref)['answer_id']==ref['answer_id']
         before=deepcopy(loop.context.analysis_state.tool_receipts)
         prior_roots={r['id'] for r in loop.context.analysis_state.answer_requirements if r.get('request_root')}

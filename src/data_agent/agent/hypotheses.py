@@ -56,7 +56,7 @@ def build_candidate_set(context, data, candidates, owner, source_message_ref):
 
 def register_hypotheses(context, data, candidates, owner):
     """Persist the same host-assigned candidate contract admitted before execution."""
-    from .publication.turns import current_turn_owner
+    from .tool_execution import current_turn_owner
     loop,frame=current_turn_owner()
     payload=build_candidate_set(context,data,candidates,owner,frame.request_id)
     reference=persist_hypothesis_set(context.session_id,payload)
@@ -159,7 +159,7 @@ def candidate_execution_scope(state, candidate, execution_contexts):
     from copy import deepcopy
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.contracts import encode, ContractError
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.agent.publication.contracts import hypothesis_execution_context
     meta = hypothesis_execution_context(candidate, execution_contexts)
     if meta is None:
@@ -181,7 +181,7 @@ def candidate_execution_scope(state, candidate, execution_contexts):
             if len(owners) != 1:
                 raise ContractError('hypothesis_execution_context','冷读没有唯一原业务。')
             owner = owners[0]
-            history = load_canonical_history(state.session_id)
+            history = load_canonical_history(state.session_id, materialize_answers=False)
             messages = [m for m in history.messages if m.get('role') == 'user'
                         and m.get('request_id') == owner.get('source_message_ref')]
             if (len(messages) != 1 or not isinstance(owner.get('source_start'),int)

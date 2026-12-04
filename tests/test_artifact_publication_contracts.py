@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from copy import deepcopy
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
@@ -858,7 +860,7 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
             assert http.get('/api/files/' + Path(result.data['artifact_path']).with_suffix(suffix).as_posix()).status_code == 403
     answer = _publish_scoped_chart_fixture(loop, rid, title, accept=accept, expected_annotation=annotation)
     assert any((row.get('ref') == artifact['id'] and row.get('disposition') == 'accepted' for row in answer['render_trace'])) is accept
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     raw_answer = (own / reference['path']).read_bytes()
     assert 'sha256:' + hashlib.sha256(raw_answer).hexdigest() == reference['sha256']
     if not accept:

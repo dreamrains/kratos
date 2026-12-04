@@ -206,7 +206,7 @@ def test_stop_paused_before_atomic_admission_cannot_cancel_replacement(engine, m
 
 
 def test_stop_identity_check_and_signal_hold_the_begin_finish_boundary(engine):
-    from data_agent.web.run_state import RunStates
+    from data_agent.session.run_state import RunStates
     runs = RunStates()
     sid = 'stop_atomic_signal'
     signal, released, switching, switched = (threading.Event() for _ in range(4))

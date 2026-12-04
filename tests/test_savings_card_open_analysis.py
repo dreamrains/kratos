@@ -297,14 +297,19 @@ def test_savings_card_income_scope_uses_original_file_and_actual_confirmation(en
     allowed = choice == 'listed_price'
     author, reviewer, explanation = savings_card_income_clients(choice)
     app, manager = _app(author, reviewer)
-    sid = 'card_income'
     raw = (Path('reference/test_doc') / FILE).read_bytes()
     assert sha256(raw).hexdigest() == SOURCE_HASH
     with app.test_client() as http:
         ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), FILE)}).get_json()
         assert ticket['sha256'] == 'sha256:' + SOURCE_HASH
         author.tickets = {'orders': ticket}
-        initial = _events(http.post('/api/chat', json={'session_id': sid, 'message': INCOME_ORIGINAL, 'uploads': [ticket]}))
+        original_payload = {'message': INCOME_ORIGINAL, 'uploads': [ticket], 'request_key': 'savings-income-first-send'}
+        initial_response = http.post('/api/chat', json=original_payload)
+        sid = initial_response.headers['X-Data-Agent-Session-Id']
+        initial = _events(initial_response)
+        initial_run, = [row['run_state'] for event, row in initial if event == 'turn_end']
+        assert http.post('/api/chat', json=original_payload).status_code == 409
+        assert http.post('/api/chat', json={**original_payload, 'message': '改变的报价口径'}).status_code == 409
         card, = [row for event, row in initial if event == 'suspended']
         assert card['question'] == INCOME_QUESTION and {row['value'] for row in card['options']} == {'listed_price', 'cash_receipt'}
         loop = manager.get(sid)
@@ -317,6 +322,8 @@ def test_savings_card_income_scope_uses_original_file_and_actual_confirmation(en
         events = _events(http.post('/api/chat/resume', json=choice_payload))
         end, = [row for event, row in events if event == 'turn_end']
         assert end['status'] == 'completed' and end.get('answer_id'), events[-4:]
+        assert end['run_state']['request_id'] == initial_run['request_id']
+        assert end['run_state']['turn_id'] != initial_run['turn_id']
         assert len(reviewer.audit_requests) == 1
         assert service.get(sid, before.confirmation_id).response == choice
         reply, = [m for m in load_session(sid)['messages'] if m.get('answer_id') == end['answer_id']]
@@ -333,6 +340,11 @@ def test_savings_card_income_scope_uses_original_file_and_actual_confirmation(en
         calls_before_replay = list(author.calls)
         cold_app, _ = _app(author, reviewer)
         with cold_app.test_client() as cold:
+            first_send_retry = cold.post('/api/chat', json=original_payload)
+            assert first_send_retry.headers['X-Data-Agent-Session-Id'] == sid
+            retry_end, = [row for event, row in _events(first_send_retry) if event == 'turn_end']
+            assert retry_end['reply_id'] == end['reply_id'] and retry_end['answer_id'] == end['answer_id']
+            assert retry_end['reply_content'] == end['reply_content']
             replay = _events(cold.post('/api/chat/resume', json=choice_payload))
             replay_end, = [row for event, row in replay if event == 'turn_end']
             assert replay_end['status'] == 'completed' and replay_end['answer_id'] == end['answer_id']
@@ -343,9 +355,10 @@ def test_savings_card_income_scope_uses_original_file_and_actual_confirmation(en
 
 def _crash_savings_publication(phase, session_id):
     from data_agent.llm.client import LLMClient
-    from data_agent.session import history
+    import sqlite3
+
+    from data_agent.session import history_store
     from data_agent.web.app import create_app
-    from data_agent.web.run_state import RunStates
     from data_agent.config import get_config
 
     def forbidden(*args, **kwargs):
@@ -361,7 +374,7 @@ def _crash_savings_publication(phase, session_id):
         answers = [m for m in payload['messages'] if m.get('answer_id')]
         print(json.dumps({
             'run': payload['run_state'],
-            'answers': [(m['answer_id'], m['content']) for m in answers],
+            'answers': [(m['answer_id'], m['reply_id'], m['content']) for m in answers],
             'originals': len(originals),
         }))
         return
@@ -376,26 +389,28 @@ def _crash_savings_publication(phase, session_id):
         events = _events(http.post('/api/chat', json={'session_id': session_id, 'message': INCOME_ORIGINAL,
                                                      'uploads': [ticket]}))
         card, = [row for event, row in events if event == 'suspended']
-        if phase == 'before_reference':
-            save = history.save_session
+        connect = sqlite3.connect
 
-            def before_publish(messages, sid, *args, **kwargs):
-                if sid == session_id and messages and messages[-1].get('answer_ref'):
+        class CrashAtCommit(sqlite3.Connection):
+            def commit(self):
+                row = self.execute("SELECT state FROM runs WHERE session_id = ?", (session_id,)).fetchone()
+                state = json.loads(row[0]) if row else {}
+                if state.get("status") != "completed" or not state.get("answer_id"):
+                    return super().commit()
+                reference, = (json.loads(raw) for (raw,) in self.execute(
+                    "SELECT payload FROM messages WHERE session_id = ? ORDER BY ordinal", (session_id,))
+                    if json.loads(raw).get("reply_id") == state["reply_id"] and json.loads(raw).get("answer_ref"))
+                assert reference["answer_ref"]["answer_id"] == state["answer_id"]
+                assert state["request_id"]
+                if phase == "before_commit":
                     os._exit(61)
-                return save(messages, sid, *args, **kwargs)
+                super().commit()
+                os._exit(62)
 
-            history.save_session = before_publish
-        else:
-            finish = RunStates.finish
+        def instrumented_connect(*args, **kwargs):
+            return connect(*args, factory=CrashAtCommit, **kwargs)
 
-            def before_notification(self, sid, turn_id, status, **kwargs):
-                if sid == session_id and status == 'completed':
-                    snapshot = history.load_canonical_history(sid)
-                    if any(m.get('answer_ref') for m in snapshot.messages):
-                        os._exit(62)
-                return finish(self, sid, turn_id, status, **kwargs)
-
-            RunStates.finish = before_notification
+        history_store.sqlite3.connect = instrumented_connect
         _events(http.post('/api/chat/resume', json={
             'session_id': session_id, 'confirmation_id': card['confirmation_id'],
             'expected_version': card['version'], 'idempotency_key': 'sqlite-crash',
@@ -404,12 +419,13 @@ def _crash_savings_publication(phase, session_id):
     raise AssertionError('Missing process interruption at the publication boundary')
 
 
-@pytest.mark.parametrize(('phase', 'exit_code'), [('before_reference', 61), ('before_notification', 62)])
+@pytest.mark.parametrize(('phase', 'exit_code'), [('before_commit', 61), ('after_commit', 62)])
 def test_savings_card_cold_run_and_reply_agree_after_process_interruption(tmp_path, phase, exit_code):
     environment = dict(os.environ, SESSIONS_DIR=str(tmp_path / 'sessions'), WORKSPACE_DIR=str(tmp_path / 'workspace'),
                        API_KEY='offline-only', API_BASE='http://127.0.0.1:9', MODEL_CONTEXT_TOKENS='1000000',
                        MODEL_MAX_OUTPUT_TOKENS='128000', MODEL_TOKENIZER='tiktoken:o200k_base',
                        DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED='0')
+    environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
     child = [sys.executable, '-c', 'import sys; from tests.test_savings_card_open_analysis import '
              '_crash_savings_publication; _crash_savings_publication(*sys.argv[1:])']
     sid = 'savings_interrupted'
@@ -418,9 +434,10 @@ def test_savings_card_cold_run_and_reply_agree_after_process_interruption(tmp_pa
     cold = subprocess.run([*child, 'cold', sid], env=environment, capture_output=True, timeout=30, check=True)
     result = json.loads(cold.stdout.splitlines()[-1])
     assert result['originals'] == 1
-    if phase == 'before_reference':
+    if phase == 'before_commit':
         assert result['run']['status'] == 'unknown' and not result['answers']
     else:
-        (answer_id, body), = result['answers']
+        (answer_id, reply_id, body), = result['answers']
         assert result['run']['status'] == 'completed' and result['run']['answer_id'] == answer_id
+        assert result['run']['reply_id'] == reply_id and result['run']['request_id']
         assert '售价列' in body and '2502' in body and '单位未声明' in body

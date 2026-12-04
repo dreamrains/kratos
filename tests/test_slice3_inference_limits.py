@@ -1,6 +1,8 @@
 """Original observation scope, inference limits, and bounded review outcomes."""
 
 from __future__ import annotations
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_inputs import load_original_input,read_original_frame
@@ -282,7 +284,7 @@ def test_original_n12_empty_and_repeated_invalid_publication_kernel(engine,tmp_p
     first='' if last!='empty' else 'invalid candidate'
     with pytest.raises(ContractError) as rejected:_publication_owner.publish(loop,first)
     assert rejected.value.code=='request_terminal_draft'
-    assert not loop._turn_finalization_recovery_used and not loop.context.analysis_state.accepted_answers
+    assert not loop._turn_finalization_recovery_used and not committed_answer_refs(loop.session_id)
     final=draft(component_snapshot(loop)) if last=='valid' else '' if last=='empty' else 'invalid candidate'
     if last=='valid':
         snapshot=component_snapshot(loop)
@@ -299,7 +301,7 @@ def test_original_n12_empty_and_repeated_invalid_publication_kernel(engine,tmp_p
     else:
         with pytest.raises(ContractError) as rejected:_publication_owner.publish(loop,final)
         assert rejected.value.code=='request_terminal_draft'
-        assert not loop.context.analysis_state.accepted_answers and not loop._accepted_answer
+        assert not committed_answer_refs(loop.session_id) and not loop._accepted_answer
         assert any(c['value']==12 for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset' for c in read_products(loop.context.analysis_state,r)[0])
         answer=None
     # The host document is already compiled. Its corruption never opens a
@@ -369,7 +371,7 @@ def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounde
     assert [c for c in model.calls if c != 'tool_search'] == ['describe_dataset']
     assert sum((r['tool_name'] == 'describe_dataset' for r in loop.context.analysis_state.tool_receipts)) == 1
     if candidates[-1] != 'valid':
-        assert answer is None and (not loop.context.analysis_state.accepted_answers)
+        assert answer is None and (not committed_answer_refs(loop.session_id))
         assert any(c['value']==180 for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset' for c in read_products(loop.context.analysis_state,r)[0])
         if streaming:
             assert any((e['type'] == 'error' for e in events)) and (not body)
@@ -377,7 +379,7 @@ def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounde
     assert answer and body == answer['body'] == message['content'] and ('180' in body)
     assert answer['draft_digest'] != digest(candidates[0])
     assert 'invalid candidate' not in body and 'tool_calls' not in body
-    assert len(loop.context.analysis_state.accepted_answers) == 1 and all((r['status'] == 'answered' for r in answer['requirement_outcomes']))
+    assert len(committed_answer_refs(loop.session_id)) == 1 and all((r['status'] == 'answered' for r in answer['requirement_outcomes']))
     if streaming:
         assert not any((e['type'] in {'error', 'suspended'} for e in events))
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
@@ -447,7 +449,8 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine, tmp_pa
             from copy import deepcopy
             import hashlib, io
             from data_agent.agent.context import get_current_context, use_agent_context
-            from data_agent.agent.publication.facts import load_receipt_result, load_execution_binding
+            from data_agent.agent.publication.facts import load_receipt_result
+            from data_agent.agent.tool_execution import load_execution_binding
             from data_agent.agent.publication.products import read_products
             from data_agent.session.history import load_session, list_artifacts
             from data_agent.agent.publication.accepted_answers import read_answer

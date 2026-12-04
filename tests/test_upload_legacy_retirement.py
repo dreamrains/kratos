@@ -65,9 +65,17 @@ def test_retired_upload_originals_are_readable_but_never_actionable(tmp_path, mo
             operation()
     loop=AgentLoop(client=object(),session_id=sid)
     assert confirmation_runtime.load_suspension(loop, record.confirmation_id) is None
-    assert "not found" in loop.resume_turn(record.confirmation_id,"business").content
-    events=list(loop.resume_turn_streaming(record.confirmation_id,"business"))
-    assert len(events)==1 and events[0]["type"]=="error" and "not found" in events[0]["message"]
+    from data_agent.session.history import committed_answer_refs
+    from data_agent.session.run_state import read_durable_run
+
+    response = loop.resume_turn(record.confirmation_id, "business")
+    assert response.execution_notice and response.answer_id is None
+    assert read_durable_run(sid)["reason"] == "confirmation_rejected"
+    events = list(loop.resume_turn_streaming(record.confirmation_id, "business"))
+    error, = (event for event in events if event["type"] == "error")
+    assert error["code"] == "confirmation_rejected"
+    assert read_durable_run(sid)["status"] == "failed"
+    assert not committed_answer_refs(sid)
     assert service.get(sid,record.confirmation_id)==record
     assert {p.name:p.read_bytes() for p in store.directory.iterdir() if p.is_file()}==before
     with pytest.raises(UnknownResolutionAction):
@@ -113,15 +121,16 @@ def test_normal_and_restored_managers_never_install_the_retired_upload_action(tm
     state=AnalysisSessionState(restored_sid,goal="original persisted recovery goal")
     state.save()
     history=load_canonical_history(restored_sid)
-    originals={name:(cfg.sessions_resolved/restored_sid/name).read_bytes()
-               for name in ("conversation.json","analysis_state.json")}
+    state_file = cfg.sessions_resolved / restored_sid / "analysis_state.json"
+    original_state = state_file.read_bytes()
     restored=manager.get_or_create(session_id=restored_sid)
     assert restored.messages==original_messages==history.messages
     assert restored.context.analysis_state.goal=="original persisted recovery goal"
     assert restored.context.analysis_state.session_id==restored_sid
     after=load_canonical_history(restored_sid)
     assert (after.revision,after.sha256,after.messages)==(history.revision,history.sha256,history.messages)
-    assert {name:(cfg.sessions_resolved/restored_sid/name).read_bytes() for name in originals}==originals
+    assert state_file.read_bytes() == original_state
+    assert not (cfg.sessions_resolved / restored_sid / "conversation.json").exists()
     for loop in (fresh,restored):
         assert "bind_uploaded_objects" not in confirmation_runtime.confirmation_service(loop).action_registry._handlers
         assert not hasattr(loop,"_bind_current_uploads") and not hasattr(loop,"_after_confirmation_resolution")

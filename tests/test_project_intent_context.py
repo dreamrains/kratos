@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import _NativeProductModel
 from tests.test_trusted_publication_semantics import engine
 import json
@@ -100,7 +102,7 @@ def test_report_prompt_uses_conversation_synthesis_instead_of_report_tools(engin
     assert content in reply
     assert len(author.audit_requests) == 1
     assert not author.calls
-    assert len(loop.context.analysis_state.accepted_answers) == 1
+    assert len(committed_answer_refs(loop.session_id)) == 1
 
 def test_data_command_parses_multiple_quoted_paths_and_context():
     from data_agent.agent.repl import _format_data_command_prompt, _parse_data_command_args

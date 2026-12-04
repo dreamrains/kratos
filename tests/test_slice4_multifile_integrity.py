@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from data_agent.session.history import committed_answer_refs
 from data_agent.llm.client import ToolCall
 
 from pathlib import Path
@@ -17,7 +19,8 @@ def test_joint_alignment_keeps_every_real_parent_unknown_and_cold_product_withou
     from copy import deepcopy
     from contextvars import Context
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.facts import load_execution_binding, load_receipt_result
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.web.agent_manager import AgentManager
     from tests.support.publication_inputs import persist_original_data, read_original_frame
@@ -142,7 +145,7 @@ def test_original_r05_explicit_merge_uses_actual_pairs_and_persists_same_answer(
             ('describe_dataset',{'name':'joined','record_count':True,'sum_columns':[]})]
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':tickets,'message':'加载card_orders、user_flow两份附件。明确按user_id做inner合并，保留重复键的全部配对，保存为joined；只报告joined记录数，不将同键关系解释为因果。'}))
         end,=[v for k,v in events if k=='turn_end'];assert end['status']=='completed',events
-        ref=manager.get(sid).context.analysis_state.accepted_answers[-1]
+        ref=committed_answer_refs(manager.get(sid).session_id)[-1]
         answer=read_answer(sid,ref)
         assert '15315' in answer['body']
         assert any(c['target'].get('dataset')=='joined' and c['target'].get('statistic')=='rows' and c['value']==15315 for c in answer['source_snapshot']['claims'])

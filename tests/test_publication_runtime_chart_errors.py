@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.component_drafts import model_product_slots
 from tests.test_shared_contract_normal_chains import engine as detached_engine
 """Chart failure evidence, original request bindings, and visible reasons."""
@@ -67,7 +69,7 @@ def test_s3_chart_error_actual_method_and_native_field_admission_agree(engine,ro
 @pytest.mark.parametrize('fault', ['unbound','session','arguments','plan','digest','step','requirement',
                                     'delivery','identity','source','error_type'])
 def test_refused_scatter_cannot_acquire_another_chart_dispatch(engine, fault):
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from tests.support.publication_runtime import native_operation_request
 
     loop, cfg = engine
@@ -106,7 +108,7 @@ def test_refused_scatter_cannot_acquire_another_chart_dispatch(engine, fault):
     recorded = loop._record_turn_tool_result('create_chart', json.dumps(failure), args,
         'borrowed-chart-proof', failure, execution_binding=binding)
     assert not recorded and (state.answer_requirements, state.tool_receipts) == before
-    assert not state.accepted_answers
+    assert not committed_answer_refs(state.session_id)
     assert (cfg.sessions_resolved / loop.session_id / old_receipt['detail_ref']['path']).read_bytes() == raw
 
 

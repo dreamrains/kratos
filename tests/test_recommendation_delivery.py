@@ -3,6 +3,8 @@
 Finite authors test the current transport and host ownership. They do not
 establish natural-model recommendation quality or browser acceptance.
 """
+
+from data_agent.session.history import committed_answer_refs
 from copy import deepcopy
 import json
 
@@ -67,7 +69,7 @@ def _guidance(loop):
     from data_agent.agent.publication.answer_source import build_view
     from data_agent.agent.publication.snapshots import snapshot_for_turn
     from data_agent.agent.publication.runtime import _independent_reviewed_text
-    reference=loop.context.analysis_state.accepted_answers[-1]
+    reference=committed_answer_refs(loop.session_id)[-1]
     answer=read_answer(loop.session_id,reference)
     with use_agent_context(loop.context):
         current=snapshot_for_turn(loop)
@@ -179,7 +181,7 @@ def test_source_change_hides_dependent_guidance_without_rewriting_the_accepted_o
     from tests.support.source_units import external_source_write
     original='加载附件并命名为sales；比较两个原窗口的amount，给出净收益补数与条件行动。'+RULE
     loop,answer,_=_normal(engine,tmp_path,original,[PROFIT,ACTION]);_same_original(loop,answer,[PROFIT,ACTION])
-    ref=next(r for r in loop.context.analysis_state.accepted_answers if r['answer_id']==answer['answer_id'])
+    ref=next(r for r in committed_answer_refs(loop.session_id) if r['answer_id']==answer['answer_id'])
     path=get_config().sessions_resolved/loop.session_id/ref['path'];raw=path.read_bytes()
     with use_agent_context(loop.context):external_source_write(loop,'sales',_frame().assign(amount=[100.,200.,200.,300.]))
     assert not _guidance(loop)[1]
@@ -398,8 +400,6 @@ def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_i
             old_path.write_bytes(old_bytes)
             old_ref = dict(ref, path=old_path.relative_to(folder).as_posix(),
                            sha256="sha256:" + hashlib.sha256(old_bytes).hexdigest())
-            state.accepted_answers[-1] = old_ref
-            state.save()
             saved = load_session(sid)
             for row in saved["messages"]:
                 if row.get("answer_ref") == ref:

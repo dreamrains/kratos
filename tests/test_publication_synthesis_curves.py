@@ -1,4 +1,6 @@
 """Verified retention curve claims, original unit evidence, and bound chart rendering."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from data_agent.tools.registry import registry
 from tests.support.publication_inputs import persist_original_data
@@ -346,7 +348,7 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(core_eng
     if field_scope != 'complete_points':
         assert weight not in body and maturity not in body and ('400' not in body)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     answer = read_answer(loop.session_id, reference)
@@ -582,7 +584,7 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
         body = retained['body']
         assert [span_text(retained, row) for row in retained['render_trace'] if row.get('scope_bindings')] == old
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     answer = read_answer(loop.session_id, reference)
@@ -705,7 +707,7 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(c
     cold = Context().run(lambda: read_products(state, receipt, for_display=True)[0])
     assert (middle['id'] in {c['id'] for c in cold}) == (not gap) and last['id'] in {c['id'] for c in cold}
     assert all((p.read_bytes() == raw for p, raw in before.items())) and len(fits) == 3
-    assert not state.accepted_answers
+    assert not committed_answer_refs(state.session_id)
 
 
 @pytest.mark.parametrize('operation,route,gap', [(o, 'registry', g) for o in ('rename', 'resample') for g in (False, True)] + [('filter', 'direct', False), ('filter', 'automatic', False)])
@@ -811,7 +813,7 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock_p
     if route != 'registry':
         return
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    reference = committed_answer_refs(loop.session_id)[-1]
     file = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = file.read_bytes()
     assert read_answer(loop.session_id, reference) == answer

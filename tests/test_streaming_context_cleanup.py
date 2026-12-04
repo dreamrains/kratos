@@ -1,4 +1,6 @@
 """Context cleanup and durable delivery through the single publication path."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import pytest
@@ -142,7 +144,7 @@ def test_explicit_card_resumes_original_after_short_input_and_independent_topic(
         assert not any(e['type'] == 'suspended' for e in events)
     stored = confirmation_runtime.confirmation_service(loop).get(loop.session_id, card.confirmation_id)
     assert stored.status.value == 'suspended' and stored.response is None
-    originals = deepcopy(loop.context.analysis_state.accepted_answers)
+    originals = deepcopy(committed_answer_refs(loop.session_id))
     author = FixedAuthor('回归分析用于刻画变量之间的条件关系。')
     cold = AgentManager(client_factory=lambda **_: author).get_or_create(session_id=loop.session_id)
     events = list(cold.resume_turn_streaming(card.confirmation_id, '解释回归',
@@ -151,7 +153,7 @@ def test_explicit_card_resumes_original_after_short_input_and_independent_topic(
     accepted = cold._accepted_answer
     assert accepted['source_snapshot']['requirements'][0]['source_request'] == '什么是回归分析？'
     assert [r['confirmation_id'] for r in accepted['source_snapshot']['confirmation_refs']] == [card.confirmation_id]
-    assert cold.context.analysis_state.accepted_answers[:2] == originals
+    assert committed_answer_refs(cold.session_id)[:2] == originals
     assert all(read_answer(loop.session_id, ref) for ref in originals)
     stored = confirmation_runtime.confirmation_service(cold).get(loop.session_id, card.confirmation_id)
     assert stored.status.value == 'resolved' and stored.response == '解释回归'

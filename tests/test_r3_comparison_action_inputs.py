@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.source_units import external_source_write
 from tests.support.publication_inputs import persist_original_data
 from tests.support.component_drafts import component_snapshot
@@ -223,7 +225,7 @@ def test_partial_user_span_never_turns_verified_numbers_into_action_coverage(eng
     assert error.value.code=='stale_terminal_products'
     # The immutable original facts survive a rejected whole stale response.
     assert snapshot.as_dict()['claims']==changed.as_dict()['claims']
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
 
 def test_same_turn_action_fragments_bind_as_one_ordered_current_rule(engine):

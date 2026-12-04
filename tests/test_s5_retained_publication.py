@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.rendered_text import span_text
 from tests.support.publication_inputs import persist_original_data, read_original_frame
 import json as _component_json
@@ -131,8 +133,8 @@ def test_normal_loop_retained_optional_and_required_missing_have_distinct_outcom
     loop.client=LLMClient(model_id='private/retained-loop',max_tokens=65536,transport=replay,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
     loop.run_turn_structured('请计算记录数与amount总额并解释证据限制。')
-    assert loop.context.analysis_state.accepted_answers, loop.messages[-1]
-    first_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    assert committed_answer_refs(loop.session_id), loop.messages[-1]
+    first_ref = deepcopy(committed_answer_refs(loop.session_id)[-1])
     first = read_answer(loop.session_id, first_ref)
     if required_missing:
         assert any(o['status']!='answered' for o in first['requirement_outcomes'])
@@ -141,8 +143,8 @@ def test_normal_loop_retained_optional_and_required_missing_have_distinct_outcom
         first_path = engine[1].sessions_resolved / loop.session_id / first_ref['path']
         first_bytes = first_path.read_bytes()
         loop.run_turn_structured('请改成业务负责人表达，强调可行动含义，保持数字、范围和证据等级。')
-        second=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
-        assert len(loop.context.analysis_state.accepted_answers)==2, loop.messages[-1].get('content')
+        second=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
+        assert len(committed_answer_refs(loop.session_id))==2, loop.messages[-1].get('content')
         proposal, = replay.rewrite_arguments
         assert set(json.loads(proposal))=={'source_answer','audience','scope','content'}
         raw_rewrite=second['submission_trace']['initial_raw_arguments']

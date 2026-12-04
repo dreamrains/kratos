@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from data_agent.session.history import committed_answer_refs
+
 import json
 
 import pytest
@@ -102,7 +104,7 @@ def test_unexecuted_tool_markup_is_withheld_and_the_next_original_can_recover(en
         assert original in [p['text'] for p in review['parts'].values() if p['kind'] == 'request']
         assert 'DSML' not in body
         assert loop.context.analysis_state.tool_receipts == receipts
-        refs = loop.context.analysis_state.accepted_answers
+        refs = committed_answer_refs(loop.session_id)
         assert len(refs) == number
         answer = read_answer(loop.session_id, refs[-1])
         assert answer['body'] == body and not answer['source_snapshot']['claims']

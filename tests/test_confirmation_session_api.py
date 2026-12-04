@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import json
 import pytest
@@ -347,7 +349,7 @@ def test_unreadable_analysis_state_preserves_exact_published_history_and_refuses
     loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
     observed_turn(loop,original)
-    reference=loop.context.analysis_state.accepted_answers[-1]
+    reference=committed_answer_refs(loop.session_id)[-1]
     answer=read_answer(loop.session_id,reference)
     own=cfg.sessions_resolved/loop.session_id
     state_path=own/'analysis_state.json';state_path.write_bytes(b'{controlled broken state')

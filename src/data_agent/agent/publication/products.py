@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from typing import NamedTuple
 
+from data_agent.session.history import committed_answer_refs
+
 from data_agent.agent.publication.contracts import ContractError, digest, encode
 from data_agent.tools.result_reference import structured_result_digest
 
@@ -223,15 +225,15 @@ def tool_display_projection(context, receipt, public_result):
     # original remains available to the existing author/review consumers.
     if receipt['tool_name']=='run_python':
         return {'summary':'程序执行返回已保存；正式结果以本轮答复及其证据详情为准。'}
-    if receipt['tool_name'] == 'preview_data':
-        from data_agent.session.public_messages import PREVIEW_PROGRESS
-        return {'summary': PREVIEW_PROGRESS}
-    links=[]
+    from data_agent.session.public_messages import REVIEWED_RESULT_PROGRESS
+    if receipt['tool_name'] in REVIEWED_RESULT_PROGRESS:
+        return {'summary': REVIEWED_RESULT_PROGRESS[receipt['tool_name']]}
+    files=[]
     if (receipt['tool_name'] in {'read_file','list_files','load_data','reload_data'}
             and isinstance(public_result.get('summary'),str) and isinstance(public_result.get('data'),dict)):
-        from data_agent.tools.file_ops import file_delivery_links
+        from data_agent.tools.file_ops import file_delivery_references
         if structured_result_digest(public_result['data'])==receipt.get('structured_result_sha256'):
-            links=file_delivery_links(context,receipt,public_result['data'])
+            files=file_delivery_references(context,receipt,public_result['data'])
     method_members={}
     claims,artifacts,gaps,_,effects,rows,_=collect_products(context.analysis_state,context.session_id,
         receipt_ids={receipt['id']},_with_rows=True,method_members=method_members)
@@ -260,10 +262,10 @@ def tool_display_projection(context, receipt, public_result):
             # Registration of candidates, never a verified semantic relation.
             renderer.add('未审核候选（仅登记）：'+encode(effect['details']['candidates']),
                 part_id=effect['id'],kind='effect',ref=effect['id'])
-    # Project actual product values/links rather than echoing the complete
+    # Project actual product values and references, not the complete
     # native response, replay program or diagnostics. Originals remain full.
     body=renderer.body or '工具原件已保存；公开内容以本轮正式答复为准。'
-    return {'summary':'\n\n'.join([body,*links])}
+    return {'summary': body, **({'files': files} if files else {})}
 
 
 def current_request_products(context, request, selected):
@@ -286,7 +288,7 @@ def current_request_products(context, request, selected):
     state, read = context.analysis_state, context.publication_read
     if (not request or not read or state.session_id != context.session_id
             or request not in state.answer_requirements or not request.get('request_root')
-            or any(ref.get('snapshot_digest') == read.snapshot.digest for ref in state.accepted_answers)):
+            or any(ref.get('snapshot_digest') == read.snapshot.digest for ref in committed_answer_refs(state.session_id))):
         return []
     if (read.active_requirements != encode([r for r in state.answer_requirements
                                            if r.get('lifecycle_status') == 'active'])
@@ -310,7 +312,7 @@ def current_request_products(context, request, selected):
         loop = SimpleNamespace(session_id=context.session_id, context=context)
         def selection_current():
             return snapshots._same_metadata_scope(read.metadata_selection,
-                snapshots._metadata_scope_for_request(loop, load_canonical_history(state.session_id)))
+                snapshots._metadata_scope_for_request(loop, load_canonical_history(state.session_id, materialize_answers=False)))
         if not selection_current():
             return []
         verify_publication_source_trust(state, (row for row in read.rows if row['id'] in refs),
@@ -320,7 +322,8 @@ def current_request_products(context, request, selected):
         rows = []
         for receipt in state.tool_receipts:
             selected = [c for c in claims if c['basis_refs'][0]['receipt_id'] == receipt['id']]
-            if not selected or receipt.get('request_requirement_id') != request['id']:
+            if (not selected or receipt.get('request_requirement_id') != request['id']
+                    or receipt['tool_name'] in {'forecast', 'synthesize_time_series'}):
                 continue
             selected, gaps, paths = public_product_view(context, receipt, selected,
                 [g for g in read.gaps if g.get('receipt_id') == receipt['id']],

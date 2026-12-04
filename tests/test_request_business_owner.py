@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_inputs import persist_original_data
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import declare_review_original
@@ -42,7 +44,7 @@ def test_current_original_source_failure_uses_host_evidence_status(engine, tmp_p
     loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
     result=loop.run_turn_structured(original)
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     host=answer['source_snapshot'];assert len(damaged)==1
     (tmp_path/'source-failure-answer.json').write_text(encode(answer),'utf-8')
     assert not host['claims'] and all(row['status']!='answered' for row in answer['requirement_outcomes']),result
@@ -205,7 +207,7 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     issues = [m['tool_issue'] for m in loop.messages if m.get('tool_issue')]
     assert {i['code'] for i in issues} == {'business_source_missing'}
     assert all(i['fault_scope']=='call' and i['recoverability']=='correct_proposal' for i in issues)
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     root = answer['source_snapshot']['requirements'][0]
     assert root['verified_limits'][0]['kind']=='dataset_absence'
     assert root['verified_limits'][0]['dataset']=='missing_orders'
@@ -215,7 +217,7 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     # can grant current reuse, including the original dataset-absence boundary.
     import data_agent.agent.publication.runtime as publication
     from data_agent.agent.publication.contracts import ContractError
-    baseline_ref = deepcopy(state.accepted_answers[-1])
+    baseline_ref = deepcopy(committed_answer_refs(state.session_id)[-1])
     original_sources_current = accepted_answer_owner.answer_sources_current
     source_observations = []
     def observe_sources_current(owner, snapshot):
@@ -239,8 +241,8 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
         _owner_data_agent_agent_publication_answer_source._baseline_product_views(loop, baseline_ref)
     assert rejected.value.code == 'stale_answer_baseline'
     assert source_observations == [(True, False)], 'Reach the actual absence-currentness guard, not another earlier error.'
-    assert state.accepted_answers == [baseline_ref] and not state.tool_receipts
-    assert read_answer(loop.session_id, state.accepted_answers[-1]) == answer
+    assert committed_answer_refs(state.session_id) == [baseline_ref] and not state.tool_receipts
+    assert read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1]) == answer
 
 
 def test_original_consultation_avoids_data_review_and_invented_data_work(engine):
@@ -254,7 +256,7 @@ def test_original_consultation_avoids_data_review_and_invented_data_work(engine)
     result=loop.run_turn_structured(text)
     assert len(model.audit_requests)==1
     assert '回归描述变量间的条件关系' in result.content
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert answer['body']==result.content and answer['audit_status']=='reviewed'
     assert answer['requirement_outcomes'][0]['status']=='answered'
     assert answer['source_snapshot']['claims']==[]
@@ -275,7 +277,7 @@ def test_unbound_preview_cannot_create_a_business_or_be_adopted_later(engine):
     assert not state.tool_receipts
     assert any('execution_not_authorized' in str(message.get('content',''))
                for message in loop.messages if message.get('role')=='tool')
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     assert not answer['source_snapshot']['claims']
 
 
@@ -401,7 +403,7 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(e
     loop.client=loop.auxiliary_llm_client=first
     declare_review_original(loop,original='报告当前总额并验证未来增长。')
     loop.run_turn_structured('报告当前总额并验证未来增长。')
-    state=loop.context.analysis_state;ref=deepcopy(state.accepted_answers[-1])
+    state=loop.context.analysis_state;ref=deepcopy(committed_answer_refs(state.session_id)[-1])
     original=read_answer(loop.session_id,ref);raw=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
     prior={row['requirement_id'] for row in original['requirement_outcomes']}
     assert {row['status'] for row in original['requirement_outcomes']}=={'partial'}
@@ -413,7 +415,7 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(e
     loop.client=loop.auxiliary_llm_client=rewrite
     declare_review_original(loop,original='请向负责人改写原答，保留数值与未完成项。')
     result=loop.run_turn_structured('请向负责人改写原答，保留数值与未完成项。')
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     old=[row for row in answer['requirement_outcomes'] if row['requirement_id'] in prior]
     current=[row for row in answer['requirement_outcomes'] if row['requirement_id'] not in prior]
     assert old and {row['status'] for row in old}=={'partial'}
@@ -434,7 +436,7 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(e
     loop.client=loop.auxiliary_llm_client=follow
     declare_review_original(loop,original='继续原业务，保留未完成项，不新增计算。')
     loop.run_turn_structured('继续原业务，保留未完成项，不新增计算。')
-    continued=read_answer(loop.session_id,state.accepted_answers[-1])
+    continued=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert all(o['status']=='partial' for o in continued['requirement_outcomes'] if o['requirement_id'] in prior)
     assert len(follow.audit_requests)==1, 'No inherited whole-request completion may skip the independent gap criterion.'
     assert any(p['kind']=='request' and p['text']=='报告当前总额并验证未来增长。'
@@ -455,7 +457,7 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
     loop.client=loop.auxiliary_llm_client=first
     declare_review_original(loop,original='请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。')
     loop.run_turn_structured('请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。')
-    state=loop.context.analysis_state;original_ref=deepcopy(state.accepted_answers[-1])
+    state=loop.context.analysis_state;original_ref=deepcopy(committed_answer_refs(state.session_id)[-1])
     original=read_answer(loop.session_id,original_ref)
     original_raw=(cfg.sessions_resolved/loop.session_id/original_ref['path']).read_bytes()
     owner=state.active_business_requirement_id
@@ -469,7 +471,7 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
     loop.client=loop.auxiliary_llm_client=second
     declare_review_original(loop,original='继续原业务，只补算尚缺的 amount 合计，保留前次记录数。')
     loop.run_turn_structured('继续原业务，只补算尚缺的 amount 合计，保留前次记录数。')
-    selected=read_answer(loop.session_id,state.accepted_answers[-1])
+    selected=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert next(o for o in selected['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered'
     receipts=deepcopy(state.tool_receipts)
     class Exact(NativeRewriteModel):
@@ -491,7 +493,7 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
         loop.client=loop.auxiliary_llm_client=author
         declare_review_original(loop,original=prompt)
         result=loop.run_turn_structured(prompt)
-        current=read_answer(loop.session_id,state.accepted_answers[-1])
+        current=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
         assert all(o['status']=='answered' for o in current['requirement_outcomes']), (result,current['requirement_outcomes'])
         assert len(author.audit_requests)==1
         selected=current
@@ -521,7 +523,7 @@ def test_same_turn_completion_and_rewording_requires_the_original_missing_measur
     loop.client=loop.auxiliary_llm_client=first;
     declare_review_original(loop,original=original_text)
     loop.run_turn_structured(original_text)
-    state=loop.context.analysis_state;reference=deepcopy(state.accepted_answers[-1])
+    state=loop.context.analysis_state;reference=deepcopy(committed_answer_refs(state.session_id)[-1])
     original=read_answer(loop.session_id,reference)
     owner=state.active_business_requirement_id
     assert next(o for o in original['requirement_outcomes'] if o['requirement_id']==owner)['status']=='partial'
@@ -555,7 +557,7 @@ def test_same_turn_completion_and_rewording_requires_the_original_missing_measur
     author=Combined();loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original='继续原业务，补算尚缺的 amount 合计，并按原答改写；保留记录数与限制。')
     result=loop.run_turn_structured('继续原业务，补算尚缺的 amount 合计，并按原答改写；保留记录数与限制。')
-    current=read_answer(loop.session_id,state.accepted_answers[-1])
+    current=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     status=next(o['status'] for o in current['requirement_outcomes'] if o['requirement_id']==owner)
     assert status==('answered' if calculation=='missing_total_merge' else 'partial'),(result,current['requirement_outcomes'])
     if calculation=='missing_total_merge':
@@ -597,7 +599,7 @@ def test_shared_model_fixture_uses_the_explicit_transaction(engine):
     seed(loop)
     model, result = run(loop, '计算orders记录数及amount总额。', [
         ('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})])
-    assert loop.context.analysis_state.accepted_answers, (result, model.calls, loop.messages[-3:])
+    assert committed_answer_refs(loop.session_id), (result, model.calls, loop.messages[-3:])
 
 
 @pytest.mark.parametrize('method,args',[
@@ -612,7 +614,7 @@ def test_reading_new_source_cannot_replace_or_create_the_existing_business(engin
         ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})])
     state=loop.context.analysis_state;owner=state.active_business_requirement_id
     original=deepcopy(state.answer_requirements)
-    old_answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    old_answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     source=cfg.workspace_resolved/'new-version.csv';source.parent.mkdir(parents=True,exist_ok=True)
     pd.DataFrame({'amount':[3,4]}).to_csv(source,index=False)
     run(loop,'将同一业务换成v2，保留原审计。',[('load_data',{'source':str(source),'name':'v2'}),(method,args)],partial=True)
@@ -620,8 +622,8 @@ def test_reading_new_source_cannot_replace_or_create_the_existing_business(engin
     assert all(next(r for r in state.answer_requirements if r['id']==old['id'])==old for old in original)
     current=state.answer_requirements[-1]
     assert 'prior_business_requirement_id' not in current and not current.get('business_requirement_id')
-    assert old_answer==read_answer(loop.session_id,state.accepted_answers[0])
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert old_answer==read_answer(loop.session_id,committed_answer_refs(state.session_id)[0])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
 
 
@@ -685,7 +687,7 @@ def test_source_replacement_save_failure_rolls_back_actual_business_and_preserve
     run(loop, '计算orders记录数和amount总额。', [
         ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})])
     state = loop.context.analysis_state
-    old_ref = deepcopy(state.accepted_answers[-1])
+    old_ref = deepcopy(committed_answer_refs(state.session_id)[-1])
     old_answer = read_answer(loop.session_id, old_ref)
     old_path = cfg.sessions_resolved / loop.session_id / old_ref['path']
     old_raw = old_path.read_bytes()
@@ -733,7 +735,7 @@ def test_failed_source_change_retains_predispatch_necessary_effect(engine):
     assert current['business_request']['owner_id']==owner
     assert current['business_request']['arguments']=={'data':'orders','replacement':'not_loaded'}
     assert next(r for r in state.answer_requirements if r['id']==owner)['source_data_identities']==before
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(state.session_id)[-1])
     assert any(i['code']=='business_effect_missing' for i in answer['issues'])
     assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
 
@@ -849,7 +851,7 @@ def test_same_response_producer_cannot_adopt_unowned_source_changes(engine,monke
         list(loop.stream_turn('计算原orders总额，不能改原输入或额外新增无关对象。'))
     else:loop.run_turn('计算原orders总额，不能改原输入或额外新增无关对象。')
     assert len(executed)==1
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
     from data_agent.session.history import load_session
     assert not any(message.get('answer_ref') for message in load_session(loop.session_id)['messages'])
     assert loop.context.workspace.get('derived_two') is None
@@ -945,7 +947,7 @@ def test_cold_native_products_keep_original_owner_and_do_not_write(engine,tmp_pa
         assert any('20' in json.dumps(c['value']) for c in view['claims'])
         assert '999' not in json.dumps(view)
     else:assert 'code' in view
-    assert state.accepted_answers and state.answer_requirements[-1]['original_text'].startswith('计算原orders')
+    assert committed_answer_refs(state.session_id) and state.answer_requirements[-1]['original_text'].startswith('计算原orders')
     (tmp_path/'cold-workbench.json').write_text(json.dumps(dict(fault=fault,view=view,
         original_hashes=before,read_only=True,foreign_context_restored=True,Provider=0),ensure_ascii=False,indent=2),'utf8')
 
@@ -962,7 +964,7 @@ def test_withdraw_exact_prior_request_keeps_business_and_accepted_originals(engi
     loop,_=engine;seed(loop)
     run(loop,'业务甲：报告orders原记录数。',[('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})])
     state=loop.context.analysis_state;business=state.active_business_requirement_id
-    first=deepcopy(state.accepted_answers[0]);original=read_answer(loop.session_id,first)
+    first=deepcopy(committed_answer_refs(state.session_id)[0]);original=read_answer(loop.session_id,first)
     pending='继续同一业务：计算原总额和复购率，两项均保留。'
     actions=[('continue_analysis',{})]+([('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})] if computed else [])
     run(loop,pending,actions,partial=True)
@@ -1174,7 +1176,7 @@ def test_failed_confirmation_continuation_cannot_reexecute_or_reset_budget(engin
                    and "not defined" in str(m.get('content',''))
                    for m in loop.messages if m.get('role')=='tool')
     assert failed_model.calls==(1 if failure_kind=='model' else 0)
-    accepted=deepcopy(loop.context.analysis_state.accepted_answers)
+    accepted=deepcopy(committed_answer_refs(loop.session_id))
     count=loop.context.turn_state.tool_calls;calls=list(model.calls)
     service=confirmation_runtime.confirmation_service(loop);record=service.get(loop.session_id,suspension.confirmation_id)
     assert record.status.value=='resolved'
@@ -1184,7 +1186,7 @@ def test_failed_confirmation_continuation_cannot_reexecute_or_reset_budget(engin
     for index in range(2):
         result=Context().run(lambda:target.resume_turn(suspension.confirmation_id,'seven',**kwargs)) if cold else target.resume_turn(suspension.confirmation_id,'seven',**kwargs)
         assert '原确认续接已失败并关闭' in result.content
-        assert model.calls==calls and target.context.analysis_state.accepted_answers==accepted
+        assert model.calls==calls and committed_answer_refs(target.session_id)==accepted
         assert failed_model.calls==(1 if failure_kind=='model' else 0)
         assert len(physical)==(1 if failure_kind=='tool' else 0)
         if not cold:assert target.context.turn_state.tool_calls==count
@@ -1210,13 +1212,13 @@ def test_default_chart_source_keeps_replaced_business_owner_and_other_original(e
         ('describe_dataset',{'name':'main','record_count':True})],authorized_files=(directory/'first.csv',),
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'main','statistic':'rows'}])
     state=loop.context.analysis_state;business=state.active_business_requirement_id
-    first_ref=deepcopy(state.accepted_answers[-1]);first=read_answer(loop.session_id,first_ref)
+    first_ref=deepcopy(committed_answer_refs(state.session_id)[-1]);first=read_answer(loop.session_id,first_ref)
     other=None
     if other_business:
         run(loop,'独立业务乙：报告orders的原记录数。',[('describe_dataset',{'name':'orders','record_count':True})],
             product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
         other=deepcopy(next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id))
-        other_ref=deepcopy(state.accepted_answers[-1]);other_answer=read_answer(loop.session_id,other_ref)
+        other_ref=deepcopy(committed_answer_refs(state.session_id)[-1]);other_answer=read_answer(loop.session_id,other_ref)
     from tests.test_n2_multiturn_context import ReturnAuthor
     prompt='仅业务甲改用main_v2，保留main原件和业务乙；按该业务默认来源绘制day与amount折线图。'
     actions=([('continue_analysis',{})] if other_business else [])+[
@@ -1298,7 +1300,7 @@ def test_explicit_source_correction_keeps_same_original_through_publish_and_cold
     state = load_analysis_state(loop.session_id)
     receipt, = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
     assert receipt['method_parameters']['name'] == 'orders'
-    ref, = state.accepted_answers
+    ref, = committed_answer_refs(state.session_id)
     answer = Context().run(read_answer, loop.session_id, ref)
     req, = answer['source_snapshot']['requirements']
     assert req['source_request'] == original

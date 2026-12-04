@@ -24,7 +24,8 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(ht
     from data_agent.agent.publication.accepted_answers import read_answer
     from copy import deepcopy
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.facts import load_receipt_result, load_execution_binding
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.session.history import list_artifacts
     from tests.support.rendered_text import has_number, has_record, has_pair, visible_text, table_rows
     _, cfg = http_engine
@@ -193,7 +194,8 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(http
     from data_agent.agent.publication.accepted_answers import read_answer
     from copy import deepcopy
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.facts import load_receipt_result, load_execution_binding
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.session.history import list_artifacts
     from tests.support.rendered_text import has_number, has_record, has_pair, visible_text, table_rows
     import numpy as np

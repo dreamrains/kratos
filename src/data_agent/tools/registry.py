@@ -914,33 +914,8 @@ class ToolRegistry:
         return self._tools.get(name)
 
     def _require_current_call(self, name: str, params: dict[str, Any]) -> None:
-        from data_agent.agent.publication.contracts import ContractError,encode
-        from data_agent.agent.publication.turns import current_turn_owner
-        loop, frame = current_turn_owner()
-        frame.require_offered_tool(loop, self, name)
-        if name != 'tool_search':
-            admission = getattr(loop, '_native_admission_state', None)
-            dispatch = admission[2] if admission and len(admission) == 3 and admission[0] is frame else None
-            definition = self.get(name)
-            try:
-                matched=(isinstance(dispatch,dict) and dispatch.get('method')==name
-                    and dispatch.get('execution_binding_ref')
-                    and encode(definition.effective_arguments(dispatch.get('method_parameters',{})))==encode(definition.effective_arguments(params)))
-            except (TypeError,ValueError,KeyError):
-                matched=False
-            if not matched:
-                raise ContractError('execution_dispatch_binding', '实际执行须消费本次请求已保存的准确派发原件。')
-            # Reuse the receipt owner's exact original reader before producer
-            # effects too; a mutable in-memory ref alone is not a dispatch.
-            from data_agent.agent.publication.facts import load_execution_binding
-            try:
-                load_execution_binding(loop.context,{**dispatch,'tool_name':name,
-                    'arguments':dispatch['method_parameters']})
-            except (OSError,ValueError,KeyError,TypeError) as exc:
-                if isinstance(exc,ContractError):raise
-                raise ContractError('execution_dispatch_binding','实际派发原件不能读取或核定。') from exc
-        # Dataset reach is the host grant already bound to this live context;
-        # the admitted scope guard and each producer check their real inputs.
+        from data_agent.agent.tool_execution import require_current_call
+        require_current_call(self, name, params)
 
     def execute(self, name: str, params: dict[str, Any]) -> ToolResult:
         """执行指定工具，返回 ToolResult。带前置条件检查、超时保护和中间件钩子。"""
@@ -1092,7 +1067,7 @@ def tool_search(keyword: str) -> str:
 
     # Metadata comes from the same Registry as the SDK. Exact details use
     # its phase projection; neither discovery route grants execution.
-    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.tool_execution import current_turn_owner
     from data_agent.agent.publication.contracts import ContractError
     try:
         loop, _ = current_turn_owner()

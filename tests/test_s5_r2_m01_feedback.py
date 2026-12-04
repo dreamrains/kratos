@@ -1,4 +1,6 @@
 """Closed R2 failures at their existing owners; these are not natural acceptance."""
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from tests.support.component_drafts import component_snapshot
@@ -213,7 +215,7 @@ def test_real_empty_workspace_keeps_missing_data_recovery(engine):
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original=original)
     response=loop.run_turn_structured(original)
-    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    answer=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
     assert not loop.context.workspace.list_datasets()
     assert '当前没有可分析的数据' in response.content and '上传数据文件' in response.content
     assert answer['body']==response.content
@@ -255,7 +257,7 @@ def test_r2_q4_real_period_products_keep_same_receipt_counts_in_workbench_and_re
     assert '前期：2026-09-07—2026-09-13（7天；7条）' in rendered
     assert '后期：2026-09-14—2026-09-20（7天；7条）' in rendered
     assert '未知天' not in rendered and '未知条' not in rendered
-    assert not loop.context.analysis_state.accepted_answers  # A product view is not task completion.
+    assert not committed_answer_refs(loop.session_id)  # A product view is not task completion.
     (tmp_path / 'q4-workbench-product.json').write_text(json.dumps({'receipt_id':rid,'body':rendered}, ensure_ascii=False), 'utf-8')
     receipt = next(r for r in loop.context.analysis_state.tool_receipts if r['id'] == rid)
     path = cfg.sessions_resolved / loop.session_id / receipt['detail_ref']['path']
@@ -304,5 +306,5 @@ def test_r2_q4_original_two_prose_responses_exhaust_existing_correction_without_
     correction = [m for m in seen[1]['messages'] if m['role'] == 'system'
                   and 'typed_terminal_required' in (m.get('content') or '')]
     assert len(correction) == 1 and json.loads(correction[0]['content'])['recovery_remaining'] == 0
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
     assert loop.context.analysis_state.tool_receipts == before

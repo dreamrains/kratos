@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.source_units import external_source_write
 from tests.support.rendered_text import span_text
 from tests.support.publication_runtime import declare_review_original
@@ -39,7 +41,7 @@ def test_registered_tool_through_snapshot_publish_cas_and_reload(engine):
     accepted=read_answer(loop.session_id,message["answer_ref"])
     assert accepted["body"]==message["content"]==body
     assert accepted["requirement_outcomes"][0]["status"]=="answered"
-    assert loop.context.analysis_state.accepted_answers==[message["answer_ref"]]
+    assert committed_answer_refs(loop.session_id)==[message["answer_ref"]]
 
 
 @pytest.mark.parametrize("fault",["history_revision","requirement_revision","data_version","dispatch_identity","save_failure"])
@@ -84,7 +86,7 @@ def test_commit_failure_exposes_no_success_and_preserves_prior_history(engine,mo
     record,=records
     assert record['error'],record
     assert record['before'].messages==record['after'].messages
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
 
 
@@ -176,9 +178,9 @@ def test_repeated_commit_is_one_terminal_one_reference(engine):
     loop.client=loop.auxiliary_llm_client=model
     result=observed_turn(loop,original)
     first=load_canonical_history(loop.session_id)
-    assert len(loop.context.analysis_state.accepted_answers)==1 and '12' in result.content
+    assert len(committed_answer_refs(loop.session_id))==1 and '12' in result.content
     for _ in range(2):assert runtime.commit(loop,{'role':'assistant'},result.content) is None
-    assert load_canonical_history(loop.session_id)==first and len(loop.context.analysis_state.accepted_answers)==1
+    assert load_canonical_history(loop.session_id)==first and len(committed_answer_refs(loop.session_id))==1
 
 
 
@@ -281,7 +283,7 @@ def test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_
 def _current_evidence_chart(loop):
     # Component setup: real producer, current public catalogue and typed frame.
     # This does not replace the separately exercised ordinary AgentLoop chain.
-    from data_agent.agent.publication.turns import bind_turn_owner
+    from data_agent.agent.tool_execution import bind_turn_owner
     from tests.support.publication_runtime import kernel_request_frame
     (loop.auxiliary_llm_client or loop.client).review_titles.add('Chart')
     kernel_request_frame(loop,['create_chart'])
@@ -309,7 +311,7 @@ def test_actual_chart_receipt_binds_artifact_and_missing_file_fails_commit(engin
     artifact=cfg.sessions_resolved/loop.session_id/host["artifacts"][0]["path"]
     artifact.unlink()
     assert _publication_owner.commit(loop,{"role":"assistant"},body)
-    assert load_canonical_history(loop.session_id)==before and loop.context.analysis_state.accepted_answers==[]
+    assert load_canonical_history(loop.session_id)==before and committed_answer_refs(loop.session_id)==[]
 
 
 def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, monkeypatch):
@@ -330,7 +332,7 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
         declare_review_original(loop,original=prompt)
         loop.run_turn_structured(prompt)
     state = loop.context.analysis_state
-    selected, other = deepcopy(state.accepted_answers)
+    selected, other = deepcopy(committed_answer_refs(state.session_id))
     original = read_answer(loop.session_id, selected)
     other_answer = read_answer(loop.session_id, other)
     receipts = deepcopy(state.tool_receipts)
@@ -356,7 +358,7 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='请把原记录清单给业务同事简短解释。')
     loop.run_turn_structured('请把原记录清单给业务同事简短解释。')
-    rewritten = read_answer(loop.session_id, state.accepted_answers[-1])
+    rewritten = read_answer(loop.session_id, committed_answer_refs(state.session_id)[-1])
     assert published_refs(rewritten, 'claim') == published_refs(original, 'claim')
     assert set(published_refs(rewritten, 'claim')).isdisjoint(published_refs(other_answer, 'claim'))
     material, = model.material
@@ -365,7 +367,7 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
 
     reference_path = cfg.sessions_resolved / loop.session_id / selected['path']
     original_bytes = reference_path.read_bytes()
-    before = deepcopy(state.accepted_answers)
+    before = deepcopy(committed_answer_refs(state.session_id))
     missing_reads = []
     with monkeypatch.context() as fault:
         read_bytes = Path.read_bytes
@@ -377,7 +379,7 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
         fault.setattr(Path, 'read_bytes', selected_missing)
         declare_review_original(loop,original='请再次改写刚才所指的原记录清单。')
         loop.run_turn_structured('请再次改写刚才所指的原记录清单。')
-        assert state.accepted_answers == before and state.tool_receipts == receipts
+        assert committed_answer_refs(state.session_id) == before and state.tool_receipts == receipts
         assert missing_reads  # Selected reuse must cross the physical original boundary.
         # Canonical public prose remains navigation context. It must not turn
         # into a qualified source projection when the selected original is gone.
@@ -438,7 +440,7 @@ def test_current_products_invalidate_only_the_changed_source(engine):
         name: [claim['value'] for claim in claims if claim['target'].get('statistic') == 'rows']
         for name, claims in originals.items()
     } == {'independent': [3], 'orders': [12]}
-    reference=state.accepted_answers[-1]
+    reference=committed_answer_refs(state.session_id)[-1]
     from data_agent.agent.publication.accepted_answers import read_answer
     saved=read_answer(loop.session_id,reference)
     with changed_original_data(loop,'orders',pd.DataFrame({'amount':[99]})) as changed:
@@ -493,7 +495,7 @@ def test_curve_scale_original_confirmation_survives_compaction(engine):
 @pytest.mark.parametrize("fault",[None,"save_failure"])
 def test_actual_http_sse_terminal_agrees_with_accepted_body_and_durable_run(engine,monkeypatch,fault):
     from data_agent.web.app import create_app
-    from data_agent.web.run_state import RunStates
+    from data_agent.session.run_state import RunStates
     from data_agent.session.history import load_session
     loop,_=engine
     content="Compute current row count"
@@ -532,12 +534,12 @@ def test_actual_http_sse_terminal_agrees_with_accepted_body_and_durable_run(engi
         if call['function']['name']=='describe_dataset']
     assert actual and json.loads(actual[0]['function']['arguments'])==actual_arguments
     if fault:
-        assert body=="" and loop.context.analysis_state.accepted_answers==[]
+        assert body=="" and committed_answer_refs(loop.session_id)==[]
         assert not [m for m in saved if m.get("answer_ref")]
     else:
         terminal=next(m for m in reversed(saved) if m.get("answer_ref"))
         assert terminal["content"]==body==terminals[0]["reply_content"]
-        assert len(loop.context.analysis_state.accepted_answers)==1
+        assert len(committed_answer_refs(loop.session_id))==1
 
 
 def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reopening_it(engine, monkeypatch):
@@ -590,7 +592,7 @@ def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_o
     loop.run_turn_structured(first)
     state = loop.context.analysis_state
     rid = state.answer_requirements[0]['id']
-    previous = read_answer(loop.session_id, state.accepted_answers[0])
+    previous = read_answer(loop.session_id, committed_answer_refs(state.session_id)[0])
     current = 'Withdraw row count requirement'
     model = PublicModel([('withdraw_current_analysis', {})])
     loop.client = loop.auxiliary_llm_client = model
@@ -608,7 +610,7 @@ def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_o
     assert next((r for r in state.answer_requirements if r['id'] == rid))['lifecycle_status'] == 'withdrawn'
     effect, = [e for e in accepted['source_snapshot']['effects'] if e['action'] == 'withdraw_current_analysis']
     assert effect['arguments'] == {'scope': None} and 'withdraw_current_analysis' in model.calls
-    assert len(state.accepted_answers) == 2 and read_answer(loop.session_id, state.accepted_answers[0]) == previous
+    assert len(committed_answer_refs(state.session_id)) == 2 and read_answer(loop.session_id, committed_answer_refs(state.session_id)[0]) == previous
 
 @pytest.mark.parametrize("statistic,expected",[("mean",15.0),("max",20),("profit",None)])
 def test_describe_statistics_keep_exact_field_identity_and_do_not_invent_other_statistics(engine,statistic,expected):
@@ -646,7 +648,7 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
     candidate={'statement':'amount changes','claim_type':'causal' if status=='causal' else 'descriptive',
         'target_metrics':['amount'],'decision_rule':{'predicate':'changed'}}
     register_current_hypotheses(loop,[candidate])
-    previous_count=len(loop.context.analysis_state.accepted_answers)
+    previous_count=len(committed_answer_refs(loop.session_id))
     class Model(PublicModel):
         def __init__(self):
             super().__init__([('continue_analysis',{}),
@@ -687,11 +689,11 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
         assert loop.context.workspace.get('orders')['amount'].tolist()==[10]*6+[20]*6
     artifact=Path(state.hypothesis_sets[0]['artifact_path'])
     if status in {'old_version','precommit_artifact'}:
-        assert model.fired and len(state.accepted_answers)==previous_count,result
+        assert model.fired and len(committed_answer_refs(state.session_id))==previous_count,result
         assert len([m for m in loop.messages if m.get('answer_ref')])==previous_count
         return
-    assert len(model.audit_requests)==1 and len(state.accepted_answers)==previous_count+1,result
-    ref=state.accepted_answers[-1]
+    assert len(model.audit_requests)==1 and len(committed_answer_refs(state.session_id))==previous_count+1,result
+    ref=committed_answer_refs(state.session_id)[-1]
     original_path=engine[1].sessions_resolved/loop.session_id/ref['path'];original_bytes=original_path.read_bytes()
     answer=read_answer(loop.session_id,ref)
     part,=answer['source_snapshot']['hypotheses'];hid=part['hypothesis_id']
@@ -843,22 +845,32 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
             response = http.get('/api/sessions/' + sid)
             assert response.status_code == 200
             return response.get_json()
+    from data_agent.web import reply_presentation
+
+    chart_projection = reply_presentation.accepted_artifacts
+
+    def observe_web_artifacts(item, owner_sid, **kwargs):
+        helper_calls.append((owner_sid, item.get("answer_ref"), item.get("content")))
+        return chart_projection(item, owner_sid, **kwargs)
+
     helper_calls.clear()
     with monkeypatch.context() as local:
-        local.setattr(projection, 'accepted_chart_artifacts', observed_artifacts)
+        local.setattr(reply_presentation, "accepted_artifacts", observe_web_artifacts)
         cold = Context().run(cold_get)
-        assert helper_calls == [(sid, message['answer_ref'], body)]
+        assert helper_calls == [(sid, message["answer_ref"], body)]
     owner, = [m for m in cold['messages'] if m.get('answer_ref') == message['answer_ref']]
     assert owner['content'] == body and owner['accepted_artifacts'] == expected
     assert app.config['agent_manager'].get(sid) is None
 
-    # Actual terminal feeder, replaying this persisted reply without a tool/model call.
+    # Actual terminal feeder, replaying the exact core-owned reply without dispatch.
+    from data_agent.agent.execution import TurnExecution
+    from data_agent.session.run_state import session_runs
+
+    state = {"status": "completed", "turn_id": "component-replay", "request_id": "component-request",
+             "reply_id": message["reply_id"], "answer_id": message["answer_id"]}
     queue = EventQueue()
-    helper_calls.clear()
-    with monkeypatch.context() as local:
-        local.setattr(projection, 'accepted_chart_artifacts', observed_artifacts)
-        _feed_events(queue, loop, 'component-replay', iter([{'type':'text_delta','text':body,'reply_id':message['reply_id']}]))
-        assert helper_calls == [(sid, message['answer_ref'], body)]
+    execution = TurnExecution(loop, session_runs, state)
+    _feed_events(queue, loop, execution.turn_id, execution.stream(iter(())))
     packets = [(block.split('\n',1)[0][7:], json.loads(block.split('\ndata: ',1)[1])) for block in queue.iter() if block.startswith('event:')]
     terminal, = [data for event,data in packets if event=='turn_end']
     assert terminal['status']=='completed' and terminal['reply_id']==message['reply_id']
@@ -876,28 +888,36 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     wrong_body = dict(message,content=body+' foreign body')
     wrong_id = dict(message,answer_id='foreign-answer')
     wrong_body_sha = dict(message,answer_sha256='sha256:'+'0'*64)
-    # Canonical prose is checked against the precise saved AA reference even
-    # without charts. The normal projection still loads no full AA files.
+    # Keep unrelated history visible when one exact reply fails identity checks.
+    healthy = {"role": "assistant", "reply_id": "reply_independent", "content": "Independent history"}
+    user = {"role": "user", "content": "Independent question"}
     for invalid in (wrong_body, wrong_id, wrong_body_sha):
         for with_charts in (False, True):
-            with pytest.raises(ValueError, match='Accepted answer body or identity mismatch'):
-                Context().run(public_messages, [invalid], sid, include_accepted_artifacts=with_charts)
-        with pytest.raises(ValueError, match='Accepted answer body or identity mismatch'):
-            Context().run(assistant_replies, [invalid], sid)
-        # Both cold HTTP display and exact-reply export consume that same
-        # canonical projection; neither may expose the altered prose.
-        import data_agent.session.history as history_owner
+            failed, _, independent = Context().run(public_messages, [invalid, user, healthy], sid,
+                                                    include_accepted_artifacts=with_charts)
+            assert "暂不可核" in failed["content"] and not failed.get("answer_ref")
+            assert independent == healthy
+        refused, independent = Context().run(assistant_replies, [invalid, user, healthy], sid)
+        assert "暂不可核" in refused["content"] and independent["content"] == healthy["content"]
+
         import data_agent.web.blueprints.sessions as session_api
+
         invalid_saved = deepcopy(saved)
-        invalid_saved['messages'][-1] = invalid
-        def altered_history(owner_sid):
-            return deepcopy(invalid_saved) if owner_sid == sid else load_session(owner_sid)
+        invalid_saved["messages"][-1] = invalid
+        invalid_saved["messages"].extend([user, healthy])
+
+        def altered_history(owner_sid, **kwargs):
+            return deepcopy(invalid_saved) if owner_sid == sid else load_session(owner_sid, **kwargs)
+
         with monkeypatch.context() as local:
-            local.setattr(history_owner, 'load_session', altered_history)
-            local.setattr(session_api, 'load_session', altered_history)
+            local.setattr(session_api, "load_session", altered_history)
             with app.test_client() as http:
-                refused = http.get('/api/sessions/' + sid)
-                assert refused.status_code == 409 and 'messages' not in refused.get_json()
+                response = http.get("/api/sessions/" + sid)
+                assert response.status_code == 200
+                replies = [row for row in response.json["messages"] if row.get("role") == "assistant"]
+                assert all("foreign body" not in row.get("content", "") for row in replies)
+                assert any(row["reply_id"] == healthy["reply_id"] and row["content"] == healthy["content"]
+                           for row in replies)
     assert 'accepted_artifacts' not in public_messages([injected], sid)[0]
     assert Context().run(accepted_chart_artifacts,wrong_body,sid)==[]
     assert Context().run(accepted_chart_artifacts,wrong_id,sid)==[]
@@ -935,12 +955,9 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
         assert Context().run(accepted_chart_artifacts,message,sid)==[]
         invalid_owner, = [m for m in Context().run(cold_get)['messages'] if m.get('answer_ref')==message['answer_ref']]
         assert invalid_owner['content']==body and invalid_owner['accepted_artifacts']==[]
-        invalid_queue=EventQueue()
-        helper_calls.clear()
-        with monkeypatch.context() as local:
-            local.setattr(projection,'accepted_chart_artifacts',observed_artifacts)
-            _feed_events(invalid_queue,loop,'component-stale-replay',iter([{'type':'text_delta','text':body,'reply_id':message['reply_id']}]))
-            assert helper_calls==[(sid,message['answer_ref'],body)]
+        invalid_queue = EventQueue()
+        execution = TurnExecution(loop, session_runs, {**state, "turn_id": "component-stale-replay"})
+        _feed_events(invalid_queue, loop, execution.turn_id, execution.stream(iter(())))
         invalid_packets=[(block.split('\n',1)[0][7:],json.loads(block.split('\ndata: ',1)[1])) for block in invalid_queue.iter() if block.startswith('event:')]
         invalid_terminal,=[data for event,data in invalid_packets if event=='turn_end']
         assert invalid_terminal['reply_content']==body and invalid_terminal['reply_artifacts']==[]

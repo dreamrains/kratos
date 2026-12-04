@@ -5,6 +5,8 @@ verified rather than rebuilt. Each witness below states one property and observe
 it directly; anything the repository cannot show mechanically is reported as
 unassessed rather than claimed.
 """
+
+from data_agent.session.history import committed_answer_refs
 import json
 
 import pandas as pd
@@ -92,10 +94,10 @@ def _captured_requests(loop, question):
         [{"kind": "measurement", "scope": {"datasets": ["orders"], "quantity": "rows"}}])
     requests = []
     loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
-    previous = len(loop.context.analysis_state.accepted_answers)
+    previous = len(committed_answer_refs(loop.session_id))
     events = list(loop.stream_turn(question))
     assert not any(e["type"] in {"suspended", "error"} for e in events), events
-    assert len(loop.context.analysis_state.accepted_answers) == previous + 1
+    assert len(committed_answer_refs(loop.session_id)) == previous + 1
     return [r for r in requests if r["purpose"] == "main"]
 
 

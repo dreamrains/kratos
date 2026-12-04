@@ -28,7 +28,7 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from tests.support.rendered_text import table_rows, has_record, has_pair, has_number, visible_text
     from tests.test_trusted_publication_runtime import _s3_distribution_id_save
     _, cfg = http_engine
@@ -207,7 +207,7 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from tests.support.rendered_text import table_rows, has_record, has_pair, has_number, visible_text
     from tests.test_trusted_publication_runtime import _s3_distribution_id_save
     _, cfg = http_engine
@@ -454,7 +454,8 @@ def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_col
     from data_agent.session.history import load_session, list_artifacts
     from data_agent.agent.context import get_current_context, use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.facts import load_execution_binding, load_receipt_result
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.tool_execution import load_execution_binding
     _, cfg = http_engine
     frame = _factor_frame()
     args = {'name': 'experiment', 'target_col': 'amount', 'features': ''}

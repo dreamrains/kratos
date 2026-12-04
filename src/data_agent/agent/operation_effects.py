@@ -289,7 +289,7 @@ def recorded_source_change_current(context, root, original, receipts):
     This proves which request executed which operation; it grants nothing further.
     """
     from data_agent.agent.operation_contracts import operation_spec
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
 
     if root.get('original_text') != original:
         return False
@@ -307,19 +307,6 @@ def recorded_source_change_current(context, root, original, receipts):
         operations.append({'name': name, 'action': action})
     return bool(operations)
 
-
-
-def seal_execution_binding(loop,binding):
-    """Retain the final pre-dispatch receipt original in existing output storage."""
-    from data_agent.tools._utils import persist_detail
-    from data_agent.agent.publication.contracts import digest,encode
-    import hashlib
-    binding=deepcopy(binding)
-    binding.pop('execution_binding_ref',None)
-    path=persist_detail(loop.session_id,'dispatch_'+digest(encode(binding)).removeprefix('sha256:'),binding)
-    binding['execution_binding_ref']={'path':'tool_outputs/'+path.name,
-        'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}
-    return binding
 
 
 def receipt_data_provenance(context, tool_name, args, structured_data, input_identities):

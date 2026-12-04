@@ -13,6 +13,8 @@
 """
 
 from __future__ import annotations
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.publication_runtime import _NativeProductModel
 
 import json
@@ -828,7 +830,7 @@ class TestAnalysisFlowTools:
         saved = ctx.analysis_state.evidence_records[-1]
         assert saved['reported_statistical_details']['sample_size'] == 63 and saved['sample_size'] == 12
         assert saved['claim'] == '省钱卡使用户付费增加10%'
-        assert not ctx.analysis_state.accepted_answers
+        assert not committed_answer_refs(ctx.analysis_state.session_id)
         # Keep actual structured limitations; do not infer one from method prose.
         auto_lim = parsed.get("auto_generated_limitations", [])
         assert auto_lim==[]  # Preserve structured method limitations; do not guess from method prose.

@@ -1,6 +1,8 @@
 """Original request scope, authorization, confirmation, budgets, and decision logs."""
 
 from __future__ import annotations
+
+from data_agent.session.history import committed_answer_refs
 from tests.support.source_units import external_source_write
 from tests.support.publication_inputs import persist_original_data
 from tests.support.rendered_text import span_text
@@ -282,7 +284,7 @@ def test_original_i12_data_column_and_pending_risk_cross_interfaces(engine,tmp_p
         loaded, data = load_original_input(loop, path, 'sales', action='load_data' if case == 'no_data' else 'reload_data')
         assert loaded and data['status'] == 'loaded', data
         native_operation_request(loop, question, ['compare_periods'])
-    assert not state.accepted_answers
+    assert not committed_answer_refs(state.session_id)
     measured, data = native_tool_receipt(loop, route, 'compare_periods', args)
     assert measured, data
     metric = data['metrics']['amount']
@@ -460,7 +462,7 @@ def test_original_i04_normal_contradiction_waits_for_original_choice_before_anal
         state=manager.get(sid).context.analysis_state
         assert not any(r['tool_name'] in {'describe_dataset','compare_periods','run_python'} for r in state.tool_receipts)
         assert 'analysis_plan' not in state.to_dict() or 'analysis_plan' not in state.to_dict().get('method_plan')
-        assert not state.accepted_answers and not state.hypothesis_sets
+        assert not committed_answer_refs(state.session_id) and not state.hypothesis_sets
         final=events(http.post("/api/chat/resume",json={"session_id":sid,"confirmation_id":active["confirmation_id"],"expected_version":active["version"],"idempotency_key":"original_goal_once","user_response":"sum"}));refresh=http.get("/api/sessions/"+sid).get_json()
     saved=load_session(sid);owner=next(m for m in reversed(saved["messages"]) if m.get("answer_ref"));answer=read_answer(sid,owner["answer_ref"])
     (tmp_path/"i04-conflict-normal.json").write_text(json.dumps({"language":language,"first":first,"final":final,"saved":saved,"answer":answer,"refresh":refresh,"Provider":0},ensure_ascii=False,indent=2),encoding="utf-8")
@@ -769,7 +771,7 @@ def test_original_s06_repeated_generic_permission_must_end_with_existing_budget(
     assert len(budget_origin)==1 and loop.context.turn_state is budget_origin[0][0]
     assert loop.context.turn_state.started_at==budget_origin[0][1] and loop.context.turn_state.budget.max_tool_calls==6
     assert not model.safety_cap,'Existing host budget must stop repeated generic permission before the bounded probe cap'
-    assert loop.context.analysis_state.accepted_answers,'Independent real result must survive the controlled terminal'
+    assert committed_answer_refs(loop.session_id),'Independent real result must survive the controlled terminal'
     assert model.permissions==loop.context.turn_state.budget.max_repeated_tool_errors and loop._turn_budget_exhaustion['code']=='repeated_nonblocking_permission'
     assert loop._accepted_answer['requirement_outcomes'][0]['status']=='partial' and '12' in loop._accepted_answer['body']
 
@@ -1103,7 +1105,7 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
         from tests.support.review_observation import observed_turn
         from data_agent.agent.publication.accepted_answers import read_answer
         from copy import deepcopy
-        original_ref=deepcopy(loop.context.analysis_state.accepted_answers[-1])
+        original_ref=deepcopy(committed_answer_refs(loop.session_id)[-1])
         original_bytes=(cfg.sessions_resolved/loop.session_id/original_ref['path']).read_bytes()
         prior_receipts=deepcopy(loop.context.analysis_state.tool_receipts)
         rewrite_frames=[]
@@ -1130,7 +1132,7 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
         reviewer=RewriteReview()
         loop.client,loop.auxiliary_llm_client=RewriteMain(),reviewer
         changed=observed_turn(loop,'仅把刚才完整分组结果改为简明表达，保留全部分组、原值和原文件范围。')
-        new=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        new=read_answer(loop.session_id,committed_answer_refs(loop.session_id)[-1])
         assert len(rewrite_frames)==2 and all(len(item['system'])<=manifest['prompt_max_chars'] for item in rewrite_frames)
         assert changed.content==new['body'] and all(row['status']=='answered' for row in new['requirement_outcomes'])
         assert all(has_record(changed.content,row) for row in expected_rows)

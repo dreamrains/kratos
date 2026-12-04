@@ -1,3 +1,5 @@
+
+from data_agent.session.history import committed_answer_refs
 from data_agent.llm.client import ToolCall
 from data_agent.agent import operation_effects
 import json as _component_json
@@ -141,7 +143,7 @@ def test_unavailable_method_materials_block_front_preparation_without_effects(en
  with pytest.raises(error,match=message):
   kernel_request_frame(loop,['list_skills'],proposed=[ToolCall('unavailable_catalogue','list_skills',{})])
  assert loop.context.analysis_state.tool_receipts==before
- assert not loop.context.analysis_state.accepted_answers
+ assert not committed_answer_refs(loop.session_id)
 
 
 @pytest.mark.parametrize('fault',['read_denied','parse_failure','missing_materials'])
@@ -201,7 +203,7 @@ def test_skills_catalog_commit_rechecks_original_binding_after_render(engine,tmp
     record,=records
     assert record['error'],record
     assert record['before'].messages==record['after'].messages
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
 
 
 @pytest.mark.parametrize('route',['direct','registry','automatic'])
@@ -239,4 +241,4 @@ def test_static_method_reads_follow_actual_current_catalogue_without_directory_g
         rid,catalogue=native_tool_receipt(loop,route,'list_skills',{});assert rid and len(catalogue['skills'])==2
     good,page=native_tool_receipt(loop,route,'read_file',{'path':selected,'expected_sha256':hashlib.sha256(raw).hexdigest()})
     assert good and page['content']==raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n')[:2000]
-    assert not loop.context.analysis_state.accepted_answers
+    assert not committed_answer_refs(loop.session_id)
