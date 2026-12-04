@@ -191,7 +191,6 @@ def test_r4_window_contract_through_http_execution_publication_and_cold_consumer
         assert not main.errors,main.errors
         assert main.permitted_catalogue_seen
         method = 'compare_periods' if mode=='native' else 'run_python'
-        assert action['name'] == 'load_data'
         loop=manager.get(sid)
         loaded, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
         assert loaded['arguments']['source'] == 'upload:'+ticket['upload_id']

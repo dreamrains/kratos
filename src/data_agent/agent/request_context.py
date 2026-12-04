@@ -3,77 +3,9 @@ from copy import deepcopy
 from contextlib import contextmanager
 from contextvars import ContextVar
 from data_agent.session.history import load_canonical_history
-from data_agent.agent.publication.contracts import ContractError, digest, encode, strict_loads
+from data_agent.agent.publication.contracts import ContractError, digest, encode
 
 _confirmation_request = ContextVar("original_confirmation_request", default=None)
-
-_STOP_CHART_PREFIX = 'stop_chart:'
-_STOP_CHART_INTENTS = ('required', 'withdrawn', 'unspecified')
-
-
-def stop_chart_input(loop):
-    """Bind only effective user input. Tool messages never advance this version."""
-    request = current_request_message(loop.session_id, loop.messages)
-    request_id = request.get('request_id')
-    if not request_id:
-        return {}
-    text = request['content']
-    for message in reversed(loop.messages):
-        if message.get('role') == 'user' and message.get('request_id') == request_id:
-            break
-        if (message.get('confirmation_request_id') == request_id
-                and not message.get('inherited_from') and message.get('confirmation_free_input')):
-            revision = message['confirmation_display']['answer']
-            version = digest(encode([text, message['content']]))
-            ref = _request_span_ref(loop.session_id, request_id, version, 0, len(revision))
-            return {'source_ref': ref, 'confirmation_text': revision}
-    return {'source_ref': _request_span_ref(loop.session_id, request_id, digest(text), 0, len(text))}
-
-
-def _chart_requirement_record(loop, request_id, input_ref):
-    for message in reversed(loop.messages):
-        record = message.get('stop_chart_requirement', {})
-        if (message.get('execution_internal') and not message.get('inherited_from')
-                and record.get('request_id') == request_id and record.get('source_ref') == input_ref):
-            return record
-    return {}
-
-
-def chart_requirement_at_stop(loop, request_id):
-    input_ref = stop_chart_input(loop).get('source_ref')
-    return _chart_requirement_record(loop, request_id, input_ref).get('intent') if input_ref else None
-
-
-def consume_stop_chart_record(loop, response):
-    """Consume the optional private line from a complete, bound tool response."""
-    lines = (response.text or '').splitlines(keepends=True)
-    controls = [line.strip() for line in lines if line.lstrip().startswith(_STOP_CHART_PREFIX)]
-    if not controls:
-        return response.text or ''
-    frame = response.request_frame
-    offered = strict_loads(frame.view_json).get('stop_chart_input', {})
-    current = stop_chart_input(loop)
-    if current and offered == current:
-        intent = None
-        if (not loop.context.turn_state.deadline_reached and len(controls) == 1
-                and len(controls[0]) <= 160 and response.finish_reason in {'stop', 'tool_calls'}):
-            try:
-                payload = strict_loads(controls[0][len(_STOP_CHART_PREFIX):].strip())
-            except (ValueError, TypeError):
-                payload = None
-            if (isinstance(payload, dict) and set(payload) == {'intent', 'source_ref'}
-                    and payload['intent'] in _STOP_CHART_INTENTS and payload['source_ref'] == current['source_ref']):
-                intent = payload['intent']
-        ref = current['source_ref']
-        previous = _chart_requirement_record(loop, frame.request_id, ref)
-        conflicting = previous.get('conflicting', False) or (
-            previous.get('intent') is not None and intent is not None and previous['intent'] != intent)
-        loop.messages.append({'role': 'system', 'content': '', 'execution_internal': True,
-                              'stop_chart_requirement': {'request_id': frame.request_id,
-                                                         'source_ref': ref, 'intent': None if conflicting else intent,
-                                                         'conflicting': conflicting}})
-    return ''.join(line for line in lines if not line.lstrip().startswith(_STOP_CHART_PREFIX))
-
 
 def request_source_view(loop, history=None):
     """Lossless positional references, never semantic segmentation or a ledger.

@@ -68,7 +68,7 @@ def verified_dispatch_original(loop,receipt):
     """Read the actual immutable dispatch and independently check its raw bytes."""
     import hashlib,json
     from data_agent.config import get_config
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     binding=load_execution_binding(loop.context,receipt)
     reference=receipt['execution_binding_ref']
     path=get_config().sessions_resolved/loop.session_id/reference['path']

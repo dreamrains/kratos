@@ -1,6 +1,6 @@
 # Q17-PERSIST 会话持久化执行规格
 
-2026-12-04（上海）。**待用户确认。** 本稿细化[唯一计划 §7.6.2 与持久化执行说明](../plans/2026-11-04-requirements-convergence-plan.md#q17-session-persistence)、[附录 B.2](../plans/2026-11-04-requirements-convergence-plan.md#b2-读写解耦及全部保存消费者p1-0613p4-081014p5-11162024)及[阶段设计 §5](2026-12-03-analysis-delivery-stage-design.md#5-原子公开准确冷读与各端呈现)。产品与权限边界取[核心设计 §8.4](2026-11-18-n2c-core-delivery-improvement-design.md#84-会话持久化与原件归属)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)和[多轮 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)。进度与完成状态由唯一计划维护。
+2026-12-04（上海）。**用户已确认按本规格实施，在 Q17-DELIVERY 本地验收后直接接续。** 本稿细化[唯一计划 §7.6.2 与持久化执行说明](../plans/2026-11-04-requirements-convergence-plan.md#q17-session-persistence)、[附录 B.2](../plans/2026-11-04-requirements-convergence-plan.md#b2-读写解耦及全部保存消费者p1-0613p4-081014p5-11162024)及[阶段设计 §5](2026-12-03-analysis-delivery-stage-design.md#5-原子公开准确冷读与各端呈现)。产品与权限边界取[核心设计 §8.4](2026-11-18-n2c-core-delivery-improvement-design.md#84-会话持久化与原件归属)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)和[多轮 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)。进度与完成状态由唯一计划维护。
 
 ## 1. 目标和当前证据
 

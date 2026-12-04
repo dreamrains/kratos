@@ -223,7 +223,7 @@ def _answer_read_scope(session_id, *, loop=None, frame=None):
     No permission/currentness verdict enters this object. Every call still
     resolves its actual path and reads the current bytes before any reuse.
     """
-    from .turns import current_turn_owner
+    from data_agent.agent.tool_execution import current_turn_owner
     if loop is None or frame is None:
         try:
             loop, frame = current_turn_owner()

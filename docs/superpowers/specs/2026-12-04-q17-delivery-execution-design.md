@@ -1,6 +1,6 @@
 # Q17-DELIVERY 交付执行规格
 
-2026-12-04，待确认。依据[交付设计 §8.1—8.5](2026-12-03-analysis-delivery-stage-design.md#q17-delivery-execution)、[阶段 A 执行设计](2026-12-04-stage-A-stop-loss-execution-design.md)、[唯一计划 §7.6.2](../plans/2026-11-04-requirements-convergence-plan.md#762-当前队列2026-12-04交付范围合并)和[原 VP／IC／CP 追溯](../validation/2026-12-03-vp-ic-cp-delivery-trace.md)。[成文前缺图处理](2026-12-04-q17-prewrite-chart-decision.md)单列原需求、既有证据和具名验收。
+2026-12-04，已确认的交付实施规格。依据[交付设计 §8.1—8.5](2026-12-03-analysis-delivery-stage-design.md#q17-delivery-execution)、[阶段 A 执行设计](2026-12-04-stage-A-stop-loss-execution-design.md)、[唯一计划 §7.6.2](../plans/2026-11-04-requirements-convergence-plan.md#762-当前队列2026-12-04交付范围合并)和[原 VP／IC／CP 追溯](../validation/2026-12-03-vp-ic-cp-delivery-trace.md)。[成文前缺图处理](2026-12-04-q17-prewrite-chart-decision.md)单列原需求、既有证据和具名验收。
 
 ## 1. 当前链和实施顺序
 

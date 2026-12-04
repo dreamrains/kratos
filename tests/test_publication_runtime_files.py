@@ -1076,7 +1076,8 @@ def test_python_child_and_original_receipt_preserve_exact_clock_projection(core_
     from data_agent.llm.client import ToolCall
     from data_agent.agent.context import AgentContext,use_agent_context
     from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.agent.publication.facts import load_execution_binding,load_receipt_result
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.tools import sandbox
     from tests.support.publication_runtime import native_operation_request

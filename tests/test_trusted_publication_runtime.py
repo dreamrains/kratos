@@ -281,7 +281,7 @@ def test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_
 def _current_evidence_chart(loop):
     # Component setup: real producer, current public catalogue and typed frame.
     # This does not replace the separately exercised ordinary AgentLoop chain.
-    from data_agent.agent.publication.turns import bind_turn_owner
+    from data_agent.agent.tool_execution import bind_turn_owner
     from tests.support.publication_runtime import kernel_request_frame
     (loop.auxiliary_llm_client or loop.client).review_titles.add('Chart')
     kernel_request_frame(loop,['create_chart'])

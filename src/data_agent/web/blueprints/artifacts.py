@@ -49,6 +49,14 @@ def _receipt_file_bytes(session_id,receipt_id,path):
             if action!='export_data':
                 if action in {'load_data','reload_data'}:
                     from data_agent.agent.operation_effects import _operation_effect
+                    # The closed input effect also verifies the raw parent and
+                    # any archived object, beyond the receipt's read targets.
+                    writes = result.get('source_writes') or {result['raw_dataset']: result['raw_identity']}
+                    for name, identity in writes.items():
+                        if name not in receipt.get('data_identities', {}):
+                            context.workspace._restore_persisted_snapshot(name)
+                        if not context.workspace._receipt_identity_matches(name, identity):
+                            raise ValueError('The original load effect source is unavailable')
                     if _operation_effect(*original) is None:raise ValueError('No original input effect')
                 return file_delivery_bytes(context,receipt,result,path)
             if (resolve_export_destination(context,receipt['method_parameters']['path'])!=path

@@ -295,13 +295,18 @@ def _group_aggregate_result(frame, parameters):
 
 
 def transform_deliveries(context, arguments):
-    """Declare actual returned tables separately from creating the new object."""
+    """Declare the returned results separately from the effect of saving a table."""
     declarations = operation_deliveries(context, arguments, 'transform_data')
     operation = arguments['operation']
     outputs = ['measurement_records'] if operation in {'group_aggregate','resample','pivot'} else []
     if operation == 'group_aggregate': outputs.append('source_observation')
     if operation == 'resample': outputs.append('resample_audit')
     parameters = _transform_parameters(arguments)
+    if operation == 'filter':
+        declarations.append({'kind': 'measurement', 'scope': {
+            'datasets': _transform_sources(arguments), 'quantity': 'rows',
+            'parameters': {'transform_operation': operation, 'transform_parameters': parameters,
+                           'transform_output': 'derived_rows'}}})
     for output in outputs:
         declarations.append({'kind':'table','scope':{'datasets':_transform_sources(arguments),
             'parameters':{'transform_operation':operation,'transform_parameters':parameters,'transform_output':output}}})

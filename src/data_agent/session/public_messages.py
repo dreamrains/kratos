@@ -37,12 +37,13 @@ def stop_notice(code, *, tool_name=None):
     return "工具执行中止了本轮" if tool_name else "模型请求失败"
 
 
-def stopped_delivery_notice(code, *, tool_name=None):
+def stopped_delivery_notice(code, *, tool_name=None, complete=False):
     """The notice of a stopped turn that still delivered verifiable results.
 
     It is saved with the committed answer, so the live stream and a cold read show the same text.
     """
-    return "**执行停止：** " + stop_notice(code, tool_name=tool_name) + "。已保留本轮可核的结果，未完成项见答复。"
+    delivery = "本轮所求结果已交付。" if complete else "已保留本轮可核的结果，未完成项见答复。"
+    return "**执行停止：** " + stop_notice(code, tool_name=tool_name) + "。" + delivery
 
 
 def _is_compaction_ack(messages: list[dict], index: int) -> bool:
@@ -475,6 +476,7 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
         if item.get('role') == 'tool' and session_id and withdrawn(item.get('inherited_from') or session_id):
             item['content'] = '部分数据已删除或撤权。保留的结果可在正式答复中查看。'
             item.pop('public_summary', None)
+            item.pop('public_file_refs', None)
         if _is_compaction_ack(messages, index):
             continue
         # Provider history retains actual calls for execution and reproduction.

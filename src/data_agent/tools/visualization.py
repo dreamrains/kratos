@@ -305,7 +305,7 @@ def _chart_evidence(evidence_ids, dataset, result_binding):
     """Resolve current product IDs and research annotations to source proofs."""
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.tool_execution import current_turn_owner
 
     context = get_current_context()
     state = getattr(context, 'analysis_state', None)
@@ -937,7 +937,7 @@ def create_chart(
     correctable_evidence_input = False
     if isinstance(purpose, str) and purpose.strip().lower() in {'evidence', 'insight'}:
         from data_agent.agent.publication.contracts import ContractError
-        from data_agent.agent.publication.turns import current_turn_owner
+        from data_agent.agent.tool_execution import current_turn_owner
         try:
             loop, frame = current_turn_owner()
         except ContractError:

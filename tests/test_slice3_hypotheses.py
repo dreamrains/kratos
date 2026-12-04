@@ -600,7 +600,7 @@ def test_original_h02_h03_real_other_object_and_business_receipts(engine,tmp_pat
     from tests.support.publication_inputs import load_original_input
     from tests.support.source_units import unit_request as request
     from data_agent.agent.publication.native import resolve_hypothesis_claims
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     loop,cfg=engine
     frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,2.,3.,4.]})
     for name in ['sales','other']:
@@ -854,7 +854,7 @@ def test_original_h02_h03_h12_normal_real_producers_and_current_answer(engine,tm
     assert 'record_analysis_plan' not in model.calls and 'record_answer_targets' not in model.calls
     if case=='same_business_next_operation':
         assert sum(r['tool_name']=='preview_data' for r in state.tool_receipts)==1
-        from data_agent.agent.publication.facts import load_execution_binding
+        from data_agent.agent.tool_execution import load_execution_binding
         from data_agent.agent.context import use_agent_context
         with use_agent_context(loop.context):assert load_execution_binding(loop.context,receipt)['method']=='compare_periods'
         assert state.active_business_requirement_id in receipt['requirement_ids']
@@ -1107,7 +1107,8 @@ def qualify_hypothesis_receipt_boundaries(loop,answer,reviewer,monkeypatch):
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.facts import load_execution_binding,load_receipt_result
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.tool_execution import load_execution_binding
     from tests.support.source_units import unit_request
     from tests.support.publication_runtime import native_tool_receipt
     state=loop.context.analysis_state

@@ -65,6 +65,7 @@ def measured_native_calls(label):
     import time
     from pathlib import Path
     from data_agent.agent.publication import turns
+    from data_agent.agent import tool_execution
     from data_agent.llm.client import LLMClient,_convert_tools,_tool_payload
     from inspect import unwrap
     from data_agent.tools.registry import ToolDefinition,ToolRegistry
@@ -74,14 +75,15 @@ def measured_native_calls(label):
     from data_agent.agent.publication import products,native,renderer,answer_source,answer_references,accepted_answers,contracts,runtime,snapshots
     from data_agent.agent.publication.service import PublicationService
     from data_agent.tools import result_reference
-    from data_agent.agent.operation_effects import capture_execution_binding,seal_execution_binding
+    from data_agent.agent.operation_effects import capture_execution_binding
+    from data_agent.agent.tool_execution import seal_execution_binding
     from data_agent.session.history import load_canonical_history,commit_accepted_answer
     from copy import deepcopy as copy_original
     functions={
         'frame.validate':turns.RequestFrame.validate,
         'frame.validate_admission':turns.RequestFrame.validate_admission,
         'frame.require_offered_tool':turns.RequestFrame.require_offered_tool,
-        'native.admit':turns.admit_native_call,
+        'native.admit':tool_execution.admit_native_call,
         'sdk.tool_payload':_tool_payload,
         'sdk.validate_tools':_convert_tools,
         'sdk.physical_request_admission':LLMClient._admit_request,

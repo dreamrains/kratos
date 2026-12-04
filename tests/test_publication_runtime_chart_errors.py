@@ -67,7 +67,7 @@ def test_s3_chart_error_actual_method_and_native_field_admission_agree(engine,ro
 @pytest.mark.parametrize('fault', ['unbound','session','arguments','plan','digest','step','requirement',
                                     'delivery','identity','source','error_type'])
 def test_refused_scatter_cannot_acquire_another_chart_dispatch(engine, fault):
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from tests.support.publication_runtime import native_operation_request
 
     loop, cfg = engine

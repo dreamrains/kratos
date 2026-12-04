@@ -141,7 +141,8 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
     if case.startswith('optimize'):
         from copy import deepcopy
         from data_agent.agent.context import use_agent_context
-        from data_agent.agent.publication.facts import load_receipt_result, load_execution_binding
+        from data_agent.agent.publication.facts import load_receipt_result
+        from data_agent.agent.tool_execution import load_execution_binding
         from data_agent.session.history import list_artifacts
         from tests.support.rendered_text import has_number, has_record, has_pair, visible_text, table_rows
         dispatch_originals = []

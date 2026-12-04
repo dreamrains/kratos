@@ -45,7 +45,8 @@ def test_ordinary_count_and_sum_deliver_without_start_plan_or_task(engine, monke
     assert state.accepted_answers
     receipts = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
     assert len(receipts) == 1
-    from data_agent.agent.publication.facts import load_receipt_result, load_execution_binding
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.tool_execution import load_execution_binding
     _, receipt, result, _ = load_receipt_result(session_id=loop.session_id, receipt_id=receipts[0]['id'])
     assert result['shape']['rows'] == 12
     assert next((field['stats']['sum'] for field in result['field_statistics'] if field['name'] == 'amount')) == 180

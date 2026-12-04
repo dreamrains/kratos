@@ -691,7 +691,7 @@ def _create_workspace_registry(
     input_transaction=ContextVar('data_agent_input_transaction',default=None)
 
     def native_input(owner):
-        from data_agent.agent.publication.turns import current_turn_owner
+        from data_agent.agent.tool_execution import current_turn_owner
         from data_agent.agent.operation_contracts import INPUT_OPERATIONS
         from data_agent.tools.data_io import _validate_native_input_commit
         loop,frame=current_turn_owner()

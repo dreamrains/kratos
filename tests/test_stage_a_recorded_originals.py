@@ -55,6 +55,41 @@ def assert_weighted_retention(body, oracle):
         assert float(measures[-1]) == pytest.approx(value, rel=1e-10)
 
 
+def test_s2_mixed_curve_is_opt_in_and_uses_the_same_actual_weighted_points(engine, monkeypatch):
+    source, attachment = s2_source()
+    arguments = {'name': '游戏B留存', 'series_columns': '1天后,2天后,3天后,4天后,5天后,6天后,7天后,14天后,21天后,30天后',
+                 'weight_col': '日新增', 'zero_values': 'exclude', 'value_scale': 'fraction', 'compare_weights': True,
+                 'families': ['exponential', 'power_exponential'], 'scenario_points': [45]}
+
+    def draft(view):
+        from tests.support.component_drafts import model_product_slots
+        return '\n\n'.join(f'[[product:{slot}]]' for slot, row in model_product_slots(view).items()
+            if row.get('target', {}).get('tool') == 'curve_fitting'
+            and row['target'].get('business_product', {}).get('parameters', {}).get('curve_families') == arguments['families']
+            and row['target']['business_product']['kind'] in {'series', 'scenario'})
+
+    script = ts.Script([*recorded(source, upto=9), ts.Tool('curve_fitting', arguments), ts.Draft(draft), ts.Review(ts.accept_all)])
+    question = source['question'] + '\n比较部分只用指数与幂律×指数，另给 x=45 的未验证情景。'
+    turn = ts.run(script, 's2_explicit_family', question, Path(attachment['path']), monkeypatch=monkeypatch,
+                  expected_sha=attachment['sha256'])
+    assert turn.status == 'completed', turn.body
+    rows = [row for row in turn.formal()['source_snapshot']['claims'] if row['target'].get('tool') == 'curve_fitting']
+    def outputs(path):
+        return {bool(row['target']['parameters'].get('families')): row['value'] for row in rows
+                if row['basis_refs'][0]['result_path'] == [path]}
+
+    curves = outputs('fits')
+    assert {row['family'] for row in curves[False]} == {'power', 'exponential', 'logarithmic'}
+    assert {row['family'] for row in curves[True]} == set(arguments['families'])
+    assert outputs('points')[False] == outputs('points')[True]
+    mixed, = [row for row in curves[True] if row['family'] == 'power_exponential']
+    assert mixed['r_squared'] == pytest.approx(0.9997, abs=0.001)
+    assert mixed['formula'] == 'y = a*x^b*exp(c*x)'
+    assert all(row['validation'] == 'none' and row['status'] == 'unvalidated' for row in outputs('scenarios')[True])
+    assert 'power\\_exponential' in turn.body and '未验证参数情景' in turn.body
+    assert turn.saved[0]['content'] == turn.body
+
+
 WINDOW_FIT = {'name': '游戏B留存_0701_0801', 'series_columns': '1天后,7天后,14天后,21天后,30天后',
               'weight_col': '日新增', 'zero_values': 'keep', 'value_scale': 'fraction'}
 GAP = '各阶段降幅对比和趋势解读尚未完成，推广渠道判断和能区分解释的下一步也尚未交付。'
@@ -118,6 +153,17 @@ def test_flash_native_fit_stop_keeps_declared_results_and_reviewed_named_gap(
                   expected_sha=oracle['input_sha256'])
     assert turn.status == 'completed' and turn.end['run_state']['execution_stopped'] is True
     assert sorted(fitted) == ['exponential', 'logarithmic', 'power']
+    assert all('catalogue' not in view and 'catalogue_fields' not in view for view in script.views)
+    first_curve = next(message for messages in script.tool_messages for message in messages if '"aggregation":"weighted_mean"' in message)
+    observations, _ = json.JSONDecoder().raw_decode(first_curve.split('\n', 1)[1])
+    assert observations['source_rows'] == oracle['cohorts'] and observations['weight_column'] == '日新增'
+    assert observations['zero_values'] == 'keep'
+    dates = observations['observation_window']['columns']['日期']
+    assert dates['min'].startswith('2020-07-01') and dates['max'].startswith('2020-08-01')
+    assert {int(point['x']) for point in observations['points']} == {1, 7, 14, 21, 30}
+    for point in observations['points']:
+        assert point['n_observed'] == oracle['cohorts'] and point['weight_sum'] == oracle['weight']
+        assert point['y'] == pytest.approx(float(oracle['weighted'][f"D{int(point['x'])}"]), rel=1e-10)
     count = [index for index, (kind, row) in enumerate(turn.events)
              if kind == 'tool_call' and row['name'] == 'describe_dataset'][-1]
     # Nothing is dispatched after the window count, whichever way the turn ends.

@@ -235,7 +235,7 @@ def test_multiple_native_proofs_preserve_values_and_honor_explicit_internal_bind
     from data_agent.agent.publication.turns import prepare_terminal_draft
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.turns import bind_turn_owner
+    from data_agent.agent.tool_execution import bind_turn_owner
     import pandas as pd
     loop,_=engine
     # Existing isolated native fixture owns these two independently persisted

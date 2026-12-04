@@ -14,7 +14,8 @@ from tests.support.markdown_emitter import markdown_from_typed
 
 
 def _admit(loop, frame, proposal, interface):
-    from data_agent.agent.publication.turns import bind_turn_owner, prepare_terminal_draft
+    from data_agent.agent.publication.turns import prepare_terminal_draft
+    from data_agent.agent.tool_execution import bind_turn_owner
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.registry import registry
     if interface == 'tool':

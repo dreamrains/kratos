@@ -30,9 +30,8 @@ def amounts(tmp_path):
     return source
 
 
-def load(name='sales', intent=None, stem=None):
-    body = (lambda view: ts.chart_control(view, intent)) if intent else ''
-    return ts.Tool('load_data', {'source': ts.TICKET + ':' + (stem or name), 'name': name}, body=body)
+def load(name='sales', stem=None):
+    return ts.Tool('load_data', {'source': ts.TICKET + ':' + (stem or name), 'name': name})
 
 
 def stop_record(turn, code):
@@ -43,7 +42,7 @@ def stop_record(turn, code):
 
 
 def test_stop_before_the_draft_delivers_declared_results_and_the_cause(engine, monkeypatch, amounts):
-    script = ts.Script([load(intent='required'), ts.Tool('describe_dataset', dict(SUM))],
+    script = ts.Script([load(), ts.Tool('describe_dataset', dict(SUM))],
                        stop=ts.Stop('tool', 'describe_dataset'))
     turn = ts.run(script, 'stage_a_stop_before_draft',
                   'Give me the total amount and create a chart showing the amounts.', amounts, monkeypatch=monkeypatch)
@@ -57,7 +56,7 @@ def test_stop_before_the_draft_delivers_declared_results_and_the_cause(engine, m
     # its declared result are not.
     assert rows['记录数'][0].strip() == '2 条' and rows['amount：sum'][0].strip().startswith('30')
     assert not re.search(r'missing_count|mean|unique_values', body.replace('\\_', '_'))
-    assert '部分完成' in body and '图表在停止前尚未生成' in body and '原问其余交付范围尚未核定' in body
+    assert '部分完成' in body and '图表' not in body and '原问其余交付范围尚未核定' in body
     formal = turn.formal()
     assert formal['body'] == body == turn.saved[0]['content']
     assert [outcome['status'] for outcome in formal['requirement_outcomes']] == ['partial']
@@ -264,9 +263,9 @@ def test_the_same_receipts_deliver_what_the_stop_finds(engine, monkeypatch, amou
 CHART_QUESTION = '请合计金额并画每笔金额图。'
 
 
-def chart_steps(intent='required'):
+def chart_steps():
     return [
-        load('sales', intent, stem='two-rows'), ts.Tool('describe_dataset', dict(SUM)),
+        load('sales', stem='two-rows'), ts.Tool('describe_dataset', dict(SUM)),
         ts.Tool('tool_search', {'keyword': 'create_chart'}),
         ts.Tool('create_chart', {'chart_type': 'line', 'data': 'sales', 'x_col': 'line', 'y_col': 'amount',
                                  'title': '各笔金额', 'purpose': 'evidence',
@@ -325,7 +324,7 @@ def test_a_reviewed_chart_lost_before_the_commit_is_named_by_its_product(engine,
                                             view, tool='describe_dataset', statistic='rows')})
 
     created = 2 if two else 1
-    script = ts.Script([load('sales', 'required' if two else None), ts.Tool('describe_dataset', dict(SUM)),
+    script = ts.Script([load('sales'), ts.Tool('describe_dataset', dict(SUM)),
                         ts.Tool('tool_search', {'keyword': 'create_chart'}),
                         chart('Amount chart', 'amount'), *([chart('Orders chart', 'orders')] if two else []),
                         ts.Draft(draft), ts.Review(ts.accept_all)], stop=ts.Stop('review') if stopped else None)
@@ -361,13 +360,17 @@ def test_a_reviewed_chart_lost_before_the_commit_is_named_by_its_product(engine,
         assert '》' + LOST_CHART not in body and '提交前失效' not in body
     if two:
         assert 'Orders chart' in body
-    if stopped:
+    if stopped and lost:
         assert '执行已停止。已保留本轮可核的结果' in body and '原问其余交付范围尚未核定' in body
         assert turn.notice == '**执行停止：** 本轮执行时间额度已用完' + KEPT
+    elif stopped:
+        assert [row['status'] for row in turn.formal()['requirement_outcomes']] == ['answered']
+        assert '执行已停止' not in body
+        assert turn.notice == '**执行停止：** 本轮执行时间额度已用完。本轮所求结果已交付。'
     else:
         assert turn.notice == '' and state['status'] == 'completed'
         assert ('提交前部分产物失效' in body) is lost and '执行已停止' not in body
-    # The early declaration's whole-turn sentence never doubles or hides a named product.
+    # Actual attempt evidence must not duplicate a named reviewed loss.
     assert not any(phrase in body for phrase in ('所求图表', '未能核验图产物', '尚未生成', '生成失败'))
 
 
@@ -433,25 +436,22 @@ def test_a_chart_whose_source_is_revoked_before_delivery_is_named_without_its_ti
     assert turn.notice == '**执行停止：** 本轮执行时间额度已用完' + KEPT
 
 
-@pytest.mark.parametrize('case,intent,sentence', [
-    ('not_generated', 'required', '图表在停止前尚未生成'),
-    ('withdrawn', 'withdrawn', None),
+@pytest.mark.parametrize('case,question', [
+    ('before_chart', CHART_QUESTION),
+    ('withdrawn', CHART_QUESTION + ' 图不用了，只给合计。'),
 ])
-def test_chart_required_but_never_attempted_is_named(engine, monkeypatch, amounts, case, intent, sentence):
-    script = ts.Script([load(intent=intent), ts.Tool('describe_dataset', dict(SUM))],
+def test_stop_before_any_chart_attempt_keeps_known_results(engine, monkeypatch, amounts, case, question):
+    script = ts.Script([load(), ts.Tool('describe_dataset', dict(SUM))],
                        stop=ts.Stop('tool', 'describe_dataset'))
-    turn = ts.run(script, 'stage_a_chart_' + case, CHART_QUESTION, amounts, monkeypatch=monkeypatch)
+    turn = ts.run(script, 'stage_a_chart_' + case, question, amounts, monkeypatch=monkeypatch)
     assert turn.status == 'completed' and re.search(r'amount：sum\s*\|\s*30(?:\D|$)', turn.body)
-    assert ('图表' in turn.body) is (sentence is not None)
-    if sentence:
-        assert sentence in turn.body
+    assert '图表' not in turn.body
     assert '原问其余交付范围尚未核定' in turn.body
 
 
 @pytest.mark.parametrize('case,sentence,files', [
     ('failed', '图表生成失败，未交付', 0),
-    ('generated_not_published', '所求图表尚未随正式答复交付', 1),
-    ('withdrawn_after_attempt', None, 1),
+    ('generated_not_published', '本轮已经生成图表，尚未随正式答复交付', 1),
 ])
 def test_chart_attempted_before_the_stop_is_reported_by_its_actual_state(
         engine, monkeypatch, lines, case, sentence, files):
@@ -461,7 +461,7 @@ def test_chart_attempted_before_the_stop_is_reported_by_its_actual_state(
         def fail(*args, **kwargs):
             raise OSError('controlled write failure')
         monkeypatch.setattr(visualization, '_save_chart', fail)
-    script = ts.Script(chart_steps('withdrawn' if case == 'withdrawn_after_attempt' else 'required'),
+    script = ts.Script(chart_steps(),
                        stop=ts.Stop('tool', 'create_chart'))
     turn = ts.run(script, 'stage_a_chart_' + case, CHART_QUESTION, lines, monkeypatch=monkeypatch)
     assert script.requests == ['main'] * 4 and all(not reached for _, reached in script.dispatched)
@@ -492,8 +492,7 @@ def test_hard_stopped_tool_keeps_results_and_later_calls_are_not_dispatched(engi
                                       'evidence_ids': lambda view: ts.product_ref(view, tool='describe_dataset', statistic='rows')},
                      also=[ts.Tool('describe_dataset', {'name': 'orders'})])
     script = ts.Script([
-        ts.Tool('load_data', {'source': ts.TICKET, 'name': 'orders'},
-                body=lambda view: ts.chart_control(view, 'required')),
+        ts.Tool('load_data', {'source': ts.TICKET, 'name': 'orders'}),
         ts.Tool('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['订单']}),
         ts.Tool('tool_search', {'keyword': 'create_chart'}), create])
     turn = ts.run(script, 'stage_a_hard_stop', '按原日期展示每日订单趋势图，并指出峰值。', source, monkeypatch=monkeypatch)
@@ -509,25 +508,16 @@ def test_hard_stopped_tool_keeps_results_and_later_calls_are_not_dispatched(engi
     assert not charts(cfg, 'stage_a_hard_stop') and not turn.end['reply_artifacts']
 
 
-@pytest.mark.parametrize('case', ['wrong_source', 'conflict', 'late', 'truncated', 'unspecified'])
-def test_chart_requirement_without_a_valid_declaration_is_not_guessed(engine, monkeypatch, amounts, case):
-    def first(view):
-        if case == 'wrong_source':
-            return ts.chart_control(view, 'required', source_ref='src_' + '0' * 24)
-        return ts.chart_control(view, 'unspecified' if case == 'unspecified' else 'required')
-    second_body = (lambda view: ts.chart_control(view, 'withdrawn')) if case == 'conflict' else ''
-    # 'late': the declaration arrives with the response that meets the deadline;
-    # 'truncated': it arrives in a response cut by the output limit.
-    late = case in {'late', 'truncated'}
+@pytest.mark.parametrize('case', ['late', 'truncated'])
+def test_tool_turn_text_does_not_establish_a_chart_attempt(engine, monkeypatch, amounts, case):
     script = ts.Script([
-        ts.Tool('load_data', {'source': ts.TICKET, 'name': 'sales'}, body='' if late else first),
-        ts.Tool('describe_dataset', dict(SUM), body=second_body),
-        *([ts.Tool('preview_data', {'name': 'sales'}, body=first, finish='length' if case == 'truncated' else None)]
-          if late else [])],
+        ts.Tool('load_data', {'source': ts.TICKET, 'name': 'sales'}),
+        ts.Tool('describe_dataset', dict(SUM)),
+        ts.Tool('preview_data', {'name': 'sales'}, body='准备生成金额图表。',
+                finish='length' if case == 'truncated' else None)],
         stop=ts.Stop('request', 3) if case == 'late' else None)
-    turn = ts.run(script, 'stage_a_chart_intent_' + case, '请合计金额，并画每笔金额图。' if case != 'unspecified' else '请给出金额合计。',
-                  amounts, monkeypatch=monkeypatch)
-    assert script.requests == ['main'] * (3 if late else 2)
+    turn = ts.run(script, 'stage_a_chart_attempt_' + case, CHART_QUESTION, amounts, monkeypatch=monkeypatch)
+    assert script.requests == ['main'] * 3
     assert [name for name, _ in script.dispatched] == ['load_data', 'describe_dataset']
     assert turn.status == 'completed' and turn.end['run_state']['execution_stopped']
     assert re.search(r'amount：sum\s*\|\s*30(?:\D|$)', turn.body)
@@ -537,37 +527,32 @@ def test_chart_requirement_without_a_valid_declaration_is_not_guessed(engine, mo
     assert '原问其余交付范围尚未核定' in turn.body
 
 
-def test_chart_requirement_is_not_reused_from_an_earlier_request(engine, monkeypatch, amounts):
+def test_chart_attempt_is_not_reused_from_an_earlier_request(engine, monkeypatch, lines):
     sid = 'stage_a_chart_previous'
-    first = ts.run(ts.Script([load('sales_first', 'required', stem='sales'),
-                              ts.Tool('describe_dataset', dict(SUM, name='sales_first'))],
-                             stop=ts.Stop('tool', 'describe_dataset')),
-                   sid, '请合计金额并画各笔金额图。', amounts, monkeypatch=monkeypatch)
-    second = ts.run(ts.Script([load('sales_second', stem='sales'),
+    first = ts.run(ts.Script(chart_steps(), stop=ts.Stop('tool', 'create_chart')),
+                   sid, CHART_QUESTION, lines, monkeypatch=monkeypatch)
+    second = ts.run(ts.Script([load('sales_second', stem='two-rows'),
                                ts.Tool('describe_dataset', dict(SUM, name='sales_second'))],
                               stop=ts.Stop('tool', 'describe_dataset')),
-                    sid, '上次的图取消，这一次只给金额合计。', amounts, monkeypatch=monkeypatch)
+                    sid, '上次的图取消，这一次只给金额合计。', lines, monkeypatch=monkeypatch)
     assert first.status == second.status == 'completed', (first.status, first.notice, second.status, second.notice)
     assert first.saved[0]['answer_id'] != second.saved[0]['answer_id']
-    assert '图表在停止前尚未生成' in first.body
+    assert '本轮已经生成图表' in first.body
     assert '图表' not in second.body and '原问其余交付范围尚未核定' in second.body
     assert [name for name, _ in second.script.dispatched] == ['load_data', 'describe_dataset']
 
 
 @pytest.mark.parametrize('free_input', [False, True], ids=['selected-option', 'free-revision'])
-def test_a_confirmation_changes_the_chart_requirement_version_only_for_a_free_revision(engine, free_input):
-    """Choosing an option on a card keeps the effective request; a free-text revision is a new one."""
+def test_a_free_revision_scopes_out_an_earlier_chart_attempt(engine, monkeypatch, lines, free_input):
     from types import SimpleNamespace as NS
-    from data_agent.agent.request_context import chart_requirement_at_stop, current_request_message, stop_chart_input
+    from data_agent.agent.publication.runtime import _chart_state
     from data_agent.session.history import load_canonical_history
 
-    loop, _ = engine
-    loop._begin_turn_input('请合计金额并画图，先问我采用哪种口径。')
-    loop._prepare_analysis_turn('')
-    original = stop_chart_input(loop)
-    request_id = current_request_message(loop.session_id, loop.messages)['request_id']
-    loop.messages.append({'role': 'system', 'content': '', 'execution_internal': True,
-                          'stop_chart_requirement': dict(original, request_id=request_id, intent='required')})
+    turn = ts.run(ts.Script(chart_steps(), stop=ts.Stop('tool', 'create_chart')),
+                  'chart_revision', CHART_QUESTION, lines, monkeypatch=monkeypatch)
+    loop = turn.loop
+    host = loop._publication_runtime.snapshot.as_dict()
+    assert _chart_state(loop, host) == 'not_published'
     answer = '更正，不要画图，只给合计。' if free_input else 'net'
     suspension = NS(confirmation_id='scope_id', version=1, question='请选择金额口径。')
     record = NS(question=suspension.question, response=answer,
@@ -575,14 +560,7 @@ def test_a_confirmation_changes_the_chart_requirement_version_only_for_a_free_re
     loop._append_confirmation_response(suspension, answer, record)
     loop._auto_save()
     loop.messages = list(load_canonical_history(loop.session_id).messages)
-    current = stop_chart_input(loop)
-    if free_input:
-        # The free revision is the effective request: the earlier declaration no longer binds it.
-        assert current['source_ref'] != original['source_ref'] and current['confirmation_text'] == answer
-        assert chart_requirement_at_stop(loop, request_id) is None
-    else:
-        # An existing option reuses the effective request and its declaration.
-        assert current == original and chart_requirement_at_stop(loop, request_id) == 'required'
+    assert _chart_state(loop, host) == (None if free_input else 'not_published')
 
 
 @pytest.mark.parametrize('revoke,equal', [(None, False), ('retained_a', False), ('both', False), ('retained_a', True)])

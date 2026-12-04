@@ -17,7 +17,8 @@ def test_joint_alignment_keeps_every_real_parent_unknown_and_cold_product_withou
     from copy import deepcopy
     from contextvars import Context
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.facts import load_execution_binding, load_receipt_result
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.web.agent_manager import AgentManager
     from tests.support.publication_inputs import persist_original_data, read_original_frame

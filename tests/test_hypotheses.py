@@ -144,7 +144,7 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
     from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
     from data_agent.agent.hypotheses import hydrate_hypothesis_refs
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     loop,cfg=engine
     source=cfg.workspace_resolved/'inbox'/'original-revenue.csv';source.parent.mkdir(parents=True,exist_ok=True)
     pd.DataFrame({'date':pd.date_range('2026-09-01',periods=3),

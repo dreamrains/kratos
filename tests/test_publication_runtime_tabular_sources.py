@@ -190,7 +190,7 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
 def test_pending_multisource_replacement_only_requires_load_for_attempted_source(engine):
     import pandas as pd
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     loop, cfg = engine; ws = loop.context.workspace; state = loop.context.analysis_state
     from data_agent.tools.data_io import load_data, reload_data
     # Materialize only the original fixture inputs through the existing loader.

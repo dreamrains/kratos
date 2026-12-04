@@ -149,14 +149,18 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                     "progress_label": label, "turn_id": turn_id,
                 }))
             elif etype == "tool_result":
+                result = event.get('web')
+                if result and result.get('files'):
+                    from data_agent.web.reply_presentation import tool_delivery_summary
+                    result = {**result, 'summary': tool_delivery_summary(result['summary'], result['files'], loop.session_id)}
                 if runs is not None:
-                    failed = (event.get('web') or {}).get('status')=='failed'
+                    failed = (result or {}).get('status')=='failed'
                     runs.progress(loop.session_id,turn_id,('未完成：' if failed else '已处理：')+
                         labels.get(event['tool_call_id'],event['name'])+'；正在整理已取得的结果。')
                 eq.put(SSEEvent("tool_result", {
                     "tool_call_id": event["tool_call_id"],
                     "name": event["name"],
-                    "web": event.get("web"),
+                    "web": result,
                     "duration_ms": event.get("duration_ms"), "turn_id": turn_id,
                 }))
             elif etype == "products_changed":

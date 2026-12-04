@@ -269,7 +269,8 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(detached_engine, mo
     if case.startswith('result_'):
         actual_loop = manager.get(sid)
         assert model is not auxiliary and actual_loop.client is model and (actual_loop.auxiliary_llm_client is auxiliary)
-        from data_agent.agent.publication.facts import load_receipt_result, load_execution_binding
+        from data_agent.agent.publication.facts import load_receipt_result
+        from data_agent.agent.tool_execution import load_execution_binding
         from data_agent.session.history import list_artifacts
         curve_receipt, = [r for r in actual_loop.context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting']
         with use_agent_context(actual_loop.context):

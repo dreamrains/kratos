@@ -57,7 +57,7 @@ def _current_state():
 
 def _business_owner(*, unfinished=False, data=None, task_id=None):
     """Resolve a host-owned business task; never select a model goal graph."""
-    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.tool_execution import current_turn_owner
     from data_agent.agent.request_context import ensure_request_root
     from data_agent.agent.publication.contracts import ContractError, digest, encode
     from data_agent.agent.publication.answer_source import business_task_binding
@@ -179,7 +179,7 @@ def _start_source_identities(workspace, datasets):
     capability={'capability_id':'business.start','category':'analysis_control'})
 def start_analysis(datasets: list[str]) -> str:
     from copy import deepcopy
-    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.tool_execution import current_turn_owner
     from data_agent.agent.request_context import ensure_request_root
     from data_agent.agent.publication.contracts import ContractError
     loop,frame=current_turn_owner();frame.validate_admission(loop)
@@ -378,7 +378,7 @@ def hypothesis_deliveries(context, args):
             'decision_rule':{'type':'object','additionalProperties':False,'properties':{'predicate':{'type':'string','enum':['','changed']}}}}}}},
     capability={'capability_id':'business.hypotheses','category':'analysis_control'})
 def propose_hypotheses(data: str, candidates: list[dict]) -> str:
-    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.tool_execution import current_turn_owner
     from data_agent.agent.request_context import ensure_request_root
     from data_agent.agent.hypotheses import register_hypotheses
     loop,frame=current_turn_owner()

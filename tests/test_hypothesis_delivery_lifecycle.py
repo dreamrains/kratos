@@ -139,7 +139,7 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
     effect_diagnostic['frames']=frame_diagnostics
     effect_diagnostic['source_path']=loop.context.workspace.get_metadata('original','_source_path')
     (tmp_path/'live-filter-proof.json').write_text(json.dumps(dict(proof=diagnostic,effect=effect_diagnostic,scope=vars(loop.context.workspace_scope)),ensure_ascii=False,indent=2,default=list),encoding='utf-8')
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     measurement=next(row for row in state.tool_receipts if row['id']==results[4][0])
     dispatch=load_execution_binding(loop.context,measurement)
     assert dispatch['method']=='describe_dataset'

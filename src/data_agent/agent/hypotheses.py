@@ -56,7 +56,7 @@ def build_candidate_set(context, data, candidates, owner, source_message_ref):
 
 def register_hypotheses(context, data, candidates, owner):
     """Persist the same host-assigned candidate contract admitted before execution."""
-    from .publication.turns import current_turn_owner
+    from .tool_execution import current_turn_owner
     loop,frame=current_turn_owner()
     payload=build_candidate_set(context,data,candidates,owner,frame.request_id)
     reference=persist_hypothesis_set(context.session_id,payload)
@@ -159,7 +159,7 @@ def candidate_execution_scope(state, candidate, execution_contexts):
     from copy import deepcopy
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.contracts import encode, ContractError
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.agent.publication.contracts import hypothesis_execution_context
     meta = hypothesis_execution_context(candidate, execution_contexts)
     if meta is None:

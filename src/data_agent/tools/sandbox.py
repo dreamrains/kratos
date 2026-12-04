@@ -368,7 +368,7 @@ def run_python(code: str, inputs: list[str], outputs: list[dict], timeout: int =
         # permission guard. The child never inherits an unrestricted workspace.
         datasets = {}
         identities = {}
-        from data_agent.agent.publication.turns import current_turn_owner
+        from data_agent.agent.tool_execution import current_turn_owner
         loop,frame=current_turn_owner()
         admission=getattr(loop,'_native_admission_state',None)
         binding=admission[2] if admission and len(admission)==3 and admission[0] is frame else {}

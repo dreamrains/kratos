@@ -531,7 +531,7 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     assert rid and result['status']=='partial',result
     receipt=next(r for r in state.tool_receipts if r['id']==rid)
     assert scope.phase=='execution' and frozenset({'orders','orders__resampled'})<=scope.allowed_datasets
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     assert load_execution_binding(loop.context,receipt)['method']=='transform_data'
     assert 'exploration_only' not in receipt and receipt['request_requirement_id']==root['id']
     assert root['id'] in receipt['requirement_ids'] and state.active_business_requirement_id==root['id']

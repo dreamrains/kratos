@@ -382,7 +382,7 @@ def _validate_native_input_commit(action, arguments):
     """Recheck this original native admission before an input mutates storage."""
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.tool_execution import current_turn_owner
     loop, frame = current_turn_owner()
     if get_current_context() is not loop.context:
         raise ContractError('request_frame', 'Input producer does not belong to this native context.')
@@ -497,7 +497,7 @@ def _load_data(
         def commit():
             # Direct calls and registry dispatch share the same last write gate.
             from data_agent.agent.context import get_current_context
-            from data_agent.agent.publication.turns import current_turn_owner
+            from data_agent.agent.tool_execution import current_turn_owner
             from data_agent.session.uploads import guard_upload_object_replacement
             agent_context=get_current_context()
             try:

@@ -76,7 +76,7 @@ def test_json_export_refuses_lossy_values_before_file_or_download(engine, tool, 
     persist_original_data(loop,"lossy", frame)
     args = {"name": "lossy", "path": str(destination), "fmt": "json"}
     from data_agent.llm.client import ToolCall
-    from data_agent.agent.publication.turns import admit_native_call,bind_turn_owner
+    from data_agent.agent.tool_execution import admit_native_call, bind_turn_owner
     call=ToolCall('lossy_export',tool,args)
     dispatch=kernel_request_frame(loop,[tool],proposed=[call])
     admit_native_call(loop,dispatch,call,registry.get(tool),args)
@@ -363,7 +363,7 @@ def test_export_failure_preserves_previous_bytes_artifacts_and_source(engine, mo
     frame = loop.context.workspace.get("orders").copy(deep=True)
     identity = loop.context.workspace.get_data_identity("orders")
     from data_agent.llm.client import ToolCall
-    from data_agent.agent.publication.turns import admit_native_call,bind_turn_owner
+    from data_agent.agent.tool_execution import admit_native_call, bind_turn_owner
     from tests.support.publication_runtime import native_operation_request
     native_operation_request(loop,'导出当前新版本orders；故障不得改写原文件或下载原件。',[tool])
     call=ToolCall('export_original_failure',tool,args)

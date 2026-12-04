@@ -772,7 +772,8 @@ def test_original_alignment_and_separate_day_request_run_declared_plan(engine, m
 @pytest.mark.parametrize('tool', ['distribution_analysis','run_python'])
 def test_ordinary_formal_mean_uses_actual_method_without_plan(engine, tool, original):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.facts import load_execution_binding, load_receipt_result
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.tool_execution import load_execution_binding
     from tests.support.publication_runtime import native_operation_request, native_tool_receipt
     from tests.test_native_business_contracts import run, seed
     loop, _ = engine

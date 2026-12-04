@@ -38,7 +38,7 @@ def bind_source_scale(loop, arguments, identities):
 def receipt_declaration(context, receipt):
     """Read the sealed v2 declaration; never reconstruct meaning from wording."""
     from data_agent.agent.publication.contracts import ContractError, digest
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.agent.request_context import _source
     from data_agent.session.history import load_canonical_history
     proposal = receipt.get('source_scale_declaration')

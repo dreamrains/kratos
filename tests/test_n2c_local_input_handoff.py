@@ -156,7 +156,7 @@ def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write
     state = loop.context.analysis_state
     loaded, = [r for r in state.tool_receipts if r['tool_name'] == 'load_data']
     root = next(r for r in state.answer_requirements if r['id'] == loaded['request_requirement_id'])
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.agent.context import use_agent_context
     with use_agent_context(loop.context):
         dispatch=load_execution_binding(loop.context,loaded)

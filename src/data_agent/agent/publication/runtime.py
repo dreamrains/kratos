@@ -38,7 +38,6 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt, *, rebind_repair
     instruction = """<accepted_answer_contract>
 登记提供实际对象及必要原文，方法和参数由对应工具表达。工具发现不授予许可；依赖可核后再提议。正式展示按原问、有效修订和实际回执；同一结果无需重复登记。制图和文件下载使用真实产品标记；不要手写应用内的文件地址或旧答 URL。
 完成计算后不再调用工具，直接输出普通Markdown作为终稿；解释、限制、缺项、补证说明及建议都写在正文里，下一步分析与条件性业务行动保依据、所需字段/窗口/方法、就绪或缺口，推荐不表示已执行。终稿经同一次审核、保存后成为正式答案；工具轮中的散文不会进入审核或正式答案。
-仅随工具调用的主模型响应使用私有单行 stop_chart: {"intent":"required","source_ref":"实际引用"}。intent 为 required（明确要图）、withdrawn（最后明确不画）、unspecified（已判断无明确要求），只用 stop_chart_input.source_ref，按完整原问和最后有效用户修订判断。若 stop_chart_input 提供 confirmation_text，它是最新有效自由回复。首个工具回合或该引用变化时提供，其他回合可沿用。该行只给截止后的交付说明，不影响工具准入，不写入终稿。
 开放分析先交付实际结论和可核证据。走势、结构或比较用真实图能帮助理解时主动制图；显式要图依约交付，禁止或取消以最后有效要求为准。按受众用自然语言或准确的统计术语说明实际方法，将来源、去重规则、分母、窗口和限制写在相应结论旁。工具标识和回执字段留在证据里；可计算的原值放在相关标题下，删空标题和重复限制。有缺项时说明具体缺项以及需要什么才可补齐。只按已知字段解释金额，实收、单位等缺失口径保持未知。
 局部制图失败时，若能按回执纠正则用准确来源和结果纠正；图仍未生成时，保留已取得的同口径结果，并说明图和其他实际缺项。
 终稿可选用三种写法：独立成段的[[product:产品槽名]]选择并插入该项准确产品；行内[[value:标量槽名]]引用answer_references中的标量或本次声明的派生值；正文第一个顶层围栏若为calculations，其内容是[{id,op,inputs}]数组，op限difference、ratio、percent_change、percentage_point_change、sum、product，输入只用真实标量名，声明须先于依赖它的引用。行内代码、代码围栏、引用和反斜杠转义中的标记保持字面。未解析的标记所在块保留诊断并交同一次审核，宿主不猜换对象。
@@ -54,7 +53,7 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
     output = getattr(loop.client, "max_tokens", None)
     if type(output) is not int: output = cfg.max_tokens
     policy = resolve_request_budget(model, cfg, output)
-    from data_agent.agent.request_context import current_request_root, request_source_view, stop_chart_input
+    from data_agent.agent.request_context import current_request_root, request_source_view
     from data_agent.agent.request_requirements import request_context_slots
     read = loop._publication_runtime
     source = request_source_view(loop, read.history)
@@ -79,7 +78,6 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
                                         completed_detail=deferred,
                                         source_claim_ids={row['claim_id'] for row in read.source_catalog.values()
                                                           if row.get('claim_id')})
-    context['stop_chart_input'] = stop_chart_input(loop)
     if cfg.publication_soft_tokens is not None:
         tokens = count_request_tokens(cfg.model_id, [{"role": "system", "content": encode(context)}],
                                       tokenizer_path=cfg.model_tokenizer)["tokens"]
@@ -403,12 +401,9 @@ def model_publication_context(host, state, owner, *, rows, completed_detail,
     business = owner.get('business_context', {})
     if business:
         context['business_task'] = deepcopy(business)
-    context["catalogue_fields"]=["id","kind","metrics","quantity","parameters","declared_delivery_ids"]
-    # The complete predispatch step membership stays in immutable receipts and
-    # is not repeated on every catalogue row of the model view.
-    rows = [dict(row, declared_delivery_ids=[]) for row in rows]
-    context["catalogue"]=[[row[k] for k in context["catalogue_fields"]] for row in rows if (set(row["artifact_ids"]) - completed_detail["artifact"]) or (set(row.get("effect_ids", [])) - completed_detail["effect"])]
-    catalogue_by_claim={r["id"]:r for r in rows if r["claim_ids"]}
+    # Product slots and tool messages supply the current view. Dispatch
+    # membership stays in the immutable receipts, off the main request.
+    catalogue_by_claim={row["id"]:row for row in rows if row["id"] in visible and row["claim_ids"]}
     tables = {"scopes":[],"limitations":[],"targets":[],"parameters":[]}
     indexes = {key:{} for key in tables}
     def intern(key, value):
@@ -430,7 +425,7 @@ def model_publication_context(host, state, owner, *, rows, completed_detail,
                           intern("scopes",c["scope"]),intern("limitations",c["limitations"]),
                           intern("targets",target_view(c["target"])) if "target" in c else None,
                           catalogue_by_claim.get(c["id"],{}).get("kind"),catalogue_by_claim.get(c["id"],{}).get("quantity"),
-                          catalogue_by_claim.get(c["id"],{}).get("declared_delivery_ids",[])]
+                          []]
                          for c in host["claims"] if c["id"] in visible]
     context["catalog_context"] = tables
     context["model_view_schema"] = "publication_model_view.v4"
@@ -561,6 +556,7 @@ def _publication_service_for(loop, raw):
 
 def _record_candidate(loop, raw, answer):
     loop._accepted_answer=answer.as_dict()
+    loop._reviewed_delivery = loop._accepted_answer
     rejected=[t for t in loop._accepted_answer["render_trace"] if t["disposition"] in {"reject","rejected","unassessed"}]
     if rejected or loop._accepted_answer["issues"]:
         accepted_answers._archive_candidate(loop,raw.snapshot,raw.encoded,loop._accepted_answer["issues"]+rejected)
@@ -588,8 +584,8 @@ def _reviewed_deliverables(answer):
             or any(_stop_gap(row) for row in accepted_render_rows(answer, {'text'}, visible=True)))
 
 
-def _chart_state(loop, host, tool_name=None):
-    """The required chart's actual state among the products ``host`` still holds (None when not asked for)."""
+def _chart_state(loop, host):
+    """Report an actual chart attempt in the effective request before the stop."""
     from data_agent.agent.request_context import current_request_root
     root = current_request_root(loop.context.analysis_state, loop.messages)
     if root is None:
@@ -597,30 +593,30 @@ def _chart_state(loop, host, tool_name=None):
     request_id = root['source_message_ref']
     current = {row['id'] for row in loop.context.analysis_state.answer_requirements
                if row.get('source_message_ref') == request_id}
-    return _stopped_chart(loop, request_id, current, host, tool_name)
+    return _stopped_chart(loop, request_id, current, host)
 
 
-def _stop_issue(loop, code, tool_name, host):
+def _stop_issue(loop, code, host):
     """What the composition says about a stopped turn, judged on the products ``host`` still holds."""
-    return {'code': 'execution_stopped', 'reason': '执行已停止，仍有原请求内容未交付。',
-            'stop_code': code, 'stopped_chart': _chart_state(loop, host, tool_name)}
+    return {'code': 'execution_stopped', 'reason': '执行已停止。',
+            'stop_code': code, 'stopped_chart': _chart_state(loop, host)}
 
 
-def _lost_reviewed_charts(answer, previous, current, denied=()):
+def _lost_reviewed_charts(answer, current, denied=()):
     """Charts the reviewed answer showed that the commit re-check no longer holds.
 
     Each keeps the title its reviewed composition showed, which is public there,
     unless a revoked source withdrew the chart.
     """
-    reviewed = {row['id']: row for row in previous.get('artifacts', [])}
+    reviewed = {row['id']: row for row in answer['source_snapshot'].get('artifacts', [])}
     held = {row['id'] for row in current.get('artifacts', [])}
+    accepted = dict.fromkeys(row['ref'] for row in accepted_render_rows(answer, {'artifact'}, visible=True))
     return [{'ref': ref,
              'title': '' if ref in denied else reviewed[ref].get('target', {}).get('parameters', {}).get('title') or ''}
-            for row in accepted_render_rows(answer, {'artifact'}, visible=True)
-            if (ref := row['ref']) in reviewed and reviewed[ref].get('type') == 'chart' and ref not in held]
+            for ref in accepted if ref in reviewed and reviewed[ref].get('type') == 'chart' and ref not in held]
 
 
-def _retain_unchanged_deliveries(loop, previous, fresh, answer, *, retained_text_only=None, stop=None):
+def _retain_unchanged_deliveries(loop, previous, fresh, answer, failure, *, retained_text_only=None, stop=None):
     """On product invalidation, keep only independently verified old products."""
     old, current = previous.as_dict(), fresh.as_dict()
     fence = ('session_id', 'turn_id', 'history_revision', 'requirement_revision', 'confirmation_refs')
@@ -636,16 +632,16 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer, *, retained_text
             raise ContractError('publication_snapshot', '当前快照含本次交付未核定的新产品。')
         lost = lost or originals.keys() != remaining.keys()
     if not lost:
-        raise ContractError('publication_snapshot', '终局生成后当前交付快照已变化。')
+        raise failure
     # A stopped turn keeps its stop wording. A reviewed chart the re-check no
     # longer holds is named by its own product, for a normal commit and a stop alike.
-    issue = (_stop_issue(loop, stop['code'], stop.get('tool_name'), current) if stop else
+    issue = (_stop_issue(loop, stop['code'], current) if stop else
              {'code': 'publication_product_invalidated',
               'reason': '部分来源或产物在提交前失效，相关结果和解释未完成。'})
     from data_agent.session.source_revocation import revoked_versions
     revoked = revoked_versions(loop.session_id)
     issue['lost_charts'] = _lost_reviewed_charts(
-        answer, old, current, accepted_answers.revoked_answer_products(answer, revoked)[1] if revoked else ())
+        answer, current, accepted_answers.revoked_answer_products(answer, revoked)[1] if revoked else ())
     return _publish_fallback(loop, fresh, issue,
         {'schema': SCHEMA, 'sections': [], 'submission_trace': answer.get('submission_trace', {})},
         retain_from=answer, retained_text_only=retained_text_only)
@@ -823,6 +819,7 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
                                  prior_context=read.review_context,
                                  current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
                                  retained_text=retained_text, retained_presentation=retained_presentation,
+                                 reviewed_delivery=retain_from,
                                  execution_texts=read.execution_texts,
                                  product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs)
     composed = service.publish(draft)
@@ -858,40 +855,32 @@ def _published_quantities(answer):
         for row in quantity_members(trace.get('host_bindings',()))}
 
 
-def _stopped_chart(loop, request_id, current, host, tool_name):
-    """Actual state of a chart the user asked for when the turn stopped."""
-    from data_agent.agent.request_context import chart_requirement_at_stop
-    if chart_requirement_at_stop(loop, request_id) != 'required':
-        return None
+def _stopped_chart(loop, request_id, current, host):
     chart_receipts = {row['id'] for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'create_chart'
                       and row.get('request_requirement_id') in current}
     verified_charts = {row['target'].get('receipt_id') for row in host['artifacts'] if row['type'] == 'chart'}
-    stopped_chart = 'not_generated'
     for message in reversed(loop.messages):
+        if (message.get('confirmation_request_id') == request_id and message.get('confirmation_free_input')):
+            break  # A previous attempt does not establish the scope of the revised request.
         if message.get('role') != 'tool' or message.get('name') != 'create_chart':
             continue
         if receipt_id := message.get('tool_receipt_ref', {}).get('receipt_id'):
             if receipt_id in chart_receipts:
-                stopped_chart = 'not_published' if receipt_id in verified_charts else 'unverified'
-                break
+                return 'not_published' if receipt_id in verified_charts else 'unverified'
         issue = message.get('tool_issue', {})
         if issue.get('request_id') == request_id and issue.get('phase') == 'execution':
-            stopped_chart = 'unverified' if issue.get('recoverability') == 'stop' else 'failed'
-            break
-    if stopped_chart == 'not_generated' and tool_name == 'create_chart':
-        stopped_chart = 'unverified'
-    return stopped_chart
+            return 'unverified' if issue.get('recoverability') == 'stop' else 'failed'
+    return None
 
 
 def _unreviewed_stop_products(loop, snapshot, request_id, receipts, selected):
     """Results that need no review: measurements and series the producer declared as its
-    output, the row count of a filter's stored table, and a draft's explicit selection.
+    output and a draft's explicit selection.
 
     Everything the host offers also contains diagnostics a producer returns beside
     its declared result; at a stop nobody has chosen among those, so they stay out.
     """
     from data_agent.agent.publication.deliveries import formal_product_owners, matches
-    from .renderer import Renderer
     host = snapshot.as_dict()
     read = loop._publication_runtime
     claims = {claim['id']: claim for claim in host['claims']}
@@ -924,39 +913,13 @@ def _unreviewed_stop_products(loop, snapshot, request_id, receipts, selected):
                     continue
                 # A producer can return incidental diagnostics beside the
                 # actual declared result. Only exact matches qualify.
-                declared = any(matches(delivery, row, receipt.get('input_data_identities', {}))
+                declared = any(matches(delivery, row, receipt.get('input_data_identities', {}), execution_input=True)
                                for rid in row['receipt_ids'] if (receipt := receipts.get(rid))
                                for delivery in receipt.get('execution_deliveries', ()))
-                # The stored filter effect also attests its child's row
-                # count. It does not attest any custom calculation on it.
-                filtered_count = (claim['target'].get('tool') == 'transform_data'
-                                  and claim['target'].get('parameters', {}).get('operation') == 'filter'
-                                  and claim['basis_refs'][0]['result_path'] == ['rows'])
-                if not declared and not filtered_count:
+                if not declared:
                     continue
             owners.setdefault(('claim', ref), []).append(req['id'])
-    owners = formal_product_owners(read.admissions, retained=owners)
-    for key, ids in list(owners.items()):
-        claim = claims[key[1]]
-        if key in selected:
-            continue
-        path = claim['basis_refs'][0]['result_path']
-        if not (claim['target'].get('curve_point') or
-                claim['target'].get('tool') == 'curve_fitting' and path == ['effective_n']):
-            continue
-        whole = [claims[ref] for (_, ref), parent_ids in owners.items()
-                 if set(ids) <= set(parent_ids) and isinstance(claims[ref]['value'], list)]
-        # The series already shows this receipt's fitted input count in its
-        # method. The separate execution diagnostic repeats it.
-        count_in_series = path == ['effective_n'] and any(
-            table['target'].get('tool') == 'curve_fitting'
-            and len(table['basis_refs']) == 1
-            and table['basis_refs'][0] == {**claim['basis_refs'][0], 'result_path': ['points']}
-            and table['target'].get('curve_observation', {}).get('effective_n') == claim['value']
-            for table in whole)
-        if count_in_series or Renderer._curve_cell_covered(claim, whole):
-            del owners[key]
-    return owners
+    return formal_product_owners(read.admissions, retained=owners)
 
 
 def publish_stopped_turn(loop, code, *, tool_name=None):
@@ -967,15 +930,17 @@ def publish_stopped_turn(loop, code, *, tool_name=None):
         from data_agent.agent.request_context import current_request_root
         from data_agent.session.source_revocation import identity_revoked, revoked_versions
 
-        reviewed = getattr(loop, '_accepted_answer', None)
-        if reviewed and reviewed['turn_id'] != loop._publication_turn_id:
-            reviewed = None
-        if reviewed:
+        reviewed = getattr(loop, '_reviewed_delivery', None)
+        committed = getattr(loop, '_accepted_answer', None)
+        if committed and committed['turn_id'] == loop._publication_turn_id:
             saved = next((m['answer_ref'] for m in loop.messages
-                          if m.get('answer_id') == reviewed['answer_id'] and m.get('answer_ref')), None)
+                          if m.get('answer_id') == committed['answer_id'] and m.get('answer_ref')), None)
             if saved is not None:
                 answer = accepted_answers.read_answer(loop.session_id, saved)
                 return accepted_answers.public_answer_access(answer)[0]
+        if reviewed and reviewed['turn_id'] != loop._publication_turn_id:
+            reviewed = None
+        if reviewed:
             # Open prose stays internal at a stop. A reviewed answer with no
             # accepted product and no reviewed named gap has nothing to
             # deliver; its unselected results are not promoted either.
@@ -1014,12 +979,12 @@ def publish_stopped_turn(loop, code, *, tool_name=None):
                 raise ContractError('publication_stopped', '答复的原请求、确认或执行计划已变化：' + ', '.join(changed))
         else:
             snapshot = _owned_snapshots.snapshot_for_turn(loop, issued_receipts=receipts)
-        issue = _stop_issue(loop, code, tool_name, snapshot.as_dict())
+        issue = _stop_issue(loop, code, snapshot.as_dict())
         if reviewed:
             # A chart the review showed that this snapshot no longer holds, for
             # example because its source was revoked since, is named by its product.
             issue['lost_charts'] = _lost_reviewed_charts(
-                reviewed, reviewed['source_snapshot'], snapshot.as_dict(),
+                reviewed, snapshot.as_dict(),
                 accepted_answers.revoked_answer_products(reviewed, revoked)[1] if revoked else ())
             answer = _publish_fallback(loop, snapshot, issue, {'schema': SCHEMA, 'sections': []},
                                        retain_from=reviewed, retained_text_only=_stop_gap)
@@ -1130,7 +1095,10 @@ def _commit(loop,assistant_msg,final_text, *, stop=None):
             # Recheck the narrowed composition before replacing the candidate;
             # failure leaves the original service and pending answer in place.
             _owned_snapshots._verify_publication_products(loop, host, narrowed)
-            answer = _retain_unchanged_deliveries(loop, snapshot, fresh, answer,
+            original = getattr(loop, '_reviewed_delivery', None)
+            if not original or original['turn_id'] != answer['turn_id']:
+                original = answer
+            answer = _retain_unchanged_deliveries(loop, snapshot, fresh, original, exc,
                 retained_text_only=_stop_gap if stop else None, stop=stop)
             assistant_msg['content'] = answer['body']
         if host["mode"]=="consultation" and not host["uses_result_context"]:
@@ -1143,8 +1111,9 @@ def _commit(loop,assistant_msg,final_text, *, stop=None):
             stopped = {}
             if stop:
                 from data_agent.session.public_messages import stopped_delivery_notice
+                complete = all(row['status'] in {'answered', 'withdrawn'} for row in answer['requirement_outcomes'])
                 stopped = {'execution_stopped': True,
-                           'notice': stopped_delivery_notice(stop['code'], tool_name=stop.get('tool_name'))}
+                           'notice': stopped_delivery_notice(stop['code'], tool_name=stop.get('tool_name'), complete=complete)}
             commit_options['completed_run'] = {
                 'session_id': loop.session_id, 'turn_id': attempt,
                 'answer_id': answer['answer_id'], 'status': 'completed',

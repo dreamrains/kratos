@@ -81,13 +81,17 @@ def get_session(session_id: str):
     runs = getattr(current_app.config["agent_manager"], "runs", None)
     data["run_state"] = runs.snapshot(session_id) if runs is not None else {}
     from data_agent.session.public_messages import public_messages
-    from data_agent.web.reply_presentation import accepted_reply_presentation
+    from data_agent.web.reply_presentation import accepted_reply_presentation, tool_delivery_summary
     try:
         public = public_messages(data.get("messages", []), session_id)
         replies = [message for message in public if message.get("answer_ref") or message.get("inherited_answer_ref")]
         for message in replies:
             message["accepted_artifacts"], message["reply_placements"] = accepted_reply_presentation(
                 message, session_id, replies)
+        for message in public:
+            if message.get('role') == 'tool' and (files := message.get('public_file_refs')):
+                message['content'] = tool_delivery_summary(message['content'], files,
+                                                           message.get('inherited_from') or session_id)
         data["messages"] = public
     except (ValueError, KeyError, TypeError):
         return jsonify({"error": "正式答复的正文或身份暂不可核，未展示该会话。"}), 409

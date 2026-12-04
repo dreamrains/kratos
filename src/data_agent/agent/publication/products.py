@@ -226,12 +226,12 @@ def tool_display_projection(context, receipt, public_result):
     if receipt['tool_name'] == 'preview_data':
         from data_agent.session.public_messages import PREVIEW_PROGRESS
         return {'summary': PREVIEW_PROGRESS}
-    links=[]
+    files=[]
     if (receipt['tool_name'] in {'read_file','list_files','load_data','reload_data'}
             and isinstance(public_result.get('summary'),str) and isinstance(public_result.get('data'),dict)):
-        from data_agent.tools.file_ops import file_delivery_links
+        from data_agent.tools.file_ops import file_delivery_references
         if structured_result_digest(public_result['data'])==receipt.get('structured_result_sha256'):
-            links=file_delivery_links(context,receipt,public_result['data'])
+            files=file_delivery_references(context,receipt,public_result['data'])
     method_members={}
     claims,artifacts,gaps,_,effects,rows,_=collect_products(context.analysis_state,context.session_id,
         receipt_ids={receipt['id']},_with_rows=True,method_members=method_members)
@@ -260,10 +260,10 @@ def tool_display_projection(context, receipt, public_result):
             # Registration of candidates, never a verified semantic relation.
             renderer.add('未审核候选（仅登记）：'+encode(effect['details']['candidates']),
                 part_id=effect['id'],kind='effect',ref=effect['id'])
-    # Project actual product values/links rather than echoing the complete
+    # Project actual product values and references, not the complete
     # native response, replay program or diagnostics. Originals remain full.
     body=renderer.body or '工具原件已保存；公开内容以本轮正式答复为准。'
-    return {'summary':'\n\n'.join([body,*links])}
+    return {'summary': body, **({'files': files} if files else {})}
 
 
 def current_request_products(context, request, selected):

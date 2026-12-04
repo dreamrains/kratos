@@ -150,7 +150,8 @@ def test_original_request_exists_before_any_model_selected_business_child(engine
 ])
 def test_bad_native_arguments_leave_no_executable_half_plan(engine, args):
     from data_agent.agent.request_context import ensure_request_root
-    from data_agent.agent.publication.turns import admit_native_call, RequestFrame
+    from data_agent.agent.publication.turns import RequestFrame
+    from data_agent.agent.tool_execution import admit_native_call
     from data_agent.tools.registry import registry
     from types import SimpleNamespace
     loop, _ = engine
@@ -259,7 +260,7 @@ def test_native_domain_transaction_rolls_back_after_actual_persistence_failure(e
     from copy import deepcopy
     from types import SimpleNamespace
     from tests.support.publication_runtime import native_operation_request,kernel_request_frame
-    from data_agent.agent.publication.turns import admit_native_call
+    from data_agent.agent.tool_execution import admit_native_call
     from data_agent.llm.client import ToolCall
     from data_agent.tools.registry import registry
     from data_agent.session.history import list_artifacts

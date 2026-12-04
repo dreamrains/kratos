@@ -1024,7 +1024,7 @@ def test_failed_real_predecessor_keeps_independent_result_and_allows_owned_repai
     from functools import wraps
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from tests.support.publication_inputs import read_original_frame
     loop,_=engine
     seed(loop)

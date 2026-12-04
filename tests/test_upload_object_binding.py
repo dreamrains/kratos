@@ -227,7 +227,7 @@ def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(e
 def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption(engine, tmp_path, monkeypatch, boundary):
     from data_agent.session.uploads import guard_upload_object_replacement, validate_upload_object_binding_candidate
     from data_agent.agent.publication.contracts import ContractError, digest
-    from data_agent.agent.publication.turns import bind_turn_owner
+    from data_agent.agent.tool_execution import bind_turn_owner
     loop, cfg, frame, candidate, tickets = binding_case(engine, tmp_path)
     if boundary == 'pending':
         confirmation_runtime.confirmation_service(loop).request(candidate)
@@ -295,7 +295,7 @@ def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption
 def test_cold_object_selection_reloads_original_ledger_without_mutating_evidence(engine, tmp_path):
     from contextvars import Context
     from data_agent.agent.context import use_agent_context, get_current_context
-    from data_agent.agent.publication.turns import bind_turn_owner
+    from data_agent.agent.tool_execution import bind_turn_owner
     from data_agent.agent.publication.contracts import digest
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.uploads import guard_upload_object_replacement, validate_upload_object_binding_candidate

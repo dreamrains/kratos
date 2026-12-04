@@ -63,7 +63,7 @@ def _reload_producer(route, arguments):
 @pytest.mark.parametrize('route', ['direct', 'registry'])
 def test_resolved_object_card_cannot_authorize_an_unowned_input_producer(engine, tmp_path, route):
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.tool_execution import current_turn_owner
     loop, cfg, _, candidate, tickets = binding_case(engine, tmp_path)
     select_binding(loop, candidate, ['m06_promo'])
     before = _unchanged_state(loop, cfg)
@@ -77,7 +77,7 @@ def test_resolved_object_card_cannot_authorize_an_unowned_input_producer(engine,
 
 @pytest.mark.parametrize('fault',['wrong_target','other_ticket'])
 def test_selected_upload_guard_rejects_other_actual_ticket_target_pair(engine,tmp_path,fault):
-    from data_agent.agent.publication.turns import bind_turn_owner
+    from data_agent.agent.tool_execution import bind_turn_owner
     from data_agent.session.uploads import guard_upload_object_replacement
     from data_agent.agent.publication.contracts import ContractError,digest
     import hashlib
@@ -310,7 +310,7 @@ def test_external_upload_during_input_is_retained_without_restoring_old_business
     import hashlib
     import data_agent.tools.data_io as data_io
     from data_agent.agent.context import get_current_context
-    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.tool_execution import current_turn_owner
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.registry import registry
     from tests.support.publication_runtime import native_tool_receipt, prepare_original_request

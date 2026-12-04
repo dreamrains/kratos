@@ -284,7 +284,7 @@ from tests.test_trusted_publication_semantics import engine
 @pytest.mark.parametrize('change_source',[False,True])
 def test_actual_dispatch_keeps_its_source_method_and_upstream_receipt(engine,monkeypatch,route,next_dataset,change_source):
     from copy import deepcopy
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from data_agent.agent.publication.turns import RequestFrame
     from data_agent.agent.request_context import request_source_view
     from data_agent.agent.publication.contracts import ContractError

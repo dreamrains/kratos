@@ -67,7 +67,7 @@ def apply_source_units(context,receipt,result,facts):
     # Ancestor-bound scopes remain relevant and keep the existing conservative gate.
     declarations=_unit_declarations(state, receipt, name, versions)
     if not declarations:return facts, []
-    from .facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     dispatch=load_execution_binding(context,receipt)
     source_scopes={(d['id'],d['requirement_id']):d for d in dispatch['execution_deliveries']}
     valid_source=identity is not None and context.workspace._receipt_identity_matches(name,identity)

@@ -489,7 +489,7 @@ def test_s1_actual_prebound_business_product_reaches_visible_answer(engine,produ
     declared=_s1_register(loop,"交付amount均值" if product=="mean" else "交付amount未来三期预测",[{"kind":"measurement" if product=="mean" else "forecast","scope":scope}])
     rid,result=execute(loop,"distribution_analysis" if product=="mean" else "forecast",{"name":"orders","columns":"amount"} if product=="mean" else {"name":"orders","target_col":"amount","date_col":"day","periods":3})
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     dispatch=load_execution_binding(loop.context,receipt)
     assert dispatch['method']==receipt['tool_name'] and dispatch['method_parameters']==registry.get(dispatch['method']).effective_arguments(receipt['arguments'])
     assert declared['requirement_ids'][0] in receipt['requirement_ids']

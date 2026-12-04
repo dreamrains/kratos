@@ -447,7 +447,8 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine, tmp_pa
             from copy import deepcopy
             import hashlib, io
             from data_agent.agent.context import get_current_context, use_agent_context
-            from data_agent.agent.publication.facts import load_receipt_result, load_execution_binding
+            from data_agent.agent.publication.facts import load_receipt_result
+            from data_agent.agent.tool_execution import load_execution_binding
             from data_agent.agent.publication.products import read_products
             from data_agent.session.history import load_session, list_artifacts
             from data_agent.agent.publication.accepted_answers import read_answer

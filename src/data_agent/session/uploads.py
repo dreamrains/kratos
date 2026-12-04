@@ -519,7 +519,7 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
             request = req.get('business_request', {})
             if (req.get('request_root') and req.get('business_requirement_id') == req['id']
                     and request.get('action') != 'start_analysis'):
-                from data_agent.agent.publication.facts import load_execution_binding
+                from data_agent.agent.tool_execution import load_execution_binding
                 actual = by_request.get(req['id'], [])
                 if not actual:
                     return None
@@ -1033,7 +1033,7 @@ def confirmed_upload_input(context, dataset, target, *, action):
 
 
 def _object_call_frame(context, frame):
-    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.tool_execution import current_turn_owner
     try:
         loop, active = current_turn_owner()
     except ValueError:
@@ -1208,7 +1208,7 @@ def guard_upload_object_business_replacement(context, *, data, replacement, owne
         raise _object_contract("upload_object_origin", "业务换源不属于当前原请求。")
     records = _object_records(context)
     actual = _object_actual_input(context, replacement, root["id"])
-    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.tool_execution import current_turn_owner
     loop, frame = current_turn_owner()
     if not records and actual is None:
         offered = json.loads(frame.view_json).get("current_uploads", {})

@@ -715,7 +715,7 @@ def _hypothesis_execution_context(context, hypothesis_set, measured):
     This grants no relation and changes no candidate or receipt. Only actual
     current candidate claim bases and their owned, visible original steps enter.
     """
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     state = context.analysis_state
     before=encode(state.tool_receipts)
     owner = hypothesis_set.get('business_requirement_id')

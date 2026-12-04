@@ -293,7 +293,7 @@ def test_failed_optional_registration_cannot_replace_current_preview_permission(
         assert read_answer(sid,first_saved['answer_ref'])==first_answer
         if allow_preview:
             from data_agent.agent.context import use_agent_context
-            from data_agent.agent.publication.facts import load_execution_binding
+            from data_agent.agent.tool_execution import load_execution_binding
             with use_agent_context(loop.context):
                 binding=load_execution_binding(loop.context,previews[0])
             assert binding['input_data_identities']=={'M01-sales':original_identity}

@@ -1,10 +1,21 @@
 """Web presentation of stable references in the canonical accepted reply."""
 
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from data_agent.agent.publication.accepted_answers import public_answer_access, read_answer
 from data_agent.agent.publication.renderer import accepted_render_rows
 from data_agent.session.public_messages import accepted_artifacts, reply_original
+
+
+def tool_delivery_summary(summary, files, session_id):
+    """Present the execution owner's verified file references as Web download links."""
+    links = []
+    for file in files:
+        path = quote(file['path'], safe='/')
+        query = urlencode({'session_id': session_id, 'receipt_id': file['receipt_id']})
+        label = file['label'].replace('\\', '\\\\').replace('[', '\\[').replace(']', '\\]')
+        links.append(f'[{label}](/api/files/{path}?{query})')
+    return '\n\n'.join([summary, *links])
 
 
 def accepted_reply_presentation(reply, session_id, public_replies):

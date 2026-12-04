@@ -978,6 +978,7 @@ class AgentLoop:
         self._terminal_origin_state = None
         self._terminal_origin_context = None
         self._accepted_answer=None
+        self._reviewed_delivery = None
         self.context.turn_receipt_ids = []
         self.context.turn_requirement_ids = []
         from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
@@ -1923,7 +1924,7 @@ class AgentLoop:
         from copy import deepcopy
         from data_agent.agent.publication.contracts import ContractError, encode
         from data_agent.agent.confirmation.models import ConfirmationContractError
-        from data_agent.agent.publication.turns import bind_turn_owner
+        from data_agent.agent.tool_execution import bind_turn_owner
         from data_agent.tools.registry import ToolResult
         import time
         args = deepcopy(tc.arguments)
@@ -1939,7 +1940,7 @@ class AgentLoop:
                 if _admission_error is not None:
                     raise _admission_error
                 definition=registry.get(tc.name)
-                from data_agent.agent.publication.turns import admit_native_call
+                from data_agent.agent.tool_execution import admit_native_call
                 # Admission decides a source read, so it runs in the same
                 # context/turn owner as the call it admits: the source owners
                 # reach this session's grant instead of a process default.
@@ -2074,6 +2075,8 @@ class AgentLoop:
                 except (ValueError,OSError,KeyError,TypeError,OverflowError):
                     public_result={'summary':'工具原件已保存；当前披露范围未核，结果未公开。'}
                 message['public_summary']=public_result['summary']
+                if public_result.get('files'):
+                    message['public_file_refs'] = public_result['files']
             if denial_proof:
                 message['permission_refusal'] = denial_proof
                 public_result['summary'] = '本次动作未获许可，未执行；继续处理原获准内容。'
@@ -2415,8 +2418,6 @@ class AgentLoop:
                 final_text = response.text or ""
 
             if response.has_tool_calls and not terminal_response:
-                from data_agent.agent.request_context import consume_stop_chart_record
-                assistant_msg['content'] = consume_stop_chart_record(self, response)
                 assistant_msg["tool_calls"] = [
                     {
                         "id": tc.id,

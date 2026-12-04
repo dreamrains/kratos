@@ -16,7 +16,8 @@ from data_agent.tools.result_reference import structured_result_digest, verify_r
 
 from data_agent.agent.publication.contracts import ContractError, METADATA_RECEIPT_BINDINGS, encode, text, fields
 
-MAX_RESULT_BYTES = 8_000_000
+from data_agent.agent import tool_execution
+from data_agent.agent.tool_execution import MAX_RESULT_BYTES
 
 
 def read_chart_metadata(session_id, ref, expected_sha256):
@@ -30,33 +31,6 @@ def read_chart_metadata(session_id, ref, expected_sha256):
     if sha != expected_sha256:
         raise ContractError("chart_metadata", "图表元数据字节已变化。")
     return json.loads(raw.decode("utf-8")), full
-
-
-def load_execution_binding(context, receipt):
-    """Verify the immutable original of this receipt's actual dispatch."""
-    import json
-    ref=receipt.get('execution_binding_ref')
-    if not isinstance(ref,dict) or set(ref)!={'path','sha256'}:
-        raise ContractError('execution_dispatch_binding','原回执缺少实际派发原件。')
-    root = (get_config().sessions_resolved / context.session_id).resolve()
-    path = (root / ref['path']).resolve()
-    if (path.parent != root / 'tool_outputs' or not ref['path'].startswith('tool_outputs/')
-            or path.stat().st_size > MAX_RESULT_BYTES):
-        raise ContractError('execution_dispatch_binding','实际派发原件位置或大小无效。')
-    raw=path.read_bytes()
-    if 'sha256:'+hashlib.sha256(raw).hexdigest()!=ref['sha256']:
-        raise ContractError('execution_dispatch_binding','实际派发原件已变化。')
-    original=json.loads(raw)
-    from data_agent.tools.registry import registry
-    definition=registry.get(receipt.get('tool_name'))
-    try:actual=definition.effective_arguments(receipt.get('arguments')) if definition is not None else None
-    except (ValueError,TypeError):actual=None
-    if (not isinstance(original,dict) or original.get('session_id')!=context.session_id
-            or original.get('method')!=receipt.get('tool_name')
-            or actual is None or encode(original.get('method_parameters'))!=encode(actual)
-            or any(encode(receipt.get(key))!=encode(value) for key,value in original.items())):
-        raise ContractError('execution_parameter_binding','原回执与实际派发方法、参数、来源或权限不一致。')
-    return original
 
 
 def execution_parameter_texts(context, host):
@@ -95,7 +69,7 @@ def execution_parameter_texts(context, host):
                     continue
                 if rid not in originals:
                     try:
-                        originals[rid] = load_execution_binding(context, receipt)
+                        originals[rid] = tool_execution.load_execution_binding(context, receipt)
                     except (OSError, ValueError, KeyError, TypeError):
                         originals[rid] = None
                 original = originals[rid]
@@ -123,7 +97,7 @@ def _load_receipt_result_originals(*, session_id, receipt_id, operation=False, c
     if len(matches)!=1:
         raise ContractError("result_receipt", "必须定位唯一成功工具回执。")
     receipt = matches[0]
-    dispatch=load_execution_binding(context,receipt)
+    dispatch=tool_execution.load_execution_binding(context,receipt)
     # The caller requests an operation original, not data authority. Its exact
     # pre-dispatch binding proves this receipt's operation/session; the effect
     # owner validates the closed operation contract after the bytes are read.
@@ -166,7 +140,7 @@ def _read_receipt_detail(session_id,receipt):
 def read_receipt_payload(context,receipt):
     """Read an original dispatch/result pair; this alone grants no facts."""
     import json
-    load_execution_binding(context,receipt)
+    tool_execution.load_execution_binding(context,receipt)
     _,raw=_read_receipt_detail(context.session_id,receipt)
     payload=json.loads(raw)
     verify_result_identity(receipt, receipt['detail_ref']['path'], structured_result_digest(payload))
@@ -474,7 +448,7 @@ def _operation_origin(context, receipt, spec):
     action=receipt["tool_name"]
     before=receipt.get("operation_binding")
     domain_only=_owner_data_agent_agent_operation_contracts.direct_operation(action,receipt['method_parameters'])
-    dispatch=load_execution_binding(context,receipt)
+    dispatch=tool_execution.load_execution_binding(context,receipt)
     from data_agent.agent.delivery_contracts import normalize_delivery
     outputs=dispatch['execution_deliveries']
     declared=[d for d in outputs if d['kind']=='operation' and d['scope'].get('operation')==spec]

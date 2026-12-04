@@ -153,7 +153,7 @@ def test_ac25_normal_reuse_continues_original_unit_without_recomputation(engine,
 def test_ac25_reuse_requires_actual_dispatch_scope_and_original_goal(engine,tmp_path,route,fault):
     import hashlib
     from copy import deepcopy
-    from data_agent.agent.publication.facts import load_execution_binding
+    from data_agent.agent.tool_execution import load_execution_binding
     from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine
     _joint_trust_original(loop,'sales',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'],other_currency=['USD','USD'])))
