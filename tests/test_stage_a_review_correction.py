@@ -144,3 +144,65 @@ def test_a_mis_bound_number_is_corrected_only_through_explicit_host_handles(engi
         assert bound['literal'] == '-0.0008394568' and bound['proof']['path'] == [0, 'mean_residual']
     else:
         assert match is None
+
+
+@pytest.mark.parametrize('cited', ['own_source', 'other_source'])
+def test_an_equal_value_from_another_source_is_a_separate_handle(engine, monkeypatch, tmp_path, cited):
+    """Two sources with the same total are two handles in the review frame. A correction
+    binds the handle it cites, by that handle's source; the equal value never redirects it."""
+    files = [tmp_path / 'first.csv', tmp_path / 'second.csv']
+    files[0].write_text('amount\n10\n20\n', encoding='utf-8')
+    files[1].write_text('amount\n10\n20\n', encoding='utf-8')
+    sid = 'stage_a_equal_sources_' + cited
+
+    def draft(view):
+        sums = {name: ts.product_ref(view, tool='describe_dataset', statistic='sum', dataset=name)
+                for name in ('first', 'second')}
+        assert len(set(sums.values())) == 2
+        refs = expand_answer_references(view)
+        handles = {name: [key for key, row in refs.items() if row.get('claim_id') == ref and row['kind'] == 'quantity']
+                   for name, ref in sums.items()}
+        first, second = (handles[name][0] for name in ('first', 'second'))
+        # One handle per source, both rendering the same number; the last sentence is wrong.
+        return ('first 的金额合计为 [[value:' + first + ']]，second 的金额合计为 [[value:' + second
+                + ']]。first 的合计高于 second。')
+
+    def verdict(part, view):
+        text = part.get('text', '')
+        if part['kind'] == 'request':
+            return {'disposition': 'accept', 'reason': '两份合计均已给出。'}
+        if not text.startswith('first 的金额合计'):
+            return {'disposition': 'accept'}
+        roles = part['binding_roles']
+        # The frame offers one handle per source, both with the same literal, and no
+        # correction fact: nothing here can be chosen by value.
+        own, = [key for key, row in roles.items() if row['scope']['dataset'] == 'first']
+        other, = [key for key, row in roles.items() if row['scope']['dataset'] == 'second']
+        assert set(part['retained_bindings'].values()) == {'30'} and not part.get('correction_bindings')
+        chosen = own if cited == 'own_source' else other
+        return {'disposition': 'fix', 'fixed_text': (
+            'first 的金额合计为 {{' + chosen + '}}，second 的金额合计为 {{' + other + '}}。')}
+
+    script = ts.Script([
+        ts.Tool('load_data', {'source': ts.TICKET + ':first', 'name': 'first'}),
+        ts.Tool('load_data', {'source': ts.TICKET + ':second', 'name': 'second'}),
+        ts.Tool('describe_dataset', {'name': 'first', 'sum_columns': ['amount']}),
+        ts.Tool('describe_dataset', {'name': 'second', 'sum_columns': ['amount']}),
+        ts.Draft(draft), ts.Review(verdict)])
+    turn = ts.run(script, sid, '请分别给出 first 和 second 的金额合计。', files, monkeypatch=monkeypatch)
+    assert script.requests == ['main'] * 5 + ['review'] and len(script.reviews) == 1
+    part, = [part for part in script.reviews[0]['parts'].values() if part['text'].startswith('first 的金额合计')]
+    assert part['text'] == 'first 的金额合计为 30，second 的金额合计为 30。first 的合计高于 second。'
+    assert sorted(row['scope']['dataset'] for row in part['binding_roles'].values()) == ['first', 'second']
+    assert turn.status == 'completed' and 'first 的合计高于' not in turn.body
+    assert 'first 的金额合计为 30，second 的金额合计为 30。' in turn.body
+    formal = turn.formal()
+    sums = {(claim['target']['parameters']['name']): claim['id']
+            for claim in formal['source_snapshot']['claims']
+            if claim['target'].get('tool') == 'describe_dataset' and claim['target'].get('statistic') == 'sum'}
+    assert set(sums) == {'first', 'second'}
+    corrected, = [row for row in formal['render_trace'] if row.get('host_bindings')]
+    # Whichever handle the review cited is bound as that source's fact.
+    expected = [sums['first'], sums['second']] if cited == 'own_source' else [sums['second']] * 2
+    assert [binding['proof']['claim_id'] for binding in corrected['host_bindings']] == expected
+    assert turn.saved[0]['content'] == turn.body

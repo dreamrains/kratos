@@ -606,6 +606,20 @@ def _stop_issue(loop, code, tool_name, host):
             'stop_code': code, 'stopped_chart': _chart_state(loop, host, tool_name)}
 
 
+def _lost_reviewed_charts(answer, previous, current, denied=()):
+    """Charts the reviewed answer showed that the commit re-check no longer holds.
+
+    Each keeps the title its reviewed composition showed, which is public there,
+    unless a revoked source withdrew the chart.
+    """
+    reviewed = {row['id']: row for row in previous.get('artifacts', [])}
+    held = {row['id'] for row in current.get('artifacts', [])}
+    return [{'ref': ref,
+             'title': '' if ref in denied else reviewed[ref].get('target', {}).get('parameters', {}).get('title') or ''}
+            for row in accepted_render_rows(answer, {'artifact'}, visible=True)
+            if (ref := row['ref']) in reviewed and reviewed[ref].get('type') == 'chart' and ref not in held]
+
+
 def _retain_unchanged_deliveries(loop, previous, fresh, answer, *, retained_text_only=None, stop=None):
     """On product invalidation, keep only independently verified old products."""
     old, current = previous.as_dict(), fresh.as_dict()
@@ -623,12 +637,15 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer, *, retained_text
         lost = lost or originals.keys() != remaining.keys()
     if not lost:
         raise ContractError('publication_snapshot', '终局生成后当前交付快照已变化。')
-    # A stopped turn keeps its stop wording; the required chart is judged again
-    # on what survived, so a chart lost here is still named.
+    # A stopped turn keeps its stop wording. A reviewed chart the re-check no
+    # longer holds is named by its own product, for a normal commit and a stop alike.
     issue = (_stop_issue(loop, stop['code'], stop.get('tool_name'), current) if stop else
              {'code': 'publication_product_invalidated',
-              'reason': '部分来源或产物在提交前失效，相关结果和解释未完成。',
-              'stopped_chart': _chart_state(loop, current)})
+              'reason': '部分来源或产物在提交前失效，相关结果和解释未完成。'})
+    from data_agent.session.source_revocation import revoked_versions
+    revoked = revoked_versions(loop.session_id)
+    issue['lost_charts'] = _lost_reviewed_charts(
+        answer, old, current, accepted_answers.revoked_answer_products(answer, revoked)[1] if revoked else ())
     return _publish_fallback(loop, fresh, issue,
         {'schema': SCHEMA, 'sections': [], 'submission_trace': answer.get('submission_trace', {})},
         retain_from=answer, retained_text_only=retained_text_only)
@@ -999,6 +1016,11 @@ def publish_stopped_turn(loop, code, *, tool_name=None):
             snapshot = _owned_snapshots.snapshot_for_turn(loop, issued_receipts=receipts)
         issue = _stop_issue(loop, code, tool_name, snapshot.as_dict())
         if reviewed:
+            # A chart the review showed that this snapshot no longer holds, for
+            # example because its source was revoked since, is named by its product.
+            issue['lost_charts'] = _lost_reviewed_charts(
+                reviewed, reviewed['source_snapshot'], snapshot.as_dict(),
+                accepted_answers.revoked_answer_products(reviewed, revoked)[1] if revoked else ())
             answer = _publish_fallback(loop, snapshot, issue, {'schema': SCHEMA, 'sections': []},
                                        retain_from=reviewed, retained_text_only=_stop_gap)
         else:

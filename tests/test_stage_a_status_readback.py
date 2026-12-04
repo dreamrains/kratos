@@ -9,6 +9,7 @@ from tests.support.chart_publication import _chart_aggregation_values
 from tests.support.component_drafts import model_product_slots
 from data_agent.session.public_messages import read_accepted_reply
 from tests.test_shared_contract_normal_chains import engine  # noqa: F401
+from tests.test_stage_a_tool_failures import assert_class
 from tests.support import turn_script as ts
 from tests.support.turn_script import TICKET
 
@@ -118,6 +119,7 @@ def test_lost_terminal_notification_still_reads_back_the_same_answer_and_chart(e
     assert all('arguments' not in row for row in offers)
     failure, = [row for kind, row in turn.events if kind == 'tool_issue']
     assert failure['name'] == 'create_chart' and failure['code'] == 'chart_evidence_reference_unknown'
+    assert_class(turn, 'chart_evidence_reference_unknown')
     calls = [row['tool_call_id'] for row in offers if row['name'] == 'create_chart']
     last_chart = [row for row in turn.restored['messages'] if row.get('name') == 'create_chart'][-1]
     assert last_chart['tool_call_id'] == calls[-1] and calls[0] in last_chart['resolves']

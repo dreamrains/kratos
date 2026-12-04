@@ -15,6 +15,7 @@ from data_agent.web.app import create_app
 from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import expand_answer_references
 from tests.test_shared_contract_normal_chains import engine  # noqa: F401
+from tests.test_stage_a_tool_failures import assert_class
 from tests.support import turn_script as ts
 
 SUM = {'name': 'sales', 'record_count': True, 'sum_columns': ['amount']}
@@ -284,40 +285,152 @@ def charts(cfg, sid):
     return list((cfg.sessions_resolved / sid / 'charts').glob('*.html'))
 
 
-@pytest.mark.parametrize('stopped', [True, False], ids=['stopped_turn', 'normal_turn'])
-def test_a_chart_lost_before_the_commit_is_still_named(engine, monkeypatch, lines, stopped):
-    """The chart file disappears between the reviewed composition and its commit."""
+LOST_CHART = '未交付，提交前失效'
+
+
+@pytest.mark.parametrize('case', ['normal', 'stopped', 'one_of_two', 'control', 'control_two'])
+def test_a_reviewed_chart_lost_before_the_commit_is_named_by_its_product(engine, monkeypatch, tmp_path, case):
+    """The commit re-check names each reviewed chart it no longer holds, by the title the
+    reviewed answer showed, and still delivers the charts it holds. Neither needs the
+    early chart declaration, and a stop adds no model request, dispatch or recomputation."""
+    from hashlib import sha256
     from data_agent.agent.publication import runtime
     _, cfg = engine
-    sid = 'stage_a_chart_lost_' + ('stopped' if stopped else 'normal')
+    two = case.endswith('two')
+    lost = not case.startswith('control')
+    stopped = case not in {'normal', 'control'}
+    sid = 'stage_a_chart_lost_' + case
+    source = tmp_path / 'sales.csv'
+    source.write_text('line,amount,orders\n1,10,2\n2,20,5\n', encoding='utf-8')
     inner = runtime._commit
+    removed = []
 
     def losing_commit(loop, assistant_msg, final_text, **kwargs):
-        file, = charts(cfg, sid)
-        file.unlink()
+        if lost:
+            file, = [file for file in charts(cfg, sid) if 'Amount chart' in file.read_text(encoding='utf-8')]
+            file.unlink()
+            removed.append(file.name)
         return inner(loop, assistant_msg, final_text, **kwargs)
     monkeypatch.setattr(runtime, '_commit', losing_commit)
 
     def draft(view):
-        chart, = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'artifact']
-        return '合计和所求的图如下。\n\n[[product:' + sum_slot(view) + ']]\n\n[[product:' + chart + ']]'
+        slots = [ts.product_slots(view, tool='describe_dataset', statistic='sum')[0],
+                 *[slot for slot, row in model_product_slots(view).items() if row['kind'] == 'artifact']]
+        return '\n\n'.join('[[product:' + slot + ']]' for slot in slots)
 
-    script = ts.Script([*chart_steps('required'), ts.Draft(draft), ts.Review(ts.accept_all)],
-                       stop=ts.Stop('review') if stopped else None)
-    turn = ts.run(script, sid, CHART_QUESTION, lines, monkeypatch=monkeypatch)
-    assert script.requests == ['main'] * 5 + ['review']
-    assert [name for name, _ in script.dispatched] == ['load_data', 'describe_dataset', 'tool_search', 'create_chart']
-    # The total survives, the chart is withdrawn, and the answer still names the chart that was asked for.
-    assert turn.status == 'completed'
+    def chart(title, column):
+        return ts.Tool('create_chart', {'chart_type': 'line', 'data': 'sales', 'x_col': 'line', 'y_col': column,
+                                        'title': title, 'purpose': 'evidence',
+                                        'evidence_ids': lambda view: ts.product_ref(
+                                            view, tool='describe_dataset', statistic='rows')})
+
+    created = 2 if two else 1
+    script = ts.Script([load('sales', 'required' if two else None), ts.Tool('describe_dataset', dict(SUM)),
+                        ts.Tool('tool_search', {'keyword': 'create_chart'}),
+                        chart('Amount chart', 'amount'), *([chart('Orders chart', 'orders')] if two else []),
+                        ts.Draft(draft), ts.Review(ts.accept_all)], stop=ts.Stop('review') if stopped else None)
+    question = ('请合计金额并画两张图，分别展示每笔金额和订单数。' if two
+                else '请合计金额并画一张每笔金额图。')
+    turn = ts.run(script, sid, question, source, monkeypatch=monkeypatch)
+    dispatched = ['load_data', 'describe_dataset', 'tool_search'] + ['create_chart'] * created
+    assert script.requests == ['main'] * (4 + created) + ['review']
+    assert [name for name, _ in script.dispatched] == dispatched
+    assert [row['name'] for row in turn.restored['messages'] if row.get('role') == 'tool'] == dispatched
+    assert len(removed) == int(lost) and turn.status == 'completed'
     saved, = turn.saved
-    assert saved['content'] == turn.body and ts.shows(turn.body, 'amount：sum', '30')
-    assert not saved['accepted_artifacts'] and not turn.end['reply_artifacts']
-    assert '合计和所求的图如下' not in turn.body and '图表未交付' in turn.body
+    body = turn.body
+    assert saved['content'] == body == turn.formal()['body'] and ts.shows(body, 'amount：sum', '30')
+    # Live, cold and persisted copies are one answer; each delivered chart is the real file.
+    delivered = saved['accepted_artifacts']
+    kept = [file for file in charts(cfg, sid) if file.name not in removed]
+    assert len(delivered) == len(kept) == created - int(lost) and delivered == turn.end['reply_artifacts']
+    with create_app().test_client() as http:
+        for artifact in delivered:
+            assert (artifact['type'], artifact['path'].startswith('sessions/' + sid + '/charts/')) == ('chart', True)
+            downloaded = http.get('/api/files/' + artifact['path'])
+            assert downloaded.status_code == 200
+            assert artifact['sha256'] == 'sha256:' + sha256(downloaded.data).hexdigest()
+        cold = http.get('/api/sessions/' + sid).get_json()
+        state = http.get('/api/sessions/' + sid + '/run-state').get_json()
+    cold_saved, = [row for row in cold['messages'] if row.get('answer_id')]
+    assert cold_saved['content'] == body and state['answer_id'] == saved['answer_id']
+    assert state['status'] == 'completed' and (state.get('execution_stopped') is True) is stopped
+    if lost:
+        assert '图表《Amount chart》' + LOST_CHART in body
+    else:
+        assert '》' + LOST_CHART not in body and '提交前失效' not in body
+    if two:
+        assert 'Orders chart' in body
     if stopped:
-        assert '执行已停止。已保留本轮可核的结果' in turn.body
+        assert '执行已停止。已保留本轮可核的结果' in body and '原问其余交付范围尚未核定' in body
         assert turn.notice == '**执行停止：** 本轮执行时间额度已用完' + KEPT
     else:
-        assert '提交前部分产物失效' in turn.body and '执行已停止' not in turn.body and turn.notice == ''
+        assert turn.notice == '' and state['status'] == 'completed'
+        assert ('提交前部分产物失效' in body) is lost and '执行已停止' not in body
+    # The early declaration's whole-turn sentence never doubles or hides a named product.
+    assert not any(phrase in body for phrase in ('所求图表', '未能核验图产物', '尚未生成', '生成失败'))
+
+
+@pytest.mark.parametrize('moment', ['before_composition', 'inside_commit'])
+def test_a_chart_whose_source_is_revoked_before_delivery_is_named_without_its_title(
+        engine, monkeypatch, tmp_path, moment):
+    """The source of a reviewed chart is revoked before the answer is delivered, either before
+    the stopped turn composes or between that composition and its commit: the independent result
+    is still delivered, the chart is named by the generic label, and nothing of the revoked
+    source is repeated."""
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication import runtime
+    from data_agent.session.source_revocation import revoke_dataset_version
+    files = [tmp_path / 'revoked.csv', tmp_path / 'kept.csv']
+    files[0].write_text('line,amount\n1,10\n2,20\n', encoding='utf-8')
+    files[1].write_text('amount\n31\n44\n', encoding='utf-8')
+    sid = 'stage_a_chart_revoked_' + moment
+
+    def revoke(loop):
+        with use_agent_context(loop.context):
+            version = loop.context.workspace._publication_source_identities()['revoked']['version_id']
+        revoke_dataset_version(sid, 'revoked', version, delete=False)
+
+    if moment == 'before_composition':
+        stopped_turn = runtime.publish_stopped_turn
+
+        def revoking_stop(loop, code, *, tool_name=None):
+            revoke(loop)
+            return stopped_turn(loop, code, tool_name=tool_name)
+        monkeypatch.setattr(runtime, 'publish_stopped_turn', revoking_stop)
+    else:
+        inner = runtime._commit
+
+        def revoking_commit(loop, assistant_msg, final_text, **kwargs):
+            revoke(loop)
+            return inner(loop, assistant_msg, final_text, **kwargs)
+        monkeypatch.setattr(runtime, '_commit', revoking_commit)
+
+    def draft(view):
+        chart, = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'artifact']
+        kept_sum, = ts.product_slots(view, tool='describe_dataset', statistic='sum', dataset='kept')
+        return '[[product:' + kept_sum + ']]\n\n[[product:' + chart + ']]'
+
+    script = ts.Script([
+        load('revoked'), load('kept'),
+        ts.Tool('describe_dataset', {'name': 'revoked', 'record_count': True}),
+        ts.Tool('describe_dataset', {'name': 'kept', 'sum_columns': ['amount']}),
+        ts.Tool('tool_search', {'keyword': 'create_chart'}),
+        ts.Tool('create_chart', {'chart_type': 'line', 'data': 'revoked', 'x_col': 'line', 'y_col': 'amount',
+                                 'title': 'Revoked trend up to 20', 'purpose': 'evidence',
+                                 'evidence_ids': lambda view: ts.product_ref(
+                                     view, tool='describe_dataset', statistic='rows')}),
+        ts.Draft(draft), ts.Review(ts.accept_all)], stop=ts.Stop('review'))
+    turn = ts.run(script, sid, '请给出 kept 的金额合计，并画一张 revoked 的金额趋势图。', files, monkeypatch=monkeypatch)
+    assert script.requests == ['main'] * 7 + ['review'] and turn.status == 'completed'
+    saved, = turn.saved
+    body = turn.body
+    assert saved['content'] == body and ts.shows(body, 'amount：sum', '75')
+    assert not saved['accepted_artifacts'] and not turn.end['reply_artifacts']
+    assert '所求图表未交付，提交前失效' in body and '图表《' not in body
+    assert 'Revoked trend' not in body and '20' not in body.replace('2025', '')
+    assert '执行已停止。已保留本轮可核的结果' in body
+    assert turn.notice == '**执行停止：** 本轮执行时间额度已用完' + KEPT
 
 
 @pytest.mark.parametrize('case,intent,sentence', [
@@ -385,6 +498,7 @@ def test_hard_stopped_tool_keeps_results_and_later_calls_are_not_dispatched(engi
         ts.Tool('tool_search', {'keyword': 'create_chart'}), create])
     turn = ts.run(script, 'stage_a_hard_stop', '按原日期展示每日订单趋势图，并指出峰值。', source, monkeypatch=monkeypatch)
     assert [name for name, _ in script.dispatched] == ['load_data', 'describe_dataset', 'tool_search', 'create_chart']
+    assert_class(turn, 'tool_execution_error')
     offered = [row['tool_call_id'] for kind, row in turn.events if kind == 'tool_call']
     assert offered == ['call_1', 'call_2', 'call_3', 'call_4'], offered  # the batch's later call is not offered
     assert turn.status == 'completed' and turn.end['run_state']['execution_stopped']

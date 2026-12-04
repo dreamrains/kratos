@@ -11,6 +11,29 @@ from tests.support.turn_script import TICKET
 EXPLANATION = '日表显示订单在第二天达到观测期峰值。'
 GAP = '附表订单图未生成，附表当前无读取权限。'
 
+# How the host classifies each failed call stage A handles: (phase, fault scope, recoverability).
+# A call-scoped proposal is corrected at the original entry; a call-scoped execution failure
+# leaves the turn to compose and review; a turn-scoped failure stops the turn. The public event
+# carries the code only. Witnesses: the three tests below, the corrected retry in
+# test_stage_a_status_readback and the hard stop in test_stage_a_stop_delivery.
+CLASSES = {
+    'invalid_tool_arguments': ('admission', 'call', 'correct_proposal'),
+    'chart_evidence_reference_unknown': ('proposal', 'call', 'correct_proposal'),
+    'stale_request_source': ('admission', 'call', 'correct_proposal'),
+    'chart_write_failed': ('execution', 'call', 'continue'),
+    'tool_execution_error': ('execution', 'turn', 'stop'),
+}
+
+
+def assert_class(turn, code):
+    """One failed call carries exactly the class the table gives its code, and nothing more in public."""
+    record, = [message['tool_issue'] for message in turn.loop.messages
+               if message.get('role') == 'tool' and message.get('tool_issue', {}).get('code') == code]
+    public, = [row for kind, row in turn.events if kind == 'tool_issue' and row['code'] == code]
+    assert set(public) == {'tool_call_id', 'name', 'code'}
+    assert (record['phase'], record['fault_scope'], record['recoverability']) == CLASSES[code]
+    return record
+
 
 @pytest.fixture
 def orders(tmp_path):
@@ -39,7 +62,7 @@ def text_then_product(view, text):
     return text + '\n\n[[product:' + slot + ']]'
 
 
-def test_chart_write_failure_is_correctable_and_the_turn_still_completes(engine, monkeypatch, orders):
+def test_chart_write_failure_is_local_and_the_turn_still_completes(engine, monkeypatch, orders):
     from data_agent.tools import visualization
     _, cfg = engine
 
@@ -51,7 +74,8 @@ def test_chart_write_failure_is_correctable_and_the_turn_still_completes(engine,
                         ts.Review(ts.accept_all)])
     turn = ts.run(script, 'stage_a_write_failure', '按原日期展示每日订单趋势图，并指出峰值。', orders, monkeypatch=monkeypatch)
     issue, = [row for kind, row in turn.events if kind == 'tool_issue']
-    assert issue['name'] == 'create_chart' and issue['code'] == 'chart_write_failed'
+    assert issue['name'] == 'create_chart'
+    assert_class(turn, 'chart_write_failed')
     # The failure is local to the call: no stop, the author's text is reviewed and published.
     assert script.requests == ['main'] * 5 + ['review'] and turn.status == 'completed'
     assert 'execution_stopped' not in turn.end['run_state'] and turn.notice == ''
@@ -85,7 +109,9 @@ def test_chart_on_a_revoked_source_is_not_generated_and_the_rest_is_delivered(en
                   else {'disposition': 'accept'})])
     turn = ts.run(script, sid, '汇总主表的订单，再按原日期展示附表的订单趋势图。', [main, side], monkeypatch=monkeypatch)
     assert script.requests == ['main'] * 6 + ['review'] and turn.status == 'completed'
-    assert any(kind == 'tool_issue' and row['name'] == 'create_chart' for kind, row in turn.events)
+    issue, = [row for kind, row in turn.events if kind == 'tool_issue']
+    assert issue['name'] == 'create_chart'
+    assert_class(turn, 'stale_request_source')
     body = turn.saved[0]['content']
     # The main table's verified sum and the named gap are delivered; nothing of the revoked table is.
     assert ts.shows(body, '订单：sum', '43') and GAP in body and '部分完成' in body
@@ -105,7 +131,8 @@ def test_local_call_refusal_is_correctable_and_leaves_a_named_gap(engine, monkey
         ts.Review(ts.accept_all)])
     turn = ts.run(script, 'stage_a_call_refusal', '给出订单合计。', source, monkeypatch=monkeypatch)
     issue, = [row for kind, row in turn.events if kind == 'tool_issue']
-    assert issue['name'] == 'describe_dataset' and issue['code']
+    assert issue['name'] == 'describe_dataset'
+    assert_class(turn, 'invalid_tool_arguments')
     assert turn.status == 'completed' and ts.shows(turn.body, '订单：sum', '29') and '部分完成' not in turn.body
     assert [name for name, _ in script.dispatched] == ['load_data', 'describe_dataset']
     assert json.dumps(turn.events, ensure_ascii=False).count('not_a_parameter') == 0

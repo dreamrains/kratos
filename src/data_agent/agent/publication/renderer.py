@@ -1897,7 +1897,7 @@ class Renderer:
             if location not in previous['owner_ranges']:previous['owner_ranges'].append(dict(location))
 
     def add_requirement_gaps(self, gaps, *, audit_status=None, issue_code=None,
-                             stopped_chart=None, delivery_scope_unknown=False):
+                             stopped_chart=None, delivery_scope_unknown=False, lost_charts=()):
         """One public block per canonical request; every child keeps its trace."""
         groups={}
         for req,status,missing,coverage,reason in gaps:
@@ -1919,8 +1919,6 @@ class Renderer:
                 with _presenting({'requirement_id':first['id']},labels=self._labels, method_members=self._method_members):
                     if issue_code == 'publication_product_invalidated':
                         notice = _present(['gap_context','publication_product_invalidated'], '提交前部分产物失效，相关结果与解释未完成', 'limitation')
-                        if stopped_chart and first.get('request_root'):
-                            notice += '。所求图表未交付，提交前未能核验图产物'
                     elif issue_code == 'execution_stopped':
                         notice = '执行已停止。已保留本轮可核的结果'
                         chart_notice = {
@@ -1935,6 +1933,10 @@ class Renderer:
                             notice += '。原问其余交付范围尚未核定'
                     else:
                         notice = _present(['audit_status','unavailable'], '本轮发布前语义审核不可用，待审开放文字未发布', 'limitation')
+                    if lost_charts and first.get('request_root'):
+                        # Each is named by the title its reviewed composition showed.
+                        notice += ''.join('。' + ('图表《' + chart['title'] + '》' if chart.get('title') else '所求图表')
+                                          + '未交付，提交前失效' for chart in lost_charts)
                     details.append(_cell(notice))
             labels='、'.join(_cell(label) for label in dict.fromkeys(labels))
             # Canonical input is preserved in the answer's source snapshot,

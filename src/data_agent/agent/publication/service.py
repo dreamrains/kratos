@@ -934,14 +934,16 @@ class PublicationService:
             renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
             if not accepted:
                 public_gaps.append((req,'failed',set(),[],reason))
-        # The stop notice names a chart only when this answer does not deliver it,
-        # and an unassessed remainder only when no reviewed named gap is retained.
+        # A chart lost before the commit is named by its own reviewed product.
+        # The whole-turn notice is for a required chart that this answer neither
+        # delivers nor names.
         stopped_chart = (self.model_view_issue or {}).get('stopped_chart')
-        if any(decisions[part['part_id']]['disposition'] == 'accept' for part in chart_parts):
+        lost_charts = (self.model_view_issue or {}).get('lost_charts') or ()
+        if lost_charts or any(decisions[part['part_id']]['disposition'] == 'accept' for part in chart_parts):
             stopped_chart = None
         renderer.add_requirement_gaps(public_gaps, audit_status=audit_status,
                                      issue_code=(self.model_view_issue or {}).get('code'),
-                                     stopped_chart=stopped_chart,
+                                     stopped_chart=stopped_chart, lost_charts=lost_charts,
                                      delivery_scope_unknown=((self.model_view_issue or {}).get('code') == 'execution_stopped'
                                          and not any(part.get('stop_gap') is True for part in self.retained_text)))
         final_body = renderer.body
