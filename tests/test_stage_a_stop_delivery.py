@@ -704,3 +704,218 @@ def test_review_cannot_be_dispatched_after_the_deadline(engine, monkeypatch, amo
     assert turn.status == 'failed' and not turn.saved
     assert '执行时间额度已用完' in turn.notice
     assert private not in turn.public_text()
+
+
+def test_display_only_chart_change_keeps_the_original_values_and_file(engine, monkeypatch, lines):
+    from hashlib import sha256
+
+    from data_agent.tools.chart_contract import _plot_array_values
+
+    _, cfg = engine
+    sid = 'chart_display_only'
+    first_title = '各笔金额'
+    next_title = '每条订单的金额'
+
+    def chart_draft(view):
+        slots = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'artifact']
+        return '[[product:' + slots[-1] + ']]'
+
+    def first_draft(view):
+        rows, = ts.product_slots(view, tool='describe_dataset', statistic='rows')
+        return '[[product:' + rows + ']]\n\n' + chart_draft(view)
+
+    with monkeypatch.context() as scope:
+        first = ts.run(ts.Script([*chart_steps(), ts.Draft(first_draft), ts.Review(ts.accept_all)]),
+                       sid, '展示一张各笔金额图，并说明原记录数。', lines, monkeypatch=scope)
+    old, = first.end['reply_artifacts']
+    chart_root = cfg.sessions_resolved / sid / 'charts'
+    original_path = chart_root / old['path'].split('/')[-1]
+    old_metadata = original_path.with_suffix('.json')
+    first_bytes = original_path.read_bytes()
+    previous_metadata = old_metadata.read_bytes()
+    redraw = ts.Tool('create_chart', {'chart_type': 'line', 'title': next_title, 'result_ref': old['id']})
+    def redrawn_chart(view):
+        slot, = [slot for slot, row in model_product_slots(view).items()
+                 if row['kind'] == 'artifact' and row['ref'] != old['id']]
+        return '[[product:' + slot + ']]'
+
+    prior = ts.Tool('continue_analysis', {'readback': {'answer_ref': first.end['answer_id'],
+                                                      'product_refs': [old['id']]}})
+    with monkeypatch.context() as scope:
+        second = ts.run(ts.Script([prior, ts.Tool('tool_search', {'keyword': 'create_chart'}),
+                                  redraw, ts.Draft(redrawn_chart), ts.Review(ts.accept_all)]),
+                        sid, '只把刚才的图改名为每条订单的金额，保留原数据。', [], monkeypatch=scope)
+    assert second.end['reply_artifacts'], (second.status, second.body, [v for e, v in second.events if e == 'tool_issue'])
+    new, = second.end['reply_artifacts']
+    assert second.status == 'completed' and new['id'] != old['id']
+    assert old['path'] != new['path'] and old['sha256'] != new['sha256']
+    assert [name for name, _ in second.script.dispatched] == ['continue_analysis', 'tool_search', 'create_chart']
+    assert second.script.requests.count('review') == 1
+    assert old_metadata.read_bytes() == previous_metadata and original_path.read_bytes() == first_bytes
+    new_path = chart_root / new['path'].split('/')[-1]
+    for raw, title in [(previous_metadata, first_title), (new_path.with_suffix('.json').read_bytes(), next_title)]:
+        metadata = json.loads(raw)
+        figure = metadata['figure']
+        assert figure['layout']['title']['text'] == title
+        series, = figure['data']
+        assert _plot_array_values(series['x']) == [1, 2]
+        assert _plot_array_values(series['y']) == [10, 20]
+    with create_app().test_client() as http:
+        for item in (old, new):
+            downloaded = http.get('/api/files/' + item['path'])
+            assert downloaded.status_code == 200
+            assert item['sha256'] == 'sha256:' + sha256(downloaded.data).hexdigest()
+        cold = http.get('/api/sessions/' + sid).get_json()
+    saved = [row for row in cold['messages'] if row.get('answer_id')]
+    assert [row['accepted_artifacts'] for row in saved] == [[old], [new]]
+
+    with monkeypatch.context() as scope:
+        denied = ts.run(ts.Script([prior, ts.Tool('tool_search', {'keyword': 'create_chart'}),
+                                   ts.Tool('create_chart', {'chart_type': 'bar', 'title': '不获准的改动',
+                                                            'result_ref': old['id']}),
+                                   ts.Draft('本轮未生成新图。'), ts.Review(ts.accept_all)]),
+                        sid, '只改原标题，保留原图种和数据。', [], monkeypatch=scope)
+    assert [name for name, _ in denied.script.dispatched] == ['continue_analysis', 'tool_search']
+    assert [row['code'] for kind, row in denied.events if kind == 'tool_issue'] == ['chart_redraw_parameters']
+    assert not denied.end['reply_artifacts']
+    assert {p.name for p in chart_root.glob('*.html')} == {original_path.name, new_path.name}
+
+
+@pytest.mark.parametrize('disclose_history', [False, True], ids=['future-only', 'training-approved'])
+def test_forecast_disclosure_uses_the_actual_upload_and_once_review(engine, monkeypatch, tmp_path, disclose_history):
+    from hashlib import sha256
+
+    import numpy as np
+    import pandas as pd
+
+    from data_agent.agent.publication.answer_references import expand_reference_tables
+    from data_agent.agent.publication.answer_source import accepted_product_detail_paths
+    from tests.support.markdown_emitter import markdown_from_typed
+    from tests.support.publication_inputs import verified_dispatch_original
+
+    source = tmp_path / 'orders.csv'
+    rows = pd.DataFrame({'day': pd.date_range('2026-09-01', periods=30), 'amount': range(1, 31)})
+    rows.to_csv(source, index=False)
+    fits = []
+    fit = np.polyfit
+
+    def observed_fit(*args, **kwargs):
+        fits.append(1)
+        return fit(*args, **kwargs)
+
+    monkeypatch.setattr(np, 'polyfit', observed_fit)
+    selected = {}
+
+    def draft(view):
+        (key, member), = [(slot, row) for slot, row in expand_reference_tables(view).items()
+                 if row.get('path') == [1, 'yhat']]
+        selected['claim'] = member['claim_id']
+        return markdown_from_typed({'products': [], 'content': [{'runs': [
+            {'text': '第二个未来预测点为 '}, {'ref': key, 'decimals': 0}, {'text': '，区间未校准。'},
+        ]}]})
+
+    def review(part, view):
+        if part.get('purpose') == 'forecast_reference_detail':
+            assert '回测拟合训练点数 | 27' in view['rendered_candidate']
+            assert '2026-10-02T00:00:00' in view['rendered_candidate']
+            if not disclose_history:
+                return {'disposition': 'gap', 'reason': '原问只准交付第二个未来值及方法，训练详情不得公开。'}
+        verdict = ts.accept_all(part, view)
+        if part['kind'] == 'text' and '第二个未来预测点' in part['text']:
+            verdict['segment_sources_only'] = True
+        return verdict
+
+    args = {'name': 'orders', 'target_col': 'amount', 'date_col': 'day', 'periods': 3, 'method': 'auto'}
+    script = ts.Script([load('orders'), ts.Tool('tool_search', {'keyword': 'forecast'}),
+                        ts.Tool('forecast', args), ts.Draft(draft), ts.Review(review)])
+    question = '用本轮上传的 orders.csv 预测，只交付第二点、适用方法及未校准限制。'
+    question += ('同意交付已选预测点的日期和真实训练及留出验证详情。' if disclose_history else
+                 '不要公开训练日期、训练样本数或预测点的日期。')
+    turn = ts.run(script, 'q17_forecast_disclosure', question, source, monkeypatch=monkeypatch)
+    assert turn.status == 'completed' and '32' in turn.body and '未校准' in turn.body
+    assert '实际预测方法' in turn.body
+    assert script.requests.count('review') == 1 and len(fits) == 2
+    loop = turn.loop
+    receipt, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'forecast']
+    binding, _ = verified_dispatch_original(loop, receipt)
+    assert binding['method_parameters'] == args
+    identity = binding['input_data_identities']['orders']
+    assert any(o['kind'] == 'uploaded_file' and o['session_id'] == turn.sid
+               and o['file_sha256'] == 'sha256:' + sha256(source.read_bytes()).hexdigest()
+               for o in identity['source_origins'])
+    answer = turn.formal()
+    assert answer['body'] == turn.body == turn.saved[0]['content']
+    paths = accepted_product_detail_paths(answer, 'claim', selected['claim'])
+    assert (['target', 'forecast_method', 'backtest_split', 'training_points'] in paths) is disclose_history
+    assert (['value', 1, 'date'] in paths) is disclose_history
+    assert ('回测拟合训练点数' in turn.public_text()) is disclose_history
+    assert ('2026-10-02T00:00:00' in turn.public_text()) is disclose_history
+    assert len(fits) == 2
+
+
+def test_cleaning_disclosure_follows_the_actual_selected_attachment_fields(engine, monkeypatch, tmp_path):
+    from hashlib import sha256
+
+    from data_agent.agent.publication.answer_source import accepted_product_detail_paths
+    from tests.support.publication_inputs import read_original_frame, verified_dispatch_original
+
+    source = tmp_path / 'orders.csv'
+    source.write_text('amount,private_segment\n10,PRIVATE_Alice\n,PRIVATE_Bob\n30,PRIVATE_Carol\n', encoding='utf-8')
+
+    def draft(view):
+        effect, = [row for row in view['effects'] if row['action'] == 'clean_data']
+        slot, = [slot for slot, row in model_product_slots(view).items()
+                 if row['kind'] == 'effect' and row['ref'] == effect['id']]
+        return '[[product:' + slot + ']]'
+
+    args = {'name': 'orders', 'columns': 'amount', 'missing_strategy': 'fill_mean'}
+    script = ts.Script([load('orders'), ts.Tool('tool_search', {'keyword': 'clean_data'}),
+                        ts.Tool('clean_data', args), ts.Draft(draft), ts.Review(ts.accept_all)])
+    question = '加载上传的订单表，只按均值填充 amount，不处理或展示 private_segment。交付新表的 amount 清洗数和缺失数。'
+    turn = ts.run(script, 'q17_cleaning_disclosure', question, source, monkeypatch=monkeypatch)
+    assert turn.status == 'completed' and script.requests.count('review') == 1
+    loop = turn.loop
+    receipt, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'clean_data']
+    binding, _ = verified_dispatch_original(loop, receipt)
+    assert binding['method_parameters']['columns'] == 'amount'
+    identity = binding['input_data_identities']['orders']
+    assert any(o['kind'] == 'uploaded_file' and o['session_id'] == turn.sid
+               and o['file_sha256'] == 'sha256:' + sha256(source.read_bytes()).hexdigest()
+               for o in identity['source_origins'])
+    answer = turn.formal()
+    effect, = [row for row in answer['source_snapshot']['effects'] if row['action'] == 'clean_data']
+    handling = effect['details']['missing_handling']
+    assert (handling['filled'], handling['remaining']) == (1, 0)
+    assert [row['column'] for row in handling['columns']] == ['amount']
+    assert read_original_frame(loop, effect['object']['name'])['amount'].tolist() == [10, 20, 30]
+    original = read_original_frame(loop, 'orders')
+    assert read_original_frame(loop, effect['object']['name'])['private_segment'].equals(original['private_segment'])
+    assert answer['body'] == turn.body == turn.saved[0]['content']
+    paths = accepted_product_detail_paths(answer, 'effect', effect['id'])
+    assert ['details', 'missing_handling', 'columns', 0, 'filled'] in paths
+    with create_app().test_client() as http:
+        response = http.get(f'/api/sessions/{turn.sid}/replies/{turn.end["reply_id"]}/evidence')
+        assert response.status_code == 200
+        assert 'private_segment' not in json.dumps(response.get_json(), ensure_ascii=False)
+    assert 'PRIVATE_Alice' not in turn.public_text() and 'private_segment' not in answer['body']
+
+
+@pytest.mark.parametrize('method', ['forecast', 'clean_data'])
+def test_disclosure_requests_cannot_claim_a_foreign_upload(engine, monkeypatch, tmp_path, method):
+    source = tmp_path / 'foreign.csv'
+    source.write_text('day,amount,private_segment\n2026-09-01,10,FOREIGN_PRIVATE_DATA\n', encoding='utf-8')
+    with monkeypatch.context() as scope:
+        owner = ts.run(ts.Script([load('orders', stem='foreign'), ts.Draft('已载入原会话附件。'),
+                                  ts.Review(ts.accept_all)]),
+                       'q17_disclosure_owner', '加载当前会话的附件。', source, monkeypatch=scope)
+    assert owner.status == 'completed' and owner.script.ticket
+    with monkeypatch.context() as scope:
+        denied = ts.run(ts.Script([ts.Tool('load_data', {'name': 'orders', 'source': owner.script.ticket}),
+                                   ts.Draft('附件无法核验。'), ts.Review(ts.accept_all)]),
+                        'q17_disclosure_other', '用订单附件执行 ' + method + '，只给授权字段。',
+                        [], monkeypatch=scope)
+    assert not [r for r in denied.loop.context.analysis_state.tool_receipts
+                if r['tool_name'] in {'load_data', method}]
+    assert not denied.loop.context.workspace._publication_dataset_exists('orders')
+    assert [row for kind, row in denied.events if kind == 'tool_issue']
+    assert 'FOREIGN_PRIVATE_DATA' not in denied.public_text()

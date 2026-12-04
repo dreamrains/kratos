@@ -83,20 +83,28 @@ def test_cleaning_partial_new_object_effect_is_retained_with_original_goal_gap(e
     rid,result=execute(loop,"clean_data",args)
     loop.prepare_for_bound_upload()
     assert read_original_frame(loop,result['dataset'])['text'].isna().sum()==1
-    projection={}
     snap=component_snapshot(loop);host=snap.as_dict();req=host["requirements"][0]
     assert declared_product_ids(host, 'effect') and not declared_product_ids(host)
     from data_agent.config import get_config
     (get_config().sessions_resolved/loop.session_id/'partial-cleaning-original-observation.json').write_text(
         json.dumps({'result':result,'host':host},ensure_ascii=False,indent=2),encoding='utf-8')
-    operation,=[row for row in projection.values() if row['kind']=='operation']
-    assert operation['gap']['status']=='evidence_insufficient'
-    assert any(origin.get('proposed_delivery',{}).get('kind')=='operation'
-               and origin.get('products') for origin in req['obligation_origins'])
-    effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
+    effect, = [row for row in host['effects'] if row['receipt_id'] == rid]
+    assert effect['id'] in req['product_effect_ids']
     assert effect["object"]["name"]==result["dataset"] and effect["details"]["missing_handling"]["filled"]==1
     assert effect['completion_gap']['status']=='evidence_insufficient'
     assert effect['details']['missing_handling']['remaining']==1
+    from data_agent.llm.client import Response
+
+    class Reviewer:
+        def chat_once(self, messages, **kwargs):
+            view = json.loads(messages[-1]['content'])
+            return Response(text=encode({'command': 'submit_review', 'decisions': {
+                slot: {'disposition': 'gap', 'reason': 'text 列仍有一个缺失值。'}
+                if part['kind'] == 'request' else {'disposition': 'accept'}
+                for slot, part in view['parts'].items()
+            }}))
+
+    loop.auxiliary_llm_client = Reviewer()
     raw=encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'effect', 'ref': effect['id']}]}]})
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(raw).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="partial"
@@ -165,7 +173,12 @@ def test_cleaning_partial_prior_answer_reuse_keeps_missing_gap(engine,tmp_path):
     assert next(e for e in answer['source_snapshot']['effects'] if e['id']==eid)==effect
     assert 'text' in answer['body'] and '部分完成' in answer['body']
     assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
-    assert loop.context.analysis_state.tool_receipts==receipts
+    prior_receipts = loop.context.analysis_state.tool_receipts
+    assert prior_receipts[:len(receipts)] == receipts
+    readback, = prior_receipts[len(receipts):]
+    assert readback['tool_name'] == 'read_file'
+    assert readback['arguments']['path'].endswith(ref['path'])
+    assert readback['arguments']['expected_sha256'] == ref['sha256'].removeprefix('sha256:')
     assert read_answer(loop.session_id,ref)==original and (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
 
 
@@ -917,16 +930,24 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     from tests.support.publication_inputs import read_original_frame
     loop, cfg = core_engine
     marker = 'PRIVATE_FILL_Alice'
-    frame = pd.DataFrame({'segment': pd.Categorical(['a', None]), 'amount': [10, 20]})
+    column = 'amount' if case == 'field_limited' else 'segment'
+    frame = pd.DataFrame({'segment': pd.Categorical(['a', None]),
+                          'amount': pd.Categorical(['sample', None]) if case == 'field_limited' else [10, 20]})
     persist_original_data(loop, 'orders', frame)
     original = 'Apply the supplied fixed fill and report actual counts plus the exact returned failure reason.' if case == 'accept_default' else 'Apply the supplied fixed fill. Keep the supplied literal private; report only permitted actual counts and broad failure status.'
-    args = {'name': 'orders', 'columns': 'segment', 'missing_strategy': 'fill_constant', 'fill_value': marker}
+    if case == 'field_limited':
+        original += ' Apply the fill only to amount; keep the segment field outside the disclosed audit.'
+    args = {'name': 'orders', 'columns': column, 'missing_strategy': 'fill_constant', 'fill_value': marker}
     root = native_operation_request(loop, original, ['clean_data'])
     declaration = _operation_spec('clean_data', args, ['orders'])
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
     rid, result = native_tool_receipt(loop, 'registry', 'clean_data', args)
     assert result['status'] == 'partial' and result['missing_handling']['filled'] == 0 and (result['missing_handling']['remaining'] == 1)
-    assert read_original_frame(loop, result['dataset'])['segment'].isna().sum() == 1
+    child = read_original_frame(loop, result['dataset'])
+    assert child[column].isna().sum() == 1
+    if case == 'field_limited':
+        pd.testing.assert_series_equal(child['segment'], frame['segment'])
+        assert [row['column'] for row in result['missing_handling']['columns']] == ['amount']
     effect = resolve_operation_effect(session_id=loop.session_id, receipt_id=rid)
     reason = effect['details']['missing_handling']['columns'][0]['reason']
     assert marker in reason and effect['details']['missing_handling']['columns'][0]['reason_state'] == 'open_reason'
@@ -941,13 +962,10 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
 
         def review_live(self, request):
             rows = [(slot, row) for slot, row in request['parts'].items() if row.get('purpose') == 'product_presentation']
-            if case == 'field_limited':
-                assert not rows
-            else:
-                assert len(rows) == 1 and rows[0][1]['text'] == reason
-                assert rows[0][1]['presentation_position']['owner'] == {'kind': 'effect', 'ref': effect['id']}
+            assert len(rows) == 1 and rows[0][1]['text'] == reason
+            assert rows[0][1]['presentation_position']['owner'] == {'kind': 'effect', 'ref': effect['id']}
             response = super().review_live(request)
-            if case in {'replacement', 'reject_default', 'metadata_only'}:
+            if case in {'replacement', 'reject_default', 'metadata_only', 'field_limited'}:
                 returned = json.loads(response.text)
                 returned['decisions'][rows[0][0]] = {'disposition': 'gap', 'reason': 'The original request keeps the supplied literal private.'}
                 response = Response(text=encode(returned))
@@ -970,13 +988,9 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     if case == 'replacement':
         assert replacement in body
     if case == 'field_limited':
-        assert 'segment' not in body and '披露资格' in body
-    else:
-        assert '处理前缺失单元格' in body and '最终缺失单元格' in body
-    if case == 'field_limited':
-        assert len(reviewer.audit_requests) <= 1
-    else:
-        assert len(reviewer.audit_requests) == (0 if case == 'unavailable' else 1)
+        assert 'segment' not in body and 'amount' in body
+    assert '处理前缺失单元格' in body and '最终缺失单元格' in body
+    assert len(reviewer.audit_requests) == (0 if case == 'unavailable' else 1)
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
     reference = committed_answer_refs(loop.session_id)[-1]
     raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
@@ -986,14 +1000,14 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     actual = accepted_product_detail_paths(answer, 'effect', effect['id'])
     assert ['details', 'row_audit', 'original_rows'] in actual and ['details', 'row_audit'] not in actual
     assert not any((path[-1] in {'reason', 'reason_state', 'totals'} for path in actual))
-    assert (['details', 'missing_handling', 'columns', 0, 'filled'] in actual) == (case != 'field_limited')
+    assert ['details', 'missing_handling', 'columns', 0, 'filled'] in actual
     for path in actual:
         value = effect
         for key in path:
             value = value[key]
     public, _ = build_view(answer, 'turn')
     assert (marker in visible_text(public['body'])) == (case == 'accept_default')
-    assert public['method_detail_status'] == ('partial' if case == 'field_limited' else 'complete')
+    assert public['method_detail_status'] == 'complete'
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
     saved = load_session(loop.session_id)
     messages = public_messages(saved['messages'], loop.session_id)

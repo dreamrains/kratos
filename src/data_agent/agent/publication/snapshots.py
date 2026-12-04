@@ -1216,6 +1216,16 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         default = set(selected_readback['product_refs'])
         anchor_members = {ref for record in provenance if record['answer_id'] == selected_readback['answer_ref']
                           for refs in record['products'].values() for ref in refs}
+        from data_agent.agent.publication.deliveries import chart_publication_gap
+        from data_agent.tools.visualization import chart_redraw_reference
+        redraw_receipts = {r['id'] for r in state.tool_receipts
+                           if r['tool_name'] == 'create_chart' and r.get('request_requirement_id') == root['id']}
+        for chart in artifacts:
+            target = chart['target']
+            if (target['receipt_id'] in redraw_receipts
+                    and chart_redraw_reference(target['parameters']) in default
+                    and not chart_publication_gap(chart)):
+                choices['artifact'][chart['id']] = chart
         claims, artifacts, effects = (list(choices[kind].values()) for kind in ('claim', 'artifact', 'effect'))
         for req in projected:
             for kind in choices:

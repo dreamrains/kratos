@@ -225,6 +225,9 @@ def tool_display_projection(context, receipt, public_result):
     # original remains available to the existing author/review consumers.
     if receipt['tool_name']=='run_python':
         return {'summary':'程序执行返回已保存；正式结果以本轮答复及其证据详情为准。'}
+    if receipt['tool_name'] == 'forecast':
+        from data_agent.session.public_messages import FORECAST_PROGRESS
+        return {'summary': FORECAST_PROGRESS}
     if receipt['tool_name'] == 'preview_data':
         from data_agent.session.public_messages import PREVIEW_PROGRESS
         return {'summary': PREVIEW_PROGRESS}
@@ -322,7 +325,8 @@ def current_request_products(context, request, selected):
         rows = []
         for receipt in state.tool_receipts:
             selected = [c for c in claims if c['basis_refs'][0]['receipt_id'] == receipt['id']]
-            if not selected or receipt.get('request_requirement_id') != request['id']:
+            if (not selected or receipt.get('request_requirement_id') != request['id']
+                    or receipt['tool_name'] == 'forecast'):
                 continue
             selected, gaps, paths = public_product_view(context, receipt, selected,
                 [g for g in read.gaps if g.get('receipt_id') == receipt['id']],

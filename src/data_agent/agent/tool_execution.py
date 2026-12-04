@@ -128,8 +128,10 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     root = _owned_request_context.current_request_root(loop.context.analysis_state, loop.messages)
     if (root and root.get('business_request', {}).get('arguments', {}).get('readback') and arguments
             and dataset_arguments_for_tool(registry, tool.name, arguments) and selected_prior_readback(root)):
-        raise ContractError('prior_measurement_readback_only','本次只读回已交付成员，不再派发数据计算。',
-            fault_scope='call',recoverability='correct_proposal')
+        from data_agent.tools.visualization import chart_redraw_reference
+        if tool.name != 'create_chart' or not chart_redraw_reference(arguments):
+            raise ContractError('prior_measurement_readback_only','本次只读回已交付成员，不再派发数据计算。',
+                fault_scope='call',recoverability='correct_proposal')
     turn_state=getattr(loop.context,'turn_state',None)
     if tool.name not in {'start_analysis', 'continue_analysis', 'withdraw_current_analysis', 'replace_current_analysis_source'}:
         suspension = confirmation_runtime.confirmation_checkpoint(loop, scope=pre_scope)

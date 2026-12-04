@@ -67,13 +67,28 @@ def test_original_partial_answer_defers_only_current_delivered_products():
     original, = carried[old['id']]
     assert original['answer_id'] == answer['answer_id']
     refs = original['products']
-    assert len(refs['artifact']) == 6
-    assert set(old['direct_product_refs']) <= set(refs['claim']) | set(refs['artifact'])
+    # The archive preserves the exact old HTML. The accepted snapshot does
+    # not seal the chart grade/metadata into any of these six product refs.
+    from hashlib import sha256
+    from data_agent.agent.publication.deliveries import chart_publication_gap
+
+    archived = [a for a in answer['artifact_refs'] if a['type'] == 'chart']
+    assert len(archived) == 6 and set(refs['artifact']) == set()
+    with ZipFile(Path('artifacts/n2-consumers-20261106-r2/real-originals.zip')) as archive:
+        for chart in archived:
+            assert chart_publication_gap(chart)['status'] == 'evidence_insufficient'
+            assert 'chart_binding' not in chart['target']
+            html, = [n for n in archive.namelist() if n.endswith('/' + chart['path'])]
+            assert 'sha256:' + sha256(archive.read(html)).hexdigest() == chart['sha256']
+            metadata = json.loads(archive.read(str(Path(html).with_suffix('.json')).replace('\\', '/')))
+            assert metadata['publication_level'] == 'result_bound' and metadata['evidence_products']
+    assert set(old['direct_product_refs']) - {a['id'] for a in archived} <= set(refs['claim'])
     assert baselines[0]['requirement_outcomes'][0]['status'] == 'partial'
     changed = deepcopy(host)
-    changed['artifacts'][0]['sha256'] = digest('a different file')
+    changed_claim = next(c for c in changed['claims'] if c['id'] in refs['claim'])
+    changed_claim['label'] += 'different archive value identity'
     retained, = partial_delivery_refs(changed, 'current_message', baselines)[old['id']]
-    assert set(retained['products']['artifact']) == set(refs['artifact']) - {changed['artifacts'][0]['id']}
+    assert set(retained['products']['claim']) == set(refs['claim']) - {changed_claim['id']}
     host['requirements'][-1]['source_request'] = '继续，重新计算。'
     host['requirements'][-1]['business_context'] = {'owner_id': 'current'}
     assert not partial_delivery_refs(host, 'current_message', baselines)

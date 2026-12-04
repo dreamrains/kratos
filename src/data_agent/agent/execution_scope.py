@@ -237,6 +237,9 @@ def _create_scope_guards(_text):
             context=get_current_context()
             return list(context.workspace.list_datasets()) if context is not None else []
         if tool_name=='create_chart' and arguments.get('result_ref'):
+            from data_agent.tools.visualization import chart_redraw_reference
+            if chart_redraw_reference(arguments):
+                return [arguments['data']] if arguments.get('data') else []
             from data_agent.tools.result_reference import load_chart_result_reference
             try:
                 _,_,name=load_chart_result_reference(arguments['result_ref'],dataset=arguments.get('data',''))
@@ -293,7 +296,8 @@ def _create_scope_guards(_text):
     def bind_chart_source(arguments):
         if arguments.get("data_json") and (arguments.get("data") or arguments.get("result_ref")):
             return ScopeGuardResult(False, "chart_source_conflict", "data_json cannot be combined with data or result_ref")
-        if arguments.get("result_ref"):
+        from data_agent.tools.visualization import chart_redraw_reference
+        if arguments.get("result_ref") and not chart_redraw_reference(arguments):
             from data_agent.tools.result_reference import load_chart_result_reference
             try:
                 _, _, name = load_chart_result_reference(arguments["result_ref"], dataset=arguments.get("data", ""))

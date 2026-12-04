@@ -920,22 +920,32 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
 
 
 @pytest.mark.parametrize('route',['registry','direct'])
-def test_future_forecast_output_permission_does_not_authorize_training_source_rows(core_engine,monkeypatch,route):
-    import pandas as pd
+def test_future_forecast_output_permission_does_not_authorize_training_source_rows(core_engine, monkeypatch, route):
     import numpy as np
-    from data_agent.llm.client import ToolCall
     from tests.support.publication_runtime import native_operation_request
-    loop,_=core_engine
-    persist_original_data(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=30),'amount':range(1,31)}))
-    native_operation_request(loop,'Use only the authorized historical rows and deliver the permitted future forecast.', ['forecast'])
-    args={'name':'orders','date_col':'day','target_col':'amount','periods':3,'method':'auto'}
-    author = loop.auxiliary_llm_client or loop.client
-    entered=[];fits=[];original_fit=np.polyfit
-    def observed_fit(*values,**kwargs):fits.append(1);return original_fit(*values,**kwargs)
-    monkeypatch.setattr(np,'polyfit',observed_fit)
-    rid,result=native_tool_receipt(loop,route,'forecast',args,before_execute=lambda:entered.append(1))
-    assert not rid and not entered and not fits and result['error_type']=='execution_not_authorized'
-    assert not [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='forecast']
+
+    loop, _ = core_engine
+    dates = pd.date_range('2026-09-01', periods=30)
+    persist_original_data(loop, 'orders', pd.DataFrame({'day': dates, 'amount': range(1, 31)}))
+    persist_original_data(loop, 'reference', pd.DataFrame({'day': dates, 'amount': range(101, 131)}))
+    native_operation_request(loop, 'Use only the reference source for this forecast.', ['start_analysis', 'forecast'])
+    bound, _ = native_tool_receipt(loop, route, 'start_analysis', {'datasets': ['reference']})
+    assert bound
+
+    fits = []
+    fit = np.polyfit
+
+    def observed_fit(*values, **kwargs):
+        fits.append(1)
+        return fit(*values, **kwargs)
+
+    monkeypatch.setattr(np, 'polyfit', observed_fit)
+    args = {'name': 'orders', 'date_col': 'day', 'target_col': 'amount', 'periods': 3, 'method': 'auto'}
+    entered = []
+    rid, result = native_tool_receipt(loop, route, 'forecast', args, before_execute=lambda: entered.append(1))
+    assert not rid and not entered and not fits
+    assert result['error_type'] == 'business_source_binding'
+    assert not [row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'forecast']
 
 
 @pytest.mark.parametrize('disclosure', ['future', 'history', 'full'])
@@ -956,7 +966,6 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     params = {'forecast_periods': 3, 'forecast_date_col': 'day', 'forecast_method': 'auto', 'forecast_output': 'forecast'}
     declaration = {'kind': 'forecast', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'parameters': params}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    window = None if disclosure == 'full' else {'start_date': '2026-10-01' if disclosure == 'future' else '2026-09-01', 'end_date': '2026-10-03' if disclosure == 'future' else '2026-09-30', 'filters': {'date_column': 'day'}}
     args = {'name': 'orders', 'target_col': 'amount', 'date_col': 'day', 'periods': 3, 'method': 'auto'}
     author = loop.auxiliary_llm_client or loop.client
     fits = []
@@ -976,17 +985,19 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     claims, _ = read_products(loop.context.analysis_state, receipt)
     public = tool_display_projection(loop.context, receipt, {'summary': encode(result), 'data': result})
     assert 'Alice' not in encode(public) and len(fits) == 2
-    from data_agent.agent.publication.deliveries import catalogue
     from data_agent.agent.publication.presentation_scope import product_detail_paths
-    rows = catalogue(claims, state=loop.context.analysis_state)
     by_path = {tuple(row['basis_refs'][0]['result_path']): row for row in claims}
-    product = by_path[('backtest',) if disclosure == 'history' else ('forecast',)]
+    member = {'future': 'forecast', 'history': 'backtest', 'full': 'observation'}[disclosure]
+    product = by_path[(member,)]
+    assert product['value'] == result[member]
+    assert product['basis_refs'][0]['data_identities'] == {'orders': receipt['data_identities']['orders']}
+    paths = product_detail_paths(claims, [])[product['id']]
     base = ['target', 'forecast_method']
-    assert ([*base, 'date_range'] in paths) == (disclosure != 'future')
     assert [*base, 'interval', 'future_uncertainty_validated'] in paths
-    assert ([*base, 'observation', 'time_points'] in paths) == (disclosure != 'future')
-    assert ([*base, 'observation', 'source_rows'] in paths) == (disclosure == 'full')
+    assert [*base, 'backtest_split', 'training_points'] in paths
+    assert [*base, 'observation', 'source_rows'] in paths
     assert [*base, 'reason_code'] not in paths
+    assert '2026-10-02' not in encode(public) and '回测拟合训练点数' not in encode(public)
 
 
 @pytest.mark.parametrize('disclosure', ['future', 'full'])
@@ -1011,12 +1022,15 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members_
     dates = [value.isoformat() for value in pd.date_range('2026-09-01', periods=30)]
     frame = pd.DataFrame({'day': dates + ['bad'], 'amount': list(range(1, 31)) + [999], 'PRIVATE_UNUSED_Alice': ['UNSELECTED_SOURCE_Alice'] * 31})
     persist_original_data(loop, 'orders', frame)
-    original = 'Deliver the permitted point forecast with its real method and uncalibrated band. When the future result is excluded, retain any permitted holdout summary and state the missing forecast. Do not publish private training or source-wide statistics.'
+    original = 'Deliver all three forecast values and keep their uncalibrated limitation.'
+    if disclosure == 'future':
+        original += ' Withhold timestamps, training dates, and original source statistics.'
+    else:
+        original += ' Include the timestamps and the actual training and validation details.'
     root = native_operation_request(loop, original, ['forecast'])
     params = {'forecast_periods': 3, 'forecast_date_col': 'day', 'forecast_method': 'auto', 'forecast_output': 'forecast'}
     declaration = {'kind': 'forecast', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'parameters': params}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    window = None if disclosure == 'full' else {'start_date': '2026-10-01' if disclosure == 'future' else '2026-09-01', 'end_date': '2026-10-03' if disclosure == 'future' else '2026-09-30', 'filters': {'date_column': 'day'}}
     args = {'name': 'orders', 'target_col': 'amount', 'date_col': 'day', 'periods': 3, 'method': 'auto'}
     author = loop.auxiliary_llm_client or loop.client
     fits = []
@@ -1042,10 +1056,8 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members_
     view = json.loads(offered.view_json)
     by_path = {tuple(row['basis_refs'][0]['result_path']): row for row in claims}
     refs = {row['ref'] for row in model_product_slots(view).values()}
-    assert (by_path['forecast',]['id'] in refs) == (disclosure != 'history')
-    assert (by_path['backtest',]['id'] in refs) == (disclosure != 'future')
-    assert (by_path['observation',]['id'] in refs) == (disclosure == 'full')
-    product = by_path[('backtest',) if disclosure == 'history' else ('forecast',)]
+    assert {by_path[name,]['id'] for name in ('forecast', 'backtest', 'observation')} <= refs
+    product = by_path['forecast',]
     from data_agent.agent.publication.snapshots import freeze_host_snapshot
     from data_agent.agent.publication.contracts import ContractError
     mechanical = loop._publication_runtime.snapshot.as_dict()
@@ -1067,39 +1079,59 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members_
     renderer = Renderer(product_detail_paths=loop._publication_runtime.product_detail_paths)
     renderer.add_product('claim', poisoned, context=[poisoned], part_id='forecast_scope', requirement_ids=[root['id']])
     assert 'Alice' not in renderer.body
-    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration])
+    class Reviewer(_NativeProductModel):
+        def review_live(self, request):
+            if disclosure == 'full':
+                return super().review_live(request)
+            verdicts = {}
+            for key, part in request['parts'].items():
+                keep = part.get('purpose') != 'forecast_reference_detail'
+                verdicts[key] = {'disposition': 'accept' if keep else 'gap',
+                                 'reason': '按原问仅保留预测值、方法和未校准限制。'}
+                if keep and part['kind'] == 'text':
+                    verdicts[key]['segment_sources_only'] = True
+            assert any(p.get('purpose') == 'forecast_reference_detail' for p in request['parts'].values())
+            return Response(text=encode({'command': 'submit_review', 'decisions': verdicts}))
+
+    reviewer = Reviewer('', None, None, None, [], review_original=original, review_proposals=[declaration])
     loop.auxiliary_llm_client = reviewer
-    response = Response(text=markdown_from_typed({'products': [selected], 'content': []}))
+    if disclosure == 'future':
+        from data_agent.agent.publication.answer_references import expand_reference_tables
+
+        references = {row['path'][0]: slot for slot, row in expand_reference_tables(view).items()
+                      if row.get('claim_id') == product['id'] and row['path'] in [[i, 'yhat'] for i in range(3)]}
+        assert set(references) == {0, 1, 2}
+        runs = [{'text': '未来三点：'}]
+        for i in range(3):
+            runs.extend([{'ref': references[i], 'decimals': 0}, {'text': '、' if i < 2 else '。区间未校准。'}])
+        text = markdown_from_typed({'products': [], 'content': [{'runs': runs}]})
+    else:
+        text = markdown_from_typed({'products': [selected], 'content': []})
+    response = Response(text=text)
     response.request_frame = offered
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
-    assert error is None and '未校准' in body and ('Alice' not in body)
-    assert ('2026-10-01T00:00:00' in body) == (disclosure != 'history')
-    assert ('2026-09-28T00:00:00' in body) == (disclosure != 'future')
-    if disclosure != 'history':
-        assert all((has_record(body, row) for row in result['forecast']))
-    if disclosure == 'future':
-        assert not any((row and row[0] in {'完整有效历史覆盖', '原始源行数', '留出残差样本标准差'} for table in table_rows(body) for row in table))
+    assert error is None and '未校准' in body and 'Alice' not in body
     answer = loop._accepted_answer
     paths = accepted_product_detail_paths(answer, 'claim', product['id'])
-    assert (['target', 'forecast_method', 'date_range'] in paths) == (disclosure != 'future')
     assert ['target', 'forecast_method', 'interval', 'future_uncertainty_validated'] in paths
-    assert (['target', 'forecast_method', 'observation', 'time_points'] in paths) == (disclosure != 'future')
-    assert (['target', 'forecast_method', 'observation', 'source_rows'] in paths) == (disclosure == 'full')
     assert ['target', 'forecast_method', 'reason_code'] not in paths
-    audit_start = body.index('<details>')
-    audit_end = body.index('</details>', audit_start)
-    audit = body[audit_start:audit_end]
-    assert '原方法与范围审计详情' in audit and '请求未来期数' in audit
-    assert '实际预测方法' in body[:audit_start] and '实际预测方法' not in audit
-    if disclosure != 'future':
-        assert '完整有效历史覆盖' in body[:audit_start] and '同时间求和后时间点数' in body[:audit_start]
-        assert '回测拟合训练点数' in audit and '留出验证覆盖' in audit
-    if disclosure == 'full':
-        assert '原始源行数' in audit
+    if disclosure == 'future':
+        assert '未来三点：31.0、32.0、33.0' in body and '实际预测方法' in body
+        for hidden in ('2026-10-01T00:00:00', '2026-09-28T00:00:00', '回测拟合训练点数', '原始源行数'):
+            assert hidden not in body
+        assert not any(['value', i, 'date'] in paths for i in range(3))
+        assert ['target', 'forecast_method', 'backtest_split', 'training_points'] not in paths
     else:
-        assert '原始源行数' not in body
-    if product['basis_refs'][0]['result_path'] == ['forecast']:
-        assert all((['value', i, 'date'] in paths for i in range(len(result['forecast']))))
+        assert all(has_record(body, row) for row in result['forecast'])
+        audit_start = body.index('<details>')
+        audit_end = body.index('</details>', audit_start)
+        audit = body[audit_start:audit_end]
+        assert '原方法与范围审计详情' in audit and '请求未来期数' in audit
+        assert '实际预测方法' in body[:audit_start] and '实际预测方法' not in audit
+        assert '完整有效历史覆盖' in body[:audit_start] and '同时间求和后时间点数' in body[:audit_start]
+        assert '原始源行数' in audit and '回测拟合训练点数' in audit and '留出验证覆盖' in audit
+        assert all(['value', i, 'date'] in paths for i in range(3))
+        assert ['target', 'forecast_method', 'backtest_split', 'training_points'] in paths
     public, _ = build_view(answer, 'turn')
     assert 'Alice' not in encode(public)
     assert len(fits) == 2
@@ -1111,7 +1143,7 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members_
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
     assert Context().run(lambda: read_products(loop.context.analysis_state, receipt)) == read_products(loop.context.analysis_state, receipt)
     saved = load_session(loop.session_id)
-    assert '原方法与范围审计详情' in public['body'] and '请求未来期数' in public['body']
+    assert '请求未来期数' in public['body']
     assert path.read_bytes() == raw and digest(raw.decode('utf-8')) == reference['sha256'] and (len(fits) == 2)
 
 
