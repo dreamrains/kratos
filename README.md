@@ -1,6 +1,5 @@
 # 🌊 观澜
 
-> 2026-11-28文档更新：真实模型诊断已闭合，但不构成原问全部交付。当前源码仍需按已冻结合同整改；本轮仅更新文档，未实施新作者入口、附件直授、草稿流式或推理强度配置。目标与任务见[最终综合分析](docs/audit/2026-11-28-final-diagnostic-and-frozen-contract-review.md)和[唯一计划](docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md)，具体通过须有同一候选证据。
 
 <img width="1920" height="819" alt="ig_01986cde80c65f24016a074f8746cc81918f9466a41ac8be4d" src="https://github.com/user-attachments/assets/ffb7b0ae-c74c-4ad3-ad6c-892f96f9ee62" />
 
