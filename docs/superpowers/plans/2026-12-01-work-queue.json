@@ -5,13 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q17-CLOSE",
-      "serves": "原 96 项、180 行为、77 能力、附录 A／B／C 与九项批准退出",
-      "action": "沿原入口核时序／因子、转换／清洗及确认的既有红例，补仍保留行为的具名见证并明确批准退出",
-      "entry": "[原范围与证据](#q17-original-closeout)、[原 180 项](../validation/2026-12-03-vp-ic-cp-delivery-trace.md)",
-      "criterion": "按原范围逐个处理保留项、批准退出及反例；同候选联合核原问、持久化和受影响读面，未核和失败留在本项；最终冻结验收归 Q37"
-    },
-    {
       "id": "Q19",
       "serves": "P5-28、统一验收 §6.3",
       "action": "原操作端继续核既有冻结七轮的账本与见证；实施接手只核原件",
@@ -171,6 +164,11 @@
       "id": "Q17-D6",
       "what": "原场景和独有见证的当前入口已核。E10 四个变体及 B07 已按现行正式端承接，同次退出旧默认节点。",
       "evidence": "前后各 9587 个默认节点，精确替换 5 个；定点 68／68，见[执行归档](../../audit/2026-12-01-plan-section7-execution-history.md#q17-d6-原场景承接及默认收集切换2026-12-04)"
+    },
+    {
+      "id": "Q17-CLOSE",
+      "what": "原范围的本地出口已闭合。扩围红例已逐项复验，保留原行为的实际入口、权限、数值及正式读取见证。",
+      "evidence": "同一候选的具名原例、原问与持久读面联验及实际 Edge，见[执行归档](../../audit/2026-12-01-plan-section7-execution-history.md#q17-close-原-54-个红例及同一候选出口2026-12-04)"
     }
   ]
 }

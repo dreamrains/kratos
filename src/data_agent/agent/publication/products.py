@@ -225,12 +225,9 @@ def tool_display_projection(context, receipt, public_result):
     # original remains available to the existing author/review consumers.
     if receipt['tool_name']=='run_python':
         return {'summary':'程序执行返回已保存；正式结果以本轮答复及其证据详情为准。'}
-    if receipt['tool_name'] == 'forecast':
-        from data_agent.session.public_messages import FORECAST_PROGRESS
-        return {'summary': FORECAST_PROGRESS}
-    if receipt['tool_name'] == 'preview_data':
-        from data_agent.session.public_messages import PREVIEW_PROGRESS
-        return {'summary': PREVIEW_PROGRESS}
+    from data_agent.session.public_messages import REVIEWED_RESULT_PROGRESS
+    if receipt['tool_name'] in REVIEWED_RESULT_PROGRESS:
+        return {'summary': REVIEWED_RESULT_PROGRESS[receipt['tool_name']]}
     files=[]
     if (receipt['tool_name'] in {'read_file','list_files','load_data','reload_data'}
             and isinstance(public_result.get('summary'),str) and isinstance(public_result.get('data'),dict)):
@@ -326,7 +323,7 @@ def current_request_products(context, request, selected):
         for receipt in state.tool_receipts:
             selected = [c for c in claims if c['basis_refs'][0]['receipt_id'] == receipt['id']]
             if (not selected or receipt.get('request_requirement_id') != request['id']
-                    or receipt['tool_name'] == 'forecast'):
+                    or receipt['tool_name'] in {'forecast', 'synthesize_time_series'}):
                 continue
             selected, gaps, paths = public_product_view(context, receipt, selected,
                 [g for g in read.gaps if g.get('receipt_id') == receipt['id']],

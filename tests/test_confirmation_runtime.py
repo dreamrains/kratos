@@ -388,10 +388,19 @@ def test_cached_obsolete_confirmation_id_is_not_projected_for_resume(tmp_path, m
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path)
     loop = AgentLoop(client=None, session_id=session_id)
 
+    from data_agent.session.history import committed_answer_refs
+
+    ledger = tmp_path / session_id / 'confirmations' / 'events.jsonl'
+    original = ledger.read_bytes()
     assert confirmation_runtime.load_suspension(loop, old.confirmation_id) is None
-    result = loop.resume_turn(old.confirmation_id, "include")
-    assert isinstance(result, FinalResponse)
-    assert "not found" in result.content
+    entered = []
+    monkeypatch.setattr(loop, '_loop', lambda value: entered.append(value))
+    result = loop.resume_turn(old.confirmation_id, 'include', expected_version=old.version,
+                              idempotency_key='retired_card_once')
+    assert isinstance(result, FinalResponse) and result.reply_id is None and result.answer_id is None
+    assert result.execution_notice and '执行失败' in result.execution_notice
+    assert not entered and not committed_answer_refs(session_id)
+    assert ledger.read_bytes() == original
 
 
 def test_current_scope_ledger_record_remains_actionable(tmp_path):

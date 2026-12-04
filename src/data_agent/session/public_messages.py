@@ -11,6 +11,11 @@ _ACK_CONTENT = "好的，继续。"
 PUBLIC_EXECUTION_FAILURE = "本轮执行未完成。已保存的结论仍保留；内部诊断已记录，未完成项不代表有效结论。"
 PREVIEW_PROGRESS = "已读取数据预览；本轮展示的行和字段以正式答复为准。"
 FORECAST_PROGRESS = "预测结果已计算；公开的预测点和方法详情以正式答复为准。"
+REVIEWED_RESULT_PROGRESS = {
+    'preview_data': PREVIEW_PROGRESS,
+    'forecast': FORECAST_PROGRESS,
+    'synthesize_time_series': '时间序列已对齐；公开的日期、来源和结果以正式答复为准。',
+}
 _COMPACTED_MARKER = "[Context compressed at turn boundary"
 
 # One public clause per stop cause. Provider text and tool diagnostics stay in
@@ -484,9 +489,9 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
             item['progress_label'] = tool_progress_label(item.get('name', ''))
             item['progress_status'] = 'failed' if item.get('tool_issue') else (
                 'done' if isinstance(item.get('tool_receipt_ref'), dict) else 'recorded')
-        if (item.get('role') == 'tool' and item.get('name') in {'preview_data', 'forecast'}
+        if (item.get('role') == 'tool' and item.get('name') in REVIEWED_RESULT_PROGRESS
                 and isinstance(item.get('tool_receipt_ref'), dict) and not item.get('tool_issue')):
-            item['public_summary'] = FORECAST_PROGRESS if item['name'] == 'forecast' else PREVIEW_PROGRESS
+            item['public_summary'] = REVIEWED_RESULT_PROGRESS[item['name']]
         if item.get('role') == 'tool' and isinstance(item.get('public_summary'),str):
             item['content']=item['public_summary']
         elif item.get('role') == 'tool' and isinstance(item.get('tool_receipt_ref'),dict):
