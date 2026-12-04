@@ -6,9 +6,11 @@
 
 给定同一会话、原请求和当前执行尝试，正式提交使唯一的 `reply_id`、`answer_id` 及终态同时可读。正式正文、原件及可用部分在 SSE、刷新、冷进程、证据与文件读取和非 HTTP 入口保持同一身份。旧答和完整工具对可准确取回，按需读取，压缩不改规范事实。退出旧的公开决定权和重复写入是本包的交付条件。
 
+[Q17-DELIVERY](2026-12-03-analysis-delivery-stage-design.md#q17-delivery-execution)先完成普通提交和止损的共用结算，沿现有正式提交接口核实现。Q17-PERSIST 随后迁移会话事务、运行归属和读面，消费已结算的正式答复、原问状态与停止原因。若 DELIVERY 的实测链路缺少必要存储能力，由本包属主提前交付该项最终接口。
+
 | 已核现场 | 可据此判断的范围 |
 | --- | --- |
-| 阶段 A 验收基线 `53cff024`。原 T1—T11 的 38 项及四个独立反例已通过，178 项扩围另有两项相同基线失败。Edge 见证覆盖已记录的部分交付、图及 Flash 冷读。 | 保留[阶段 A 归档及原件](../../audit/2026-12-01-plan-section7-execution-history.md#q17-a-独立出口反例复验2026-12-04)作回归。实现本包后重验受影响接线与原断言。 |
+| 原阶段 A 在各历史候选上已取得部分交付、图及 Flash 的局部 HTTP／Edge 冷读见证。后续反例推翻了旧出口判断。 | 复用[执行归档与原件](../../audit/2026-12-01-plan-section7-execution-history.md#q17-交付范围合并与后续边界2026-12-04)。本包迁移后重验受影响的接线和原断言，以最终候选的实际观察签收。 |
 | [SQLite 层](../../../src/data_agent/session/history_store.py)已有 `sessions`、按 ordinal 排序的 `messages`、当前 `runs`、另存的 `model_context`。[正式提交](../../../src/data_agent/session/history.py#L864)先保原件，通过 `replace_history` 写变更位置后的消息行，SQLite 已可同事务写完成状态。 | 重用真实提交和事务。现有硬退出见证在调用 `save_session` 之前及 Web 结算之前，前者尚未进入 SQLite COMMIT 前的最后位置。 |
 | 仓库 `sessions/` 当前无规范库文件。共 322 个子目录，其中 290 个有 `meta.json`，290 个有 `conversation.json`，无 `conversation.jsonl`。既有本地隔离运行已有 SQLite 与故障回放证据。 | 接收历史 archive 的分母以实际配置根上的只读迁移盘点为准。目录数量和本地隔离库各自记录。 |
 | [Web `_feed_events`](../../../src/data_agent/web/blueprints/chat.py#L36)在终结时改消息、直接 `_auto_save`、从两个位置判定是否已提交。发布通过 `_web_publication_attempt` 才附当前尝试。CLI 分支从 Web 私有读路径判断忙态。 | 这些入口有实际决定权。仅移动模块或仅核 Web 正常成功不足以闭合。 |
@@ -20,7 +22,7 @@
 | --- | --- | --- |
 | P1 规范记录与旧档 | `history.save_session`、`load_session`、`load_canonical_history`、`list_sessions`、`ensure_native_session_identity`。读者含 `project_manager`、`AgentManager`、Loop 恢复、Web sessions／commands 与 CLI `/history`、`/resume`、标签。 `migration.py` 现有审计主要核来源和文件身份。 | `history_store` 继续拥有规范记录和增量事务，`history` 提供规范位置与有界读面，旧档导入集中到会话属主，迁移审计加入消息／答复核对。 |
 | P2 运行属主 | `web/run_state.py` 的 `RunStates`、OS 锁、`read_durable_run`、停止／孤儿恢复。`AgentManager`、chat／resume／interrupt、sessions／commands、CLI 分支和压缩依赖这些规则。 | 会话运行属主持有同一 SQLite 运行行、锁、CAS 与状态处理。Web、CLI、SDK 的正常、回退和早退路径都以同一属主登记、阻止重入并结算。 |
-| P3 终结与正式提交 | Loop 的同步／结构化／流式与恢复入口、`publication.runtime`、`history.commit_accepted_answer`、Web `finish.settle`。现行 `_auto_save` 还负责请求过程、分析状态和实际空 workspace 的首次落盘。 | 发布继续验证真实候选并保存原件，现有会话事务按显式运行身份公开正式引用。已有 Loop 终结职责统一结算正式、部分、待答、失败及取消，Web 只消费它返回的事件和公开状态。 |
+| P3 终结与正式提交 | Loop 的同步／结构化／流式与恢复入口、`publication.runtime`、`history.commit_accepted_answer`、Web `finish.settle`。现行 `_auto_save` 还负责请求过程、分析状态和实际空 workspace 的首次落盘。 | 发布负责审核后组成、原问完成度与缺项。Loop 的终结职责统一确定运行终态，会话事务按显式运行身份持久化正式引用、已结算的原问状态和运行状态，Web 消费公开事件与持久结果。 |
 | P4 准确读回与访问 | `public_messages` 的 `read_accepted_reply`／`accepted_reply_evidence`／`accepted_artifacts`，`accepted_answers`、`history_origins`、`answer_source`、`continuation_view`、`snapshots`，Web `reply_presentation` 与 artifacts 蓝图。 | 正式答复查找只以已提交消息中的引用为准。现有正式访问判定同时供公开正文、证据、实际文件字节和续问使用，Web 转译 HTTP 和呈现。 |
 | P5 压缩、分支与撤权 | `load/save_model_context`、`compact_model_context`、`branch_session`、`delete_session`、`revoke_dataset_version`、CLI `/rewind` 与 Web 对应路由。 | 在现有分支事务固定父历史及选轮位置。保仍获授权的原件，断开父活状态。来源属主保持独立撤权，所有读面消费同一来源失效结论。 |
 
@@ -31,7 +33,7 @@
 1. **接收。** 会话运行属主在现有跨进程会话锁内检查删除、运行、取消与未知状态。保留 `turn_id` 作为传给客户端停止命令的物理尝试身份，以原规范用户消息的 `request_id` 作为业务请求身份。初次执行和确认恢复可拥有不同 `turn_id`，恢复继承同一原 `request_id`、卡的对象版本及原预算。`AgentLoop.run_turn`、`run_turn_structured`、`stream_turn`、`resume_turn`、`resume_turn_streaming` 共享该规则。已有在途请求所有者在进入 Loop 前获取身份时显式传入，Loop 直接入口自行登记一次。先取得执行所有权再准备中断、恢复 workspace 和执行副作用。早退或生成器关闭由同一属主结算。
 2. **请求重试。** 普通 Web 同一发送的重试拟复用稳定的客户端请求键，经宿主绑定会话、规范原问、附件票据与初始输入摘要。SDK 的显式重试沿同一合同；未声明重试的独立调用仍建立新原请求，不能凭相同文本合并。键进入现有规范请求记录及必要的运行登记，派发前已可辨认。在已分配会话上，相同键和内容若已完成，读原 `reply_id`、`answer_id` 和当前仍可访问的组成，技术重试新增模型、审核、工具、正式消息和文件引用均为零；正在执行拒绝另起尝试，身份相同但输入不符拒绝，未知效果从已有卡与回执确认后才可恢复。初次发送失联且未取得会话 ID 的客户端用同一键定位已分配的会话，局部失败不能借再次发送另建会话冒充恢复。确认证据和重复答卡使用现有确认 ID、`expected_version`、`idempotency_key` 和一次作用合同。保留过期、跳过、取消、错选项和已应用后失联的差异。
 3. **保存原件。** 沿 `publication.runtime` 的现有真版本、读权、取消、审核及产物核验，经 `commit_accepted_answer` 固化唯一 `AcceptedAnswer`，保文件相对路径和 SHA-256、`content_sha256`、`snapshot_digest`。必要的证据、确认和文件已经在原属主保存并读回。构造正式引用和公开状态前继续使用现有来源／运行锁及比较。长文件 IO、候选生成、审核、渲染和分析算法在短事务之外。
-4. **公开。** `history_store` 的 `BEGIN IMMEDIATE` 在同一事务比较 `(session_id, history_revision, history_sha256)` 和当前 `(turn_id, request_id, status)`。旧、已取消、已替换或删除的所有者无法结束新尝试。写本轮的必要消息差量、唯一已验证的正式引用、修订／摘要及当前 `runs` 终态。每个正式提交身份只向其规范位置写一次。相同提交指向已存在且匹配的 `reply_id` 与原件摘要时沿已存结果返回，身份一致而原件不同则拒绝。正式或部分交付的状态与引用同事务可见。失败、取消、预算耗尽和待答由现有终结路径保存准确状态及必要说明；内部诊断保留原归属。执行停止后可发表的有限交付沿阶段 A 的既有条件。
+4. **公开。** `history_store` 的 `BEGIN IMMEDIATE` 在同一事务比较 `(session_id, history_revision, history_sha256)` 和当前 `(turn_id, request_id, status)`。旧、已取消、已替换或删除的所有者无法结束新尝试。写本轮的必要消息差量、唯一已验证的正式引用、修订／摘要及当前 `runs` 终态。每个正式提交身份只向其规范位置写一次。相同提交指向已存在且匹配的 `reply_id` 与原件摘要时沿已存结果返回，身份一致而原件不同则拒绝。发布已结算的原问状态与引用同事务可见，运行停止原因按同次提交保存。失败、取消、预算耗尽和待答由现有终结路径保存准确状态及必要说明；内部诊断保留原归属。D12 有限交付沿交付包的共用结算。
 5. **通知。** SQLite COMMIT 成功后才发正式 `turn_end` 或返回正式结果。提交前清理限本尝试未被引用的临时写入。提交后的错误按已提交引用恢复，任何通知失败或异常处理都不得回滚正式原件。SSE 的阶段进度与必要确认继续按已批准边界可见。CLI 同步正文、SDK 结构化结果和 Web live／refresh 选择同一 `reply_id`。Web 落地失败或取消文案取核心已结算的公开记录。迟到通知不反向保存或改写历史。读 `run-state` 时，失去 OS 所有权且仍未终结的运行按现有 CAS 恢复为 `unknown`，后到的旧执行不能覆盖新状态。
 
 ## 4. 真故障位置与同轮样例
@@ -72,6 +74,6 @@
 | M06 原成本卡与冷恢复。账面收入 110、两项成本 14 和 10、所选净收益 86。另保已给口径、缺列、错卡、重复／过期／取消、同版复用和新版重核。 | `test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies`、`test_original_m06_five_questions_keep_three_real_confirmations_and_versioned_formula`、`test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_execute`。核原卡、真实版本和一次效果，HTTP 及 Edge 同会话观察卡与正式答复，另以 Loop 的同步／流式恢复读同一结果。 |
 | 共用历史与故障。规范消息和工具对准确，CLI 分支具真实忙态和冷读，独立坏答复可局部失败。 | `test_canonical_history_compaction.py`、`test_session_branch_semantics.py`、`test_session_restore_boundaries.py`、`test_run_state_heal.py`、`test_sse_publication_order.py`、`test_migration.py`。补只有事务 COMMIT 前后、已迁档强制失效对照及跨进程操作才可见的缺口。统计会话写入次数／字节、原件读取次数和冷读耗时，沿同一候选、同一动作比较。 |
 
-按[验收操作规程](../../testing/acceptance-control-routes.md)使用现行回归 runner 和 Provider 禁用的浏览器服务。先核原输入与独立判据，再保具体事务位置、退出值、数据库与原件身份、刷新及下载层观察、CLI 实际动作和 SDK 真实帧。复用[阶段 A 原件](../../audit/evidence/q17-stage-a/README.md)和 T1—T11 已有入口回归；先前 38 项和两项基线红例按所属候选追溯。真实 Provider 依唯一计划和现行授权。Q19 的原冻结批、账本和运行继续由原操作端处理。
+按[验收操作规程](../../testing/acceptance-control-routes.md)使用现行回归 runner 和 Provider 禁用的浏览器服务。先核原输入与独立判据，再保具体事务位置、退出值、数据库与原件身份、刷新及下载层观察、CLI 实际动作和 SDK 真实帧。复用[原阶段 A 原件](../../audit/evidence/q17-stage-a/README.md)和 T1—T11 已有见证，历史结果按所属候选追溯。真实 Provider 依唯一计划和现行授权。Q19 的原冻结批、账本和运行继续由原操作端处理。
 
-签收时逐项核短事务、唯一身份、旧档、分支、撤权及旧决定权退出。浏览器实际 CSV、正文冷读或同轮身份还缺直接证据时，按实测说明局部通过并保未闭合条件。实现完成在同一提交写回唯一计划 §7.6.2、相关 §7.5、队列镜像和执行归档，运行 `python scripts/testing/check_work_queue.py`，随队列交接 Q17-DELIVERY。
+签收时逐项核短事务、唯一身份、旧档、分支、撤权及旧决定权退出。迁移后在最终接口上以同一候选联验 Q17-DELIVERY 的真实原问、浏览器刷新及下载、确认恢复和续问。浏览器实际 CSV、正文冷读或同轮身份还缺直接证据时，按实测说明局部通过并保未闭合条件。完成后在同一提交写回唯一计划 §7.6.2、相关 §7.5、队列镜像和执行归档，运行 `python scripts/testing/check_work_queue.py`，随队列交接。

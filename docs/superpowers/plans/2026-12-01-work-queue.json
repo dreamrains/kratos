@@ -5,32 +5,18 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q17-A",
-      "serves": "阶段 A、D12、发布 PRD §7",
-      "action": "复审一的四处与复审二的三处已修正并各有阶段见证；行保持开启，待独立复审。成文前的图表具名（`stop_chart`）为单独的产品裁决，不计通过",
-      "entry": "[阶段 A 重新实施设计](../specs/2026-12-04-stage-A-stop-loss-execution-design.md)（§9、§10 第 7、10 项）、[阶段范围](#q17-stage-a)",
-      "criterion": "已具备：设计确认；止损按已有产物交付且零新增派发；已审组成不丢失且不回落审核前选品；丢失的已审图按产物具名（普通提交与止损）；停止原因随正式提交保存、刷新后可见；发布失败留真实原因；新套件 76 节点与原件回放通过；错误码分类表与同值异源见证已补；相邻入口与基线逐节点一致；旧套件独有见证已迁并退役。未闭合：明确要图在成文前止损时的具名依赖 `stop_chart`，真实取证 1 轮未产出，待单独裁决"
+      "id": "Q17-DELIVERY",
+      "serves": "真实原问、工具／发布／呈现／续问、D9／D11b／D12，承接原 Q17-A 和 Q17-SELECT",
+      "action": "细化并确认合并执行规格；同包迁移生产者结果身份和渲染去重，统一普通提交、止损与提交复查的交付结算；完成原问链实现并沿现有正式提交接口本地验收",
+      "entry": "[原问交付包](#q17-real-session-delivery)、[交付链合并实施设计](../specs/2026-12-03-analysis-delivery-stage-design.md#q17-delivery-execution)",
+      "criterion": "权责迁移及旧判断退出；同一审核基准贯穿，缺项和完成度符合最终交付，D12 零新增派发；Flash 及原方法见证通过，原问链在当前接口本地可验；成文前图表具名待产品裁决并按裁决验收；最终持久化接口上的联合验收归 Q17-PERSIST 后出口"
     },
     {
       "id": "Q17-PERSIST",
       "serves": "会话持久化、原附录 B.2、M03—M06",
-      "action": "细化并确认持久化包执行规格，再迁移会话持久化及其正常和回退消费者",
-      "entry": "[持久化包交接](#q17-session-persistence)、[分阶段设计 §5](../specs/2026-12-03-analysis-delivery-stage-design.md#5-原子公开准确冷读与各端呈现)",
-      "criterion": "先确认阶段 A 粒度规格；短事务、唯一身份、冷读、分支、撤权及旧写者退出有直接证据，并交付可供原问包消费的接口"
-    },
-    {
-      "id": "Q17-SELECT",
-      "serves": "阶段 A 审核前止损选品、生产者结果身份、渲染层去重",
-      "action": "按评审方向补写并确认执行设计：生产者声明筛选存储表行数等结果身份，拟合叶点与有效观测数的去重归渲染层，止损侧只消费既有判定，替换 `_unreviewed_stop_products` 的两处本地判断",
-      "entry": "[阶段 A 重新实施设计 §10 第 9 项](../specs/2026-12-04-stage-A-stop-loss-execution-design.md)、[分阶段设计](../specs/2026-12-03-analysis-delivery-stage-design.md)",
-      "criterion": "设计经确认；止损侧无工具级选品判断；Flash 的真实筛选计数与五项加权留存照常交付、附带诊断不公开；阶段套件、相邻入口与原件回放在同一候选通过"
-    },
-    {
-      "id": "Q17-DELIVERY",
-      "serves": "真实原问、工具／发布／呈现／续问、D9／D11b、两份改进设计",
-      "action": "细化并确认原问交付包执行规格，再闭合真实原问及各端交付链",
-      "entry": "[原问交付包](#q17-real-session-delivery)、[分阶段设计](../specs/2026-12-03-analysis-delivery-stage-design.md)",
-      "criterion": "先确认阶段 A 粒度规格；原问覆盖、图和数据读回、同轮确认及续问用现有正常入口联合验，保原方法及可选方法各自的判据"
+      "action": "确认持久化执行规格，承接交付结果和运行状态，迁移正常、回退及历史消费者；迁移后联验真实用户链",
+      "entry": "[持久化包交接](#q17-session-persistence)、[执行规格](../specs/2026-12-04-q17-session-persistence-execution-design.md)",
+      "criterion": "短事务、唯一身份、冷读、分支、撤权及旧写者退出有直接证据；同一候选在最终接口联合验原问、图／数据下载、确认恢复和续问，各层证据分别签收"
     },
     {
       "id": "Q17-D6",
@@ -44,7 +30,7 @@
       "serves": "原 96 项、180 行为、77 能力、附录 A／B／C 与九项批准退出",
       "action": "按原范围核剩余项、旧决定权退出及同一候选联合证据",
       "entry": "[原范围与证据](#q17-original-closeout)、[原 180 项](../validation/2026-12-03-vp-ic-cp-delivery-trace.md)",
-      "criterion": "前四行各闭合实际范围；同一候选证明保留项、持久化和原问联合闭合，未闭合项留在队列；最终冻结验收归 Q37"
+      "criterion": "Q17-DELIVERY、Q17-PERSIST 与 Q17-D6 各闭合实际范围；同一候选证明保留项、持久化和原问联合闭合，未闭合项留在队列；最终冻结验收归 Q37"
     },
     {
       "id": "Q19",

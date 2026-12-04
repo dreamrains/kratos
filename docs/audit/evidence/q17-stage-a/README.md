@@ -9,7 +9,7 @@
 | T10 Flash 中止 | [原问](flash/prompt.txt)、[独立复算](flash/oracle.json)、[派发账本](flash/provider-calls.jsonl)和 [SDK 流块](flash-sdk-responses.zip) | 保 8 次原始 SDK 响应记录。第 9 次未派发。原运行没有终稿审核或正式答复。 |
 | T7 既有省钱卡会话 | [本地原件摘要](manifest.json) | `e0175d7bba5c` 原会话、正式答复、候选及含行级用户标识的工作簿保存在原工作区。同摘要定位，回放可从源工作区读取。留存源工作簿同样按清单从原工作区定位。 |
 
-[原样本索引](samples/index.json)保持业务诊断当时的字节。其 `status` 记录运行状态。正式交付程度以实际存储的答复为准。[阶段 A 测试入口](../../../superpowers/specs/2026-12-04-stage-A-stop-loss-execution-design.md#6-测试设计)
+[原样本索引](samples/index.json)保持业务诊断当时的字节。其 `status` 记录运行状态。正式交付程度以实际存储的答复为准。[原阶段 A 测试入口](../../../superpowers/specs/2026-12-04-stage-A-stop-loss-execution-design.md#6-测试设计)继续由[Q17-DELIVERY](../../../superpowers/specs/2026-12-03-analysis-delivery-stage-design.md#q17-delivery-execution)承接。
 
 ## S2
 
